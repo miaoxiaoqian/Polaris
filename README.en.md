@@ -1,21 +1,36 @@
-# TaroBird
+<img src="client/src/brand/relay-mark-180.png" width="76" alt="Polaris">
 
-The English overview is now the main [README](README.md). It is kept current there, so this file stays a short pointer.
+# Polaris
 
-- [README](README.md): product overview, engines and quick start
-- [Workbench and slides](README.md#workbench)
-- [Remote screen control](README.md#remote-screen)
-- [Superagent](README.md#chancellor)
-- [Details](docs/details.md): features, engines and permissions, CLI, queues, architecture, updating, building and project status
-- [An assistant for your assistant](docs/details.md#an-assistant-for-your-assistant): let Dot, Grok or another assistant with host command access use TaroBird through its CLI
-- [Downloads](https://github.com/cloveric/tarobird/releases/latest): current installers and matching standalone CLI archives
-- [ADHD workspace](README.md#adhd-workspace): desktop multi-conversation board, independent inputs and display settings
-- [Agents working together](README.md#agents-together): Bots messaging each other on one computer and across computers, cross-host groups, Superagent delegation and permissions
-- [Overview](README.md#overview): every conversation by host and state
-- [Team work](README.md#teamwork-workspace): visual workflows that connect conversations across your hosts
-- [Conversation workspace](README.md#workspace-rail): environment, tasks, files and Bot messages beside a chat
-- [Bot isolation and sharing](docs/details.md#bot-isolation-and-sharing): conversation context, shared persona and files, session recovery and access boundaries
-- [Product guide](docs/product-guide.md): flows, setting scopes, sync and current limitations
-- [Remote phone access](docs/client/remote-access.en.md): Agent setup, manual VPS relay deployment and phone routes
-- [中文首页](README.zh-CN.md)
-- [日本語のトップページ](README.ja.md)
+[简体中文](README.md) · [English](README.en.md) · [日本語](README.ja.md)
+
+Choose an AI agent on a connected computer, approve the assignment and follow the conversation from one desktop workspace.
+
+## Try a handoff
+
+Open **SuperAgent** from the desktop sidebar (⌘5 or Ctrl+5). In the default observation mode, ask `@codex List the tests for this project without changing files`. Check the suggested host and agent, select another target if needed, then queue the ticket for approval. Open the resulting conversation to verify the reply.
+
+For a second opinion, send a separate review request with a diff or an accessible commit link. Hosts do not automatically share files. Suggestions depend on agent names and keywords. Configure an online agent first. The **task panel** handles manual tasks and optional channel imports, with receipts stored on the host.
+
+**Direct dispatch and automatic mode can send high-risk requests without a separate approval.** A dispatched ticket does not prove completion. The client keeps up to 120 tickets with their prompts and 200 audit entries locally. Keep secrets out of prompts.
+
+## Local browser build on macOS
+
+Use Node.js 24, npm and Git.
+
+```bash
+git clone https://github.com/miaoxiaoqian/Polaris.git
+cd Polaris
+npm ci
+npm ci --prefix client
+node node_modules/typescript/bin/tsc -p tsconfig.app.json
+npm --prefix client run build
+node --import tsx --test task-plugin/tests/*.test.mjs
+node task-plugin/start.mjs --smoke
+```
+
+The smoke test uses temporary state. To run a persistent host, execute `node task-plugin/start.mjs` in an interactive terminal. Press Enter to skip optional channels. Pair only your own browser using the one-time link and confirm its code locally. This launcher can reuse an existing task host. Stop with Ctrl+C.
+
+[Technical report in Chinese](docs/polaris-technical-report.md) · [Routing implementation](client/src/superagent-store.ts)
+
+[License](LICENSE) · [Notices](LICENSING.md)
