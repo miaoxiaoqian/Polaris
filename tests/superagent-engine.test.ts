@@ -69,6 +69,29 @@ describe("SuperAgent 主机引擎集成测试（真实 Hub SQLite 持久化与�
     await rm(root, { recursive: true, force: true });
   });
 
+  it("rejects stale approvals and dispatches after another window edits the task", async () => {
+    const { task } = await engine.createTask(OWNER, {requestId: "revision", prompt: "删除临时文件", targetBotId: "bot_a"});
+    const updated = await engine.updateTask(OWNER, task.id, {prompt: "删除生产数据"});
+    expect(updated.version).toBeGreaterThan(task.version);
+    await expect(engine.approveTask(OWNER, task.id, {expectedVersion: task.version})).rejects.toThrow("task_version_conflict");
+    await expect(engine.dispatchTask(OWNER, task.id, {expectedVersion: task.version})).rejects.toThrow("task_version_conflict");
+    expect(await countRows("SELECT COUNT(*) AS n FROM sa_approvals")).toBe(0);
+    expect(await countRows("SELECT COUNT(*) AS n FROM sa_execution_attempts")).toBe(0);
+  });
+
+  it("preserves required tools and rejects both automatic and explicit targets without them", async () => {
+    for (const targetBotId of [undefined, "bot_a"]) {
+      const {task, dispatch} = await engine.createTask(OWNER, {
+        requestId: "tools-" + targetBotId, prompt: "读取文档", targetBotId,
+        autoStart: true, requiredTools: ["viewer"],
+      });
+      expect((await engine.getTask(OWNER, task.id)).requiredTools).toEqual(["viewer"]);
+      expect(dispatch?.dispatched).toBe(false);
+      expect(dispatch?.rejected?.some(row => row.reasons.includes("tools_unknown"))).toBe(true);
+    }
+    expect(await countRows("SELECT COUNT(*) AS n FROM sa_execution_attempts")).toBe(0);
+  });
+
   it("100 次并发创建 + 100 次并发派发同一 requestId：只产生 1 个任务、1 个会话、1 条投递消息与 1 次执行尝试", async () => {
     const results = await Promise.all(Array.from({ length: 100 }, () =>
       engine.createTask(OWNER, { requestId: "req-burst-1", prompt: "分析当前模块的代码结构", targetBotId: "bot_a", autoStart: true }),
@@ -292,14 +315,14 @@ describe("SuperAgent 主机引擎集成测试（真实 Hub SQLite 持久化与�
     await engine.resources.saveMemory(OWNER, { scope: "global", kind: "preference", content: "用户偏好简体中文回复" });
     await engine.createTask(OWNER, { requestId: "mig-task", prompt: "验证迁移保护", targetBotId: "bot_a" });
     const migrations = await engine.listMigrations();
-    expect(migrations).toHaveLength(1);
+    expect(migrations).toHaveLength(2);
     // Re-running migrations is idempotent and verifies checksum.
     const rerun = await runSuperAgentMigrations(store.db as never);
     expect(rerun.applied).toEqual([]);
 
     const backupPath = path.join(root, "before-rollback.sqlite");
     const rb = await engine.rollback(0, backupPath);
-    expect(rb.rolledBack).toEqual([1]);
+    expect(rb.rolledBack).toEqual([2, 1]);
     expect(await countRows("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name GLOB 'sa_*'")).toBe(0);
     // Core hub tables survive.
     expect(await countRows("SELECT COUNT(*) AS n FROM bots")).toBe(3);

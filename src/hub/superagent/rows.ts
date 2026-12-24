@@ -54,6 +54,7 @@ export function rowToTask(row: Record<string, unknown>): SuperAgentTask {
     messageId: str("message_id"),
     dispatchRequestId: str("dispatch_request_id"),
     pauseScope: str("pause_scope") as PauseScope | null,
+    requiredTools: parseJson<string[]>(str("required_tools_json"), []),
     capabilityLimits: parseJson<string[]>(str("capability_limits_json"), []),
     plan: parseJson<TaskPlan | null>(str("plan_json"), null),
     handoff: parseJson<HandoffPackage | null>(str("handoff_json"), null),

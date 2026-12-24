@@ -7,7 +7,7 @@ import { blocksText } from "../../client-protocol/index.js";
 import { sha256Hex } from "../../superagent/hash.js";
 import { assessRisk, verifyApprovalForTask, computeApprovalContentHash, type RiskAssessment } from "../../superagent/risk.js";
 import { findTransitionPath, validateTransition, evaluatePauseRequest, isTerminalState, TransitionError, type TransitionContext } from "../../superagent/state-machine.js";
-import { buildTaskRequirement, routeTask } from "../../superagent/router.js";
+import { buildTaskRequirement, filterCandidates, routeTask } from "../../superagent/router.js";
 import { buildReviewerPrompt, decideReviewOutcome, parseReviewReport, selectIndependentReviewer, buildFixPrompt } from "../../superagent/review.js";
 import { validateTaskPlan, evaluateReadySubtasks, propagateBlockedSubtasks, isPlanComplete, mergeSubtaskResults, heuristicDecompose } from "../../superagent/dag.js";
 import { createHandoffPackage, checkHandoffUsableOnTarget, formatHandoffContext } from "../../superagent/handoff.js";
@@ -61,6 +61,7 @@ export type CreateTaskInput = {
 };
 
 export type DispatchOptions = {
+  expectedVersion?: number;
   dispatchRequestId?: string;
   botId?: string;
   hostId?: string;
@@ -81,6 +82,7 @@ export type DispatchResult = {
 };
 
 export type ApproveOptions = {
+  expectedVersion?: number;
   ttlMs?: number;
   scope?: { botId?: string | null; hostId?: string | null; allowedTools?: string[] };
   autoDispatchAfter?: boolean;
@@ -509,6 +511,7 @@ export class SuperAgentEngine {
       const row = await this.getRowInTx(taskId);
       if (row.owner_id !== ownerId) throw new HubError("task_not_found", 404);
       const task = rowToTask(row);
+      if (options.expectedVersion !== undefined && task.version !== options.expectedVersion) throw new HubError("task_version_conflict", 409);
       if (isTerminalState(task.state)) throw new HubError("task_already_terminal", 409);
       const now = Date.now();
       // Revoke older unrevoked approvals so scope/content binding stays unambiguous.
@@ -593,6 +596,9 @@ export class SuperAgentEngine {
     const requestId = String(input.requestId ?? "").trim();
     if (!requestId || requestId.length > 160) throw new HubError("invalid_request_id", 400);
     const prompt = String(input.prompt ?? "").trim();
+    const validTools = (v: unknown) => Array.isArray(v) && v.length <= 128 &&
+      v.every(t => typeof t === "string" && t.trim() && t.length <= 128);
+    if (input.requiredTools !== undefined && !validTools(input.requiredTools)) throw new HubError("invalid_required_tools", 400);
     if (!prompt) throw new HubError("prompt_required", 400);
     if (Buffer.byteLength(prompt, "utf8") > 180 * 1024) throw new HubError("prompt_too_large", 413);
 
@@ -639,6 +645,7 @@ export class SuperAgentEngine {
     let plan: TaskPlan | null = input.plan ?? null;
     if (!plan && input.decompose) plan = heuristicDecompose(prompt, input.role).plan;
     if (plan) {
+      if (Array.isArray(plan.subtasks) && plan.subtasks.some(n => n.tools !== undefined && !validTools(n.tools))) throw new HubError("invalid_required_tools", 400);
       const validation = validateTaskPlan(plan);
       if (!validation.ok) throw new HubError(`invalid_plan:${validation.errors.join("；")}`, 400);
       plan = { ...plan, maxParallel: Math.max(1, Math.min(16, plan.maxParallel || 3)), maxRetriesPerNode: Math.max(0, Math.min(5, plan.maxRetriesPerNode ?? 1)) };
@@ -665,7 +672,7 @@ export class SuperAgentEngine {
         kind: taskKind, title, prompt, content_hash: initialBindingHash, role: input.role ?? (taskKind === "review" ? "reviewer" : "developer"),
         state: "draft", risk: baseRisk.level, risk_factors_json: JSON.stringify(baseRisk.factors.map(f => `${f.level}:${f.code}:${f.detail}`)),
         target_host_id: manualTarget || input.targetHostId ? targetHostId : this.hooks.hostId, target_host_name: hostName, target_bot_id: targetBotId, bot_name: null,
-        workspace_path: workspacePath, manual_target: manualTarget ? 1 : 0, capability_limits_json: JSON.stringify(capabilityLimits),
+        workspace_path: workspacePath, manual_target: manualTarget ? 1 : 0, required_tools_json: JSON.stringify(input.requiredTools ?? []), capability_limits_json: JSON.stringify(capabilityLimits),
         plan_json: plan ? JSON.stringify(plan) : null, handoff_json: handoff ? JSON.stringify(handoff) : null,
         max_review_rounds: Math.max(0, Math.min(5, input.maxReviewRounds ?? project?.policy.maxReviewRounds ?? settings.maxReviewRounds)),
         max_retries: Math.max(0, Math.min(5, input.maxRetries ?? 1)), retry_count: 0, independent_review: independentReview ? 1 : 0,
@@ -715,7 +722,7 @@ export class SuperAgentEngine {
             kind: "subtask", title: node.title.slice(0, 160), prompt: childPrompt, content_hash: childHash, role: node.role,
             state: "draft", risk: childRisk, risk_factors_json: JSON.stringify(nodeRiskInput.factors.map(f => `${f.level}:${f.code}:${f.detail}`)),
             target_host_id: node.recommendedHostId ?? targetHostId, target_host_name: hostName, target_bot_id: node.recommendedBotId ?? null, bot_name: null,
-            workspace_path: workspacePath, manual_target: node.recommendedBotId ? 1 : 0, capability_limits_json: "[]",
+            workspace_path: workspacePath, manual_target: node.recommendedBotId ? 1 : 0, required_tools_json: JSON.stringify(node.tools ?? []), capability_limits_json: "[]",
             plan_json: null, handoff_json: handoff ? JSON.stringify(handoff) : null,
             max_review_rounds: Math.max(0, task.maxReviewRounds), max_retries: Math.max(0, Math.min(5, plan.maxRetriesPerNode)),
             retry_count: 0, independent_review: independentReview ? 1 : 0, deliverables_json: "[]", mode_at_create: settings.mode,
@@ -835,6 +842,7 @@ export class SuperAgentEngine {
       let task = rowToTask(row);
       const actor = { kind: "user" as const, id: ownerId };
 
+      if (options.expectedVersion !== undefined && task.version !== options.expectedVersion) throw new HubError("task_version_conflict", 409);
       // A root task with a DAG plan orchestrates subtasks; its own prompt is never sent as a single-shot bot task.
       if (task.plan && task.kind === "task") {
         if (task.state === "pending" || task.state === "awaiting_approval" || task.state === "planning") {
@@ -909,17 +917,23 @@ export class SuperAgentEngine {
       const manualHostId = options.hostId ?? task.targetHostId ?? this.hooks.hostId;
       let chosen: AgentCapabilityProfile | undefined;
       let rejectedReport: RoutingOutcome["rejected"] = [];
+      const req = buildTaskRequirement(task.prompt, task.role, [], {
+        workspacePath: task.workspacePath,
+        requiredTools: task.requiredTools ?? [],
+        preferredHostId: task.targetHostId,
+      });
       if (manualBotId) {
-        chosen = profiles.find(p => p.botId === manualBotId && (p.hostId === manualHostId || !manualHostId)) ?? profiles.find(p => p.botId === manualBotId);
+        chosen = profiles.find(p => p.botId === manualBotId && (p.hostId === manualHostId || !manualHostId));
         if (!chosen || chosen.deleted) return { task, dispatched: false, reason: "指定执行智能体不存在或已删除" };
         if (!chosen.online || !chosen.hostOnline) return { task, dispatched: false, reason: `手动指定的智能体 ${chosen.name} 当前离线，任务保留队列等待目标上线（不擅自改投其他智能体）。` };
         if (!chosen.hasPermission) throw new HubError("bot_forbidden", 403);
+        const { rejected } = filterCandidates([chosen], req);
+        if (rejected.length) return { task, dispatched: false, rejected, reason: "指定目标不符合执行条件：" + rejected[0]!.reasons.join("、") };
+        const live = await this.db.get<{ n: number }>(
+          "SELECT COUNT(*) AS n FROM sa_tasks WHERE target_bot_id=? AND state IN ('accepted','running','waiting_input') AND id<>?", [chosen.botId, taskId]);
+        if (Number(live?.n ?? 0) >= (chosen.maxConcurrency ?? settings.maxConcurrentPerAgent))
+          return { task, dispatched: false, reason: "指定目标已达到并发上限" };
       } else {
-        const req = buildTaskRequirement(task.prompt, task.role, [], {
-          workspacePath: task.workspacePath,
-          requiredTools: task.plan ? [] : [],
-          preferredHostId: task.targetHostId,
-        });
         const routed = routeTask(profiles, req, { weights: settings.routerWeights });
         rejectedReport = routed.rejected;
         // Re-check candidates in ranking order against live DB online status and concurrency cap.
@@ -1609,14 +1623,14 @@ export class SuperAgentEngine {
       if (Number(uncertain?.n ?? 0) > 0 && !options.confirmSideEffectRetry) {
         throw new HubError("side_effect_uncertain_requires_confirmation", 409);
       }
-      const risk = assessRisk({ prompt: cur.prompt });
+      // A retry must retain tool, production and external-context risk from admission.
+      await this.db.run("UPDATE sa_approvals SET revoked_at=? WHERE task_id=? AND revoked_at IS NULL", [Date.now(), taskId]);
       const next = await this.advanceToInTx(taskId, "pending", {
         reason: `用户手动发起重试${options.confirmSideEffectRetry ? "（已明确确认外部副作用风险）" : ""}`,
         actor: { kind: "user", id: ownerId },
         evidence: { sideEffectRetryConfirmed: Boolean(options.confirmSideEffectRetry) },
-      }, { error: null, retry_count: 0, next_attempt_at: null, risk: risk.level, content_hash: computeTaskBindingHash({ id: cur.id, prompt: cur.prompt, targetHostId: cur.manualTarget ? cur.targetHostId : null, targetBotId: cur.targetBotId, workspacePath: cur.workspacePath, risk: risk.level }) });
-      void next;
-      return { task: cur, alreadyActive: false };
+      }, { error: null, retry_count: 0, next_attempt_at: null });
+      return { task: next, alreadyActive: false };
     }, validate);
     const fresh = task.task;
     if (!task.alreadyActive && options.autoStart !== false) {

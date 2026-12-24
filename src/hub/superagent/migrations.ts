@@ -123,6 +123,11 @@ const V1_DOWN = [
 
 export const SUPERAGENT_MIGRATIONS: readonly SuperAgentMigration[] = [
   { version: 1, name: "superagent_persistent_core_v1", up: V1_UP, down: V1_DOWN },
+  {
+    version: 2, name: "persist_required_tools",
+    up: ["ALTER TABLE sa_tasks ADD COLUMN required_tools_json TEXT NOT NULL DEFAULT '[]'"],
+    down: ["ALTER TABLE sa_tasks DROP COLUMN required_tools_json"],
+  },
 ];
 
 export function migrationChecksum(migration: SuperAgentMigration): string {

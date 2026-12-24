@@ -85,6 +85,7 @@ export type SuperAgentTask = {
   messageId: string | null;
   dispatchRequestId: string | null;
   pauseScope: PauseScope | null;
+  requiredTools?: string[];
   capabilityLimits: string[];
   plan: TaskPlan | null;
   handoff: HandoffPackage | null;

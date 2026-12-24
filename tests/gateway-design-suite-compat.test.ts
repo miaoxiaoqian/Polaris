@@ -23,8 +23,10 @@ describe("older Host without design comments/history", () => {
     ["design.comments.reply", { threadId: "c_0123456789", text: "done" }, undefined],
     ["design.history.list", { limit: 20 }, undefined],
   ] as const)("%s reports a definite pre-dispatch refusal", async (operation, payload, expectedRevision) => {
+    // onMessage schedules the receipt write. Wait for its acknowledgement before teardown.
+    const settled = Promise.withResolvers<void>();
     const calls: unknown[] = [];
-    const transport = { capabilities: [WORKBENCH_CAPABILITY, WORKBENCH_DESIGN_CAPABILITY, WORKBENCH_DESIGN_OPEN_CAPABILITY], options: { stateDir }, request: async () => null, deliverySettled() {}, refreshStatus: async () => {}, reconnectAfterDeliveryFailure() {}, isBusy: () => false,
+    const transport = { capabilities: [WORKBENCH_CAPABILITY, WORKBENCH_DESIGN_CAPABILITY, WORKBENCH_DESIGN_OPEN_CAPABILITY], options: { stateDir }, request: async () => null, deliverySettled() { settled.resolve(); }, refreshStatus: async () => {}, reconnectAfterDeliveryFailure() { settled.reject(new Error("delivery failed")); }, isBusy: () => false,
       requestLive: async (method: string, params: unknown) => { calls.push({ method, params }); return null; } } as unknown as GatewayTransport & { onMessage: (...args: unknown[]) => Promise<void> };
     const channel = new GatewayChannel(transport);
     const outcome = new Promise<Record<string, unknown>>((resolve, reject) => channel.on("message", async () => {
@@ -36,7 +38,7 @@ describe("older Host without design comments/history", () => {
     }));
     const context: WorkbenchContext = { target } as WorkbenchContext;
     await transport.onMessage(message(`msg_${operation.replaceAll(".", "_")}`), conversation, undefined, undefined, context);
-    const value = await outcome;
+    const [value] = await Promise.all([outcome, settled.promise]);
     expect(calls).toHaveLength(0); // nothing reached the Host
     expect(value.error).toBe("workbench_design_suite_host_update_required");
     expect(value.status).toBe("not_executed");
