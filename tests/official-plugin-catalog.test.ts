@@ -735,8 +735,16 @@ describe("OfficialPluginCatalogService & Hub endpoints", () => {
     // 5. Same-version Canvas 1.0.0 revision in remote catalog NEVER hijacks legacy unparameterized URL, while digest-addressed URL serves the revision!
     setSigned(27, [weatherV2, canvasRevEntry]);
     expect((await svc.getCatalog({ refresh: true })).catalogVersion).toBe(27);
-    const revBytes = await svc.readArtifact("tarobird.infinite-canvas", "1.0.0", canvasRevSha);
-    expect(revBytes.toString("utf8")).toBe(canvasRevHtml);
+    // The service already has its loopback transport. A second global fetch
+    // here would contact the unrelated compatibility release over the Internet.
+    const direct = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected_external_request"));
+    try {
+      const revBytes = await svc.readArtifact("tarobird.infinite-canvas", "1.0.0", canvasRevSha);
+      expect(revBytes.toString("utf8")).toBe(canvasRevHtml);
+      expect(direct).not.toHaveBeenCalled();
+    } finally {
+      direct.mockRestore();
+    }
     if (hasRealDistCanvas) {
       const legacyBytes = await svc.readArtifact("tarobird.infinite-canvas", "1.0.0");
       expect(legacyBytes.byteLength).toBe(canvasPinnedMeta.size);

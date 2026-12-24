@@ -36,7 +36,7 @@ async function download(): Promise<Buffer> {
   return Buffer.concat(chunks, size);
 }
 
-export async function readCanvasArtifact(root: string): Promise<Buffer> {
+export async function readLocalCanvasArtifact(root: string): Promise<Buffer | undefined> {
   const file = await open(path.join(root, "tarobird.infinite-canvas", "1.0.0", "bundle.html"), "r").catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
     return undefined;
@@ -48,6 +48,11 @@ export async function readCanvasArtifact(root: string): Promise<Buffer> {
       return await file.readFile();
     } finally { await file.close(); }
   }
+}
+
+export async function readCanvasArtifact(root: string): Promise<Buffer> {
+  const local = await readLocalCanvasArtifact(root);
+  if (local) return local;
   pendingDownload ??= download().finally(() => { pendingDownload = undefined; });
   return pendingDownload;
 }

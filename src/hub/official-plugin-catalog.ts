@@ -13,7 +13,7 @@ import {
   type OfficialPluginCatalogEntry,
   type OfficialPluginCatalogResponse,
 } from "../client-protocol/plugin-catalog.js";
-import { readCanvasArtifact } from "./canvas-artifact.js";
+import { readCanvasArtifact, readLocalCanvasArtifact } from "./canvas-artifact.js";
 import { MAX_MINISIGN_SIGNATURE_BYTES, parseMinisignPublicKey, verifyMinisignSignature } from "./minisign.js";
 import { verifyLocalPluginProof } from "./local-plugin-proof.js";
 import { HubError } from "./store.js";
@@ -917,19 +917,18 @@ export class OfficialPluginCatalogService {
       return readCanvasArtifact(this.pluginArtifactsDir);
     }
 
+    // A verified same-version revision need not download a different release
+    // first. Still prefer a matching local file and keep the legacy fallback.
+    const known = isBundledCanvas && normalizedSha
+      ? await this.resolveVerifiedCatalogEntry(pluginId, version, normalizedSha, false)
+      : undefined;
     if (isBundledCanvas && normalizedSha) {
-      try {
-        const bundledBytes = await readCanvasArtifact(this.pluginArtifactsDir);
-        const bundledSha = createHash("sha256").update(bundledBytes).digest("hex");
-        if (bundledSha === normalizedSha) {
-          return bundledBytes;
-        }
-      } catch {
-        // Bundled local file missing or mismatched; fall through to verified remote catalog for this digest.
-      }
+      const read = known ? readLocalCanvasArtifact : readCanvasArtifact;
+      const bytes = await read(this.pluginArtifactsDir).catch(() => undefined);
+      if (bytes && createHash("sha256").update(bytes).digest("hex") === normalizedSha) return bytes;
     }
 
-    const resolved = await this.resolveVerifiedCatalogEntry(pluginId, version, normalizedSha, true);
+    const resolved = known ?? await this.resolveVerifiedCatalogEntry(pluginId, version, normalizedSha, true);
     if (!resolved) {
       throw new HubError("not_found", 404);
     }
