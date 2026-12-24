@@ -34,7 +34,8 @@ import {
   clearSuperAgentAudit,
   createSuperAgentTicket,
   dismissSuperAgentTicket,
-  dispatchSuperAgentTicket,
+  submitTicket,
+  writableHost,
   removeSuperAgentTicket,
   setSuperAgentMode,
   useSuperAgentState,
@@ -43,6 +44,8 @@ import {
   type SuperAgentRisk,
   type SuperAgentTicket,
 } from "./superagent-store.js";
+import { assessRisk } from "../../src/superagent/risk.js";
+import { PolarisTasks, useProfiles } from "./PolarisTasks.js";
 import "./superagent-workspace.css";
 
 type QueueTab = "attention" | "running" | "all" | "audit";
@@ -78,6 +81,7 @@ const RISK_LABEL: Record<SuperAgentRisk, string> = {
   low: "低风险",
   medium: "中风险",
   high: "高风险",
+  critical: "极高风险",
 };
 
 const WORKER_STATUS_LABEL: Record<WorkerEntry["status"], string> = {
@@ -124,6 +128,12 @@ export function SuperAgentWorkspace({
   const sa = useSuperAgentState();
   const deleted = useDeletedConversations();
 
+  const catalog = useProfiles(hosts, active);
+  const [dashboard, showDashboard] = useState(true);
+  const [focus, setFocus] = useState<{ hostId: string; taskId: string }>();
+  const [decompose, setDecompose] = useState(false);
+  const [review, setReview] = useState(false);
+  const inFlight = useRef(false);
   const [tab, setTab] = useState<QueueTab>("attention");
   const [prompt, setPrompt] = useState("");
   const [overrideTarget, setOverrideTarget] = useState(""); // `${hostId}::${botId}`
@@ -135,9 +145,9 @@ export function SuperAgentWorkspace({
   const hostOptions = useMemo(() => {
     const options: Array<{ value: string; host: SuperAgentHostSource; botId: string; botName: string; online: boolean }> = [];
     for (const host of hosts) {
-      const hostOnline = host.connection.state.status === "online";
+      const hostOnline = writableHost(host);
       for (const bot of host.bots) {
-        if (bot.deletedAt) continue;
+        if (bot.deletedAt || bot.role === "worker" || bot.role === "dispatcher") continue;
         options.push({
           value: `${host.id}::${bot.id}`,
           host,
@@ -155,17 +165,16 @@ export function SuperAgentWorkspace({
     [hosts],
   );
 
-  const previewDecision = useMemo(() => {
-    if (!prompt.trim()) return undefined;
-    return analyzeSuperAgentTask(prompt, hosts);
-  }, [prompt, hosts]);
-
   const resolvedOverride = useMemo(() => {
     if (!overrideTarget) return undefined;
     const [hostId, botId] = overrideTarget.split("::");
     if (!hostId || !botId) return undefined;
     return { hostId, botId };
   }, [overrideTarget]);
+
+  const previewDecision = useMemo(() => prompt.trim() && catalog
+    ? analyzeSuperAgentTask(prompt, catalog.profiles, resolvedOverride) : undefined,
+    [prompt, catalog, resolvedOverride]);
 
   const ticketsByConvKey = useMemo(() => {
     const map = new Map<string, SuperAgentTicket>();
@@ -181,6 +190,9 @@ export function SuperAgentWorkspace({
   const workerEntries = useMemo<WorkerEntry[]>(() => {
     const entries: WorkerEntry[] = [];
     for (const host of hosts) {
+      const bots = new Map((host.connection.state.dispatchWorkers ?? []).map(b => [b.id, b] as const));
+      for (const bot of host.connection.state.bots) bots.set(bot.id, bot);
+      for (const bot of host.bots) bots.set(bot.id, bot);
       for (const conv of host.conversations) {
         if (deleted.has(deletedConversationKey(host.connection.identity.hubPublicKey, conv.id))) continue;
         const convKey = `${host.id}:${conv.id}`;
@@ -195,9 +207,7 @@ export function SuperAgentWorkspace({
         if (!isManagedWorker && !needsAttention && !isWorking) continue;
 
         const botId = conv.botIds[0] ?? ticket?.botId ?? "";
-        const bot = host.bots.find(b => b.id === botId)
-          ?? host.connection.state.bots.find(b => b.id === botId)
-          ?? host.connection.state.dispatchWorkers?.find(b => b.id === botId);
+        const bot = bots.get(botId);
         const botName = bot?.name ?? ticket?.botName ?? "Agent";
 
         let status: WorkerEntry["status"] = "done";
@@ -238,8 +248,14 @@ export function SuperAgentWorkspace({
 
   // Bot fleet live status rollup
   const fleet = useMemo(() => {
+    const byTarget = new Map<string,WorkerEntry[]>();
+    for (const worker of workerEntries) {
+      const id = worker.host.id+"::"+worker.botId;
+      const group = byTarget.get(id);
+      if (group) group.push(worker); else byTarget.set(id,[worker]);
+    }
     return hostOptions.map(opt => {
-      const related = workerEntries.filter(w => w.host.id === opt.host.id && w.botId === opt.botId);
+      const related = byTarget.get(opt.value) ?? [];
       const ask = related.some(w => w.status === "ask");
       const working = related.some(w => w.status === "working");
       const failed = related.some(w => w.status === "failed");
@@ -289,73 +305,48 @@ export function SuperAgentWorkspace({
     return filteredItems[0];
   }, [selectedKey, attentionItems, runningItems, allItems, filteredItems]);
 
-  const handleSubmit = async (forceDispatch = false) => {
-    const text = prompt.trim();
-    if (!text || submitting) return;
-    setActionError("");
-    const decision = analyzeSuperAgentTask(text, hosts);
-    if (!decision) {
-      setActionError("当前没有可用的在线主机或 Agent，请先连接主机。");
-      return;
-    }
-    const finalDecision = resolvedOverride
-      ? (() => {
-          const match = hostOptions.find(opt => opt.value === overrideTarget);
-          if (!match) return decision;
-          return {
-            ...decision,
-            targetHostId: match.host.id,
-            targetHostName: match.host.name,
-            targetBotId: match.botId,
-            targetBotName: match.botName,
-            reason: `已手动指定派发至 ${match.host.name} 的 ${match.botName}`,
-          };
-        })()
-      : decision;
-
-    const shouldDispatch = forceDispatch || sa.mode === "auto";
-    const ticket = createSuperAgentTicket(text, finalDecision, "observing", sa.mode);
-    setPrompt("");
-    setSelectedKey(`ticket:${ticket.id}`);
-    setTab("attention");
-
-    if (shouldDispatch) {
-      setSubmitting(true);
-      try {
-        const res = await dispatchSuperAgentTicket(
-          ticket,
-          hosts,
-          resolvedOverride,
-          sa.mode === "auto" && !forceDispatch ? "auto_dispatch" : "approve",
-        );
-        setSelectedKey(`worker:${res.host.id}:${res.conversation.id}`);
-        setTab("running");
-      } catch (err) {
-        setActionError(err instanceof Error ? err.message : "派发失败，工单已保留在待审队列。");
-      } finally {
-        setSubmitting(false);
-      }
-    }
-  };
-
-  const approveTicket = async (ticket: SuperAgentTicket, override?: { hostId: string; botId: string }) => {
-    if (submitting) return;
+  const sendTicket = async (ticket: SuperAgentTicket, autoStart: boolean, override?: { hostId: string; botId: string }) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setSubmitting(true);
     setActionError("");
     try {
-      const res = await dispatchSuperAgentTicket(ticket, hosts, override, "approve");
-      setSelectedKey(`worker:${res.host.id}:${res.conversation.id}`);
-      setTab("running");
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : "派发失败，请检查目标主机是否在线。");
+      const result = await submitTicket(ticket, hosts, autoStart, override);
+      setFocus({hostId: result.hostId, taskId: result.task.id});
+      setActionError(result.reason ?? "");
+      showDashboard(true);
+    } catch (e) {
+      setActionError((e instanceof Error ? e.message : "主机未确认") + "。请从原工单重试，勿重复新建。");
+      setTab("attention");
+      setSelectedKey("ticket:" + ticket.id);
+      showDashboard(false);
     } finally {
+      inFlight.current = false;
       setSubmitting(false);
     }
   };
 
+  const handleSubmit = async (forceDispatch = false) => {
+    if (inFlight.current || !prompt.trim()) return;
+    if (!previewDecision) {
+      setActionError("没有匹配的可执行目标。请确认主机在线、名称唯一且具有所有者权限，或手动选择目标。");
+      return;
+    }
+    try {
+      const ticket = createSuperAgentTicket(prompt, previewDecision, "observing", sa.mode,
+        {decompose, independentReview: review || undefined});
+      setPrompt("");
+      setSelectedKey("ticket:" + ticket.id);
+      setTab("attention");
+      setActionError("");
+      if (sa.mode === "off") showDashboard(false);
+      else await sendTicket(ticket, forceDispatch || sa.mode === "auto");
+    } catch (e) { setActionError(e instanceof Error ? e.message : "工单保存失败"); }
+  };
+
   const modeButtons: Array<{ mode: SuperAgentMode; label: string; desc: string; icon: typeof Eye }> = [
     { mode: "observe", label: "观察模式", desc: "先评估路由与风险，等你批准再执行", icon: Eye },
-    { mode: "auto", label: "自动托管", desc: "评估后立即创建隔离会话并派发", icon: Zap },
+    { mode: "auto", label: "自动托管", desc: "按主机策略派发，高风险任务等待审批", icon: Zap },
     { mode: "off", label: "暂停", desc: "仅收录工单，不自动派发", icon: PauseCircle },
   ];
 
@@ -374,7 +365,7 @@ export function SuperAgentWorkspace({
             <span className="sa-brand-mark" aria-hidden="true"><Orbit size={16} strokeWidth={1.9}/></span>
             <div>
               <h1>SuperAgent 中枢</h1>
-              <p>少打扰，只呈现需你决策的事项</p>
+              <p>Polaris · 跨主机任务与会话</p>
             </div>
           </div>
         </div>
@@ -391,7 +382,7 @@ export function SuperAgentWorkspace({
                 aria-checked={selected}
                 title={item.desc}
                 className={`sa-mode-btn${selected ? ` is-active is-${item.mode}` : ""}`}
-                onClick={() => setSuperAgentMode(item.mode)}
+                onClick={() => { try { setSuperAgentMode(item.mode); } catch { setActionError("无法保存模式，请检查本地空间"); } }}
               >
                 <Icon size={14} aria-hidden="true"/>
                 <span>{item.label}</span>
@@ -432,7 +423,7 @@ export function SuperAgentWorkspace({
             >
               <option value="">跟随智能路由</option>
               {hostOptions.map(opt => (
-                <option key={opt.value} value={opt.value}>
+                <option key={opt.value} value={opt.value} disabled={!opt.online}>
                   {opt.botName} · {shortHostName(opt.host.name)}{opt.online ? "" : " (离线)"}
                 </option>
               ))}
@@ -446,7 +437,7 @@ export function SuperAgentWorkspace({
                     disabled={!prompt.trim() || submitting}
                     onClick={() => void handleSubmit(false)}
                   >
-                    <Eye size={14} aria-hidden="true"/>加入观察待审
+                    <Eye size={14} aria-hidden="true"/>提交待审
                   </button>
                   <button
                     type="button"
@@ -454,7 +445,7 @@ export function SuperAgentWorkspace({
                     disabled={!prompt.trim() || submitting}
                     onClick={() => void handleSubmit(true)}
                   >
-                    <Zap size={14} aria-hidden="true"/>直接派发
+                    <Zap size={14} aria-hidden="true"/>请求派发
                   </button>
                 </>
               )}
@@ -482,6 +473,14 @@ export function SuperAgentWorkspace({
             </div>
           </div>
         </div>
+        <div className="pol-tools">
+          <button type="button" className="sa-btn" aria-pressed={dashboard} onClick={()=>showDashboard(true)}>主机任务</button>
+          <button type="button" className="sa-btn" aria-pressed={!dashboard} onClick={()=>showDashboard(false)}>会话与草稿 · {attentionCount}</button>
+          <label><input type="checkbox" checked={review} onChange={e=>setReview(e.target.checked)}/> 独立复核</label>
+          <label><input type="checkbox" checked={decompose} onChange={e=>setDecompose(e.target.checked)}/> 按主机策略拆解任务</label>
+          {decompose && <small>子任务在所选主机分别路由</small>}
+          {!!catalog?.unavailable.length && <small>无法读取能力 · {catalog.unavailable.join("、")}</small>}
+        </div>
         {previewDecision && (
           <div className="sa-route-preview">
             <Sparkles size={13} className="sa-route-icon" aria-hidden="true"/>
@@ -496,6 +495,7 @@ export function SuperAgentWorkspace({
         {actionError && <p className="sa-inline-error" role="alert">{actionError}</p>}
       </section>
 
+      {dashboard ? (active && <PolarisTasks hosts={hosts} focus={focus} open={openConversation}/>) : <>
       {fleet.length > 0 && (
         <section className="sa-fleet" aria-label="跨机 Worker 节点">
           {fleet.map(node => {
@@ -638,7 +638,7 @@ export function SuperAgentWorkspace({
               ticket={selectedEntry.ticket}
               hostOptions={hostOptions}
               busy={submitting}
-              onApprove={override => void approveTicket(selectedEntry.ticket, override)}
+              onApprove={override => void sendTicket(selectedEntry.ticket, true, override)}
               onDismiss={() => dismissSuperAgentTicket(selectedEntry.ticket)}
               onRemove={() => { removeSuperAgentTicket(selectedEntry.ticket.id); setSelectedKey(undefined); }}
             />
@@ -650,6 +650,7 @@ export function SuperAgentWorkspace({
           )}
         </section>
       </div>
+      </>}
     </div>
   );
 }
@@ -669,7 +670,7 @@ function TicketInspector({
   onDismiss: () => void;
   onRemove: () => void;
 }) {
-  const defaultValue = `${ticket.decision.targetHostId}::${ticket.decision.targetBotId}`;
+  const defaultValue = `${ticket.submission?.hostId ?? ticket.decision.targetHostId}::${ticket.submission?.botId ?? ticket.decision.targetBotId}`;
   const [target, setTarget] = useState(defaultValue);
   useEffect(() => { setTarget(defaultValue); }, [ticket.id, defaultValue]);
 
@@ -713,11 +714,11 @@ function TicketInspector({
             <select
               id={`sa-edit-${ticket.id}`}
               value={target}
-              disabled={busy || ticket.state !== "observing"}
+              disabled={busy || !!ticket.submission || ticket.state !== "observing"}
               onChange={event => setTarget(event.target.value)}
             >
               {hostOptions.map(opt => (
-                <option key={opt.value} value={opt.value}>
+                <option key={opt.value} value={opt.value} disabled={!opt.online}>
                   {opt.botName} · {opt.host.name}{opt.online ? "" : " (离线)"}
                 </option>
               ))}
@@ -734,10 +735,10 @@ function TicketInspector({
           <div className="sa-ticket-actions">
             <button type="button" className="primary sa-btn" disabled={busy} onClick={() => onApprove(override)}>
               {busy ? <LoaderCircle size={14} className="spin" aria-hidden="true"/> : <CheckCircle2 size={15} aria-hidden="true"/>}
-              批准并派发执行
+              {ticket.submission ? "核对原请求 / 重试" : "提交至主机派发"}
             </button>
-            <button type="button" className="sa-btn" disabled={busy} onClick={onDismiss}>
-              <XCircle size={15} aria-hidden="true"/>驳回 / 关闭
+            <button type="button" className="sa-btn" disabled={busy} onClick={onDismiss} title="只关闭本地草稿，不会取消主机已收到的任务">
+              <XCircle size={15} aria-hidden="true"/>关闭本地草稿
             </button>
           </div>
         )}
@@ -797,6 +798,10 @@ function WorkerInspector({
   const sendFollowUp = async () => {
     const text = draft.trim();
     if (!text || !canReply || sending) return;
+    if (assessRisk({prompt:text}).requiresApproval) {
+      setSendError("此补充涉及敏感操作，请在中枢新建任务并通过主机审批。");
+      return;
+    }
     setSending(true);
     setSendError("");
     try {

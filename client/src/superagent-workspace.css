@@ -938,3 +938,41 @@
   .sa-split { grid-template-columns: 1fr; }
   .sa-queue { max-height: 260px; border-right: none; border-bottom: 1px solid var(--border); }
 }
+
+/* Host-backed execution ledger */
+.sa-risk-pill.is-critical { color: var(--danger); border: 1px solid currentColor; }
+.pol-tasks { flex: 1; min-height: 0; overflow: auto; padding: 12px 16px; }
+.pol-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; margin: 6px 0; }
+.pol-tools label { display: inline-flex; gap: 4px; align-items: center; }
+.pol-tools input[type=search], .pol-tools select {
+  min-width: 0; max-width: 100%; color: var(--text); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; font: inherit;
+}
+.pol-tools small, .pol-tasks small { font-size: 11px; color: var(--muted); }
+.pol-tools [aria-pressed=true], .pol-card[aria-pressed=true] {
+  border-color: var(--accent); background: var(--accent-soft); color: var(--accent);
+}
+.pol-grid { display: grid; grid-template-columns: minmax(225px, 32%) minmax(0, 1fr); gap: 14px; height: calc(100% - 90px); min-height: 220px; }
+.pol-grid.board { grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr); }
+.pol-list, .pol-detail { overflow: auto; min-width: 0; padding: 3px; font-size: 13px; }
+.pol-detail { padding: 14px; line-height: 1.55; border: 1px solid var(--border); border-radius: 12px; overflow-wrap: anywhere; }
+.pol-detail h3, .pol-detail h4, .pol-list h4 { margin: 8px 0; }
+.pol-detail pre { white-space: pre-wrap; font: inherit; }
+.pol-detail small, .pol-card small { font-variant-numeric: tabular-nums; }
+.pol-card {
+  display: grid; justify-items: start; justify-content: stretch; text-align: left; gap: 5px; width: 100%; font: inherit; color: inherit;
+  background: transparent; border: 1px solid var(--border); padding: 10px; margin-bottom: 7px;
+  border-radius: 10px; cursor: pointer; overflow-wrap: anywhere;
+}
+.pol-card:hover { border-color: var(--accent); }
+.board .pol-list { display: grid; grid-template-columns: repeat(3,minmax(145px,1fr)); align-items: start; gap: 8px; }
+.pol-confirm { background: var(--accent-soft); padding: 10px; border-radius: 10px; }
+.pol-confirm button { margin-right: 8px; }
+.superagent-workspace { container-type: inline-size; }
+@container (max-width: 740px) {
+  .sa-shell { overflow: auto; }
+  .pol-grid, .pol-grid.board { display: flex; flex-direction: column; height: auto; }
+  .pol-tasks { flex: none; }
+  .pol-list { max-height: 200px; }
+  .pol-tools input[type=search] { flex: 1; }
+}

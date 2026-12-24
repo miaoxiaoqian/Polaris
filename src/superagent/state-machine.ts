@@ -12,7 +12,7 @@ export const STATE_TRANSITIONS: Record<TaskState, readonly TaskState[]> = {
   analyzing: ["planning", "pending", "awaiting_approval", "failed", "cancelled", "needs_attention"],
   planning: ["awaiting_approval", "queued", "pending", "running", "failed", "cancelled", "needs_attention"],
   awaiting_approval: ["queued", "cancelled", "pending", "paused"],
-  queued: ["dispatching", "paused", "cancelled", "awaiting_approval", "needs_attention", "failed", "retrying", "pending"],
+  queued: ["planning", "dispatching", "paused", "cancelled", "awaiting_approval", "needs_attention", "failed", "retrying", "pending"],
   dispatching: ["accepted", "queued", "retrying", "failed", "cancelled", "needs_attention"],
   accepted: ["running", "waiting_input", "failed", "cancelled", "needs_attention", "paused"],
   running: ["waiting_input", "reviewing", "completed", "paused", "failed", "cancelled", "needs_attention", "retrying"],

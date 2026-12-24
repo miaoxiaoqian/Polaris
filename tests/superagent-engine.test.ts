@@ -398,6 +398,25 @@ describe("SuperAgent 主机引擎集成测试（真实 Hub SQLite 持久化与�
     expect((exported.tasks as unknown[]).length).toBeGreaterThan(0);
   });
 
+  it("holds observed plans across reconciliation and never sends a root as a worker message", async () => {
+    const plan: TaskPlan = { goal:"拆解", maxParallel:1, maxRetriesPerNode:0, replanCount:0, subtasks:
+      ["one","two"].map(key=>({key,title:key,prompt:"阅读说明",role:"developer",dependsOn:[],recommendedBotId:"bot_a"})) };
+    const {task} = await engine.createTask(OWNER,{requestId:"manual-plan",prompt:"阅读说明",plan,autoStart:false});
+    await engine.reconcile(OWNER);
+    expect(task.state).toBe("pending");
+    const [a,b] = (await engine.taskDetail(OWNER,task.id)).children;
+    expect((await engine.dispatchTask(OWNER,a!.id)).dispatched).toBe(false);
+    expect(await countRows("SELECT COUNT(*) AS n FROM sa_execution_attempts")).toBe(0);
+    await engine.dispatchTask(OWNER,task.id);
+    await engine.dispatchTask(OWNER,b!.id);
+    expect(await countRows("SELECT COUNT(*) AS n FROM sa_execution_attempts")).toBe(1);
+    const high = await engine.createTask(OWNER,{requestId:"approval-plan",prompt:"删除临时文件",plan,autoStart:true});
+    expect(high.task.state).toBe("awaiting_approval");
+    const approved = await engine.approveTask(OWNER,high.task.id);
+    expect(approved.task.state).toBe("planning");
+    expect(approved.task.messageId).toBeNull();
+  });
+
   it("DAG 多智能体：上游未满足禁止提前派发子任务；按依赖推进并最终 merge_verified 合并完成根任务", async () => {
     const plan: TaskPlan = {
       goal: "分步产出设计、实现与复核",

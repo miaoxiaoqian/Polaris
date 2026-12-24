@@ -2454,6 +2454,20 @@ export class HubConnection {
    * abort, also ends the transport and body awaits here, so this request's own
    * cleanup runs at once even if a transport ignores abort. Without it the
    * request keeps the general 5-minute bound and unchanged semantics. */
+  superAgentRequest<T>(path: string, body?: object, method = body ? "POST" : "GET", signal?: AbortSignal) {
+    if (this.state.status !== "online" || this.isReadOnly || this.state.user?.role !== "owner") {
+      throw new Error("需要可写的在线主机和所有者权限");
+    }
+    const owner = this.state.user.id;
+    return this.httpRequest<T>("/api/superagent/" + path, {
+      method, signal, ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+    }, { ms: 15000, code: "superagent_request_timeout" }).then(value => {
+      if (this.state.user?.id !== owner || this.state.user.role !== "owner" || this.isReadOnly)
+        throw new Error("主机授权已变化，请重新连接");
+      return value;
+    });
+  }
+
   taskPanel(input?: Record<string, string>) {
     return this.httpRequest<import("./TaskPanel.js").TaskData>("/api/task-panel", input ? {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),

@@ -67,7 +67,7 @@ export type DispatchOptions = {
   hostId?: string;
   /** Explicit retry of a task whose side effects may already have occurred. */
   confirmSideEffectRetry?: boolean;
-  ignoreDependencies?: boolean;
+
 };
 
 export type DispatchResult = {
@@ -698,7 +698,7 @@ export class SuperAgentEngine {
             evidence: { riskFactors: baseRisk.factors.map(f => f.detail) },
           });
         } else {
-          task = await this.advanceToInTx(id, "planning", { reason: "多智能体 DAG 计划已建立，等待子任务按依赖执行", actor: userActor });
+          task = await this.advanceToInTx(id, autoStart ? "planning" : "pending", { reason: autoStart ? "多智能体计划开始执行" : "计划已保存，等待人工启动", actor: userActor });
         }
         // Persist subtask graph nodes and their backing task rows.
         const rootId = id;
@@ -845,7 +845,7 @@ export class SuperAgentEngine {
       if (options.expectedVersion !== undefined && task.version !== options.expectedVersion) throw new HubError("task_version_conflict", 409);
       // A root task with a DAG plan orchestrates subtasks; its own prompt is never sent as a single-shot bot task.
       if (task.plan && task.kind === "task") {
-        if (task.state === "pending" || task.state === "awaiting_approval" || task.state === "planning") {
+        if (["pending", "awaiting_approval", "planning", "queued"].includes(task.state)) {
           const project = await this.projectInTx(ownerId, task.projectId);
           const needsApp = this.needsApproval(task, settings, project) || task.state === "awaiting_approval";
           const appCheck = needsApp ? await this.latestValidApprovalInTx(task) : { valid: true };
@@ -864,6 +864,7 @@ export class SuperAgentEngine {
           }
           return { task: next, dispatched: true, reason: "dag_orchestration", __runGraph: true } as DispatchResult & { __runGraph?: boolean };
         }
+        return { task, dispatched: false, reason: "计划由子任务执行，无法直接发送根任务。" };
       }
 
       if (task.state === "completed" || task.state === "cancelled") {
@@ -887,7 +888,16 @@ export class SuperAgentEngine {
         return { task, dispatched: false, deduplicated: true, reason: "任务已受理或正在执行，不重复发送" };
       }
 
-      if (task.kind === "subtask" && !options.ignoreDependencies) {
+      if (task.kind === "subtask") {
+        const parent = task.parentId && rowToTask(await this.getRowInTx(task.parentId));
+        if (!parent || !["planning", "running"].includes(parent.state)) {
+          return { task, dispatched: false, reason: "父任务未获准运行，不能单独启动子任务。" };
+        }
+        const siblings = await this.db.get<{ n: number }>(
+          "SELECT COUNT(*) AS n FROM sa_tasks WHERE parent_id=? AND id<>? AND state IN ('dispatching','accepted','running','waiting_input','reviewing')",
+          [task.parentId, task.id]);
+        if (Number(siblings?.n) >= (parent.plan?.maxParallel ?? 1))
+          return { task, dispatched: false, reason: "已达到计划并行上限" };
         const deps = await this.dependenciesSatisfiedAsyncInTx(taskId);
         if (!deps.satisfied) return { task, dispatched: false, reason: `上游依赖未满足：${deps.blockedBy.join("、")}` };
       }
@@ -1634,7 +1644,7 @@ export class SuperAgentEngine {
     }, validate);
     const fresh = task.task;
     if (!task.alreadyActive && options.autoStart !== false) {
-      const d = await this.dispatchTask(ownerId, taskId, { ...(options.confirmSideEffectRetry ? { confirmSideEffectRetry: true } : {}), ignoreDependencies: true });
+      const d = await this.dispatchTask(ownerId, taskId, { ...(options.confirmSideEffectRetry ? { confirmSideEffectRetry: true } : {}) });
       return { task: d.task, dispatch: d };
     }
     return { task: fresh, alreadyActive: task.alreadyActive };
