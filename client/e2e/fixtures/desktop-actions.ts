@@ -4,6 +4,10 @@ import { type Locator, type Page } from '@playwright/test';
  * and already-open dialogs keep their direct controls; phone helpers own IM navigation. */
 export async function revealDesktopAction(page: Page, name: string) {
   if ((page.viewportSize()?.width ?? 1360) <= 760) return;
+  // The connection badge can appear before the desktop rail. Settings is a
+  // direct action, even when there's no conversation and no overflow menu.
+  // Let clickAppAction wait for the button instead of probing the chat.
+  if (name === '设置' || name === 'Settings') return;
   if (await page.getByRole('button', { name, exact: true }).filter({ visible: true }).count()) return;
   if (['新建对话', '新建 Bot', '新建群组', '新建定时任务'].includes(name)) {
     await page.getByRole('button', { name: '新建', exact: true }).filter({ visible: true }).click();
