@@ -473,6 +473,18 @@ test("sort deadlines before paging and count every personal and delegated task i
   assert.equal(pinned.items[0].id, task.id);
   const byName = await read({ search: "样例任务 2" });
   assert.ok(byName.items.some((i) => i.id === "fixture_2"));
+  const query = { search: "样例任务", source: "feishu" };
+  const matches = await read(query);
+  assert.equal(matches.counts.all, 605);
+  const finalPage = await read({ ...query, page: 2 });
+  assert.equal(finalPage.items.length, 5);
+  assert.equal(finalPage.more, false);
+  assert.deepEqual(finalPage.counts, matches.counts);
+  const noClosed = await read({ ...query, filter: "closed" });
+  assert.equal(noClosed.items.length, 0);
+  assert.equal(noClosed.counts.closed, 0);
+  assert.deepEqual(noClosed.counts, matches.counts);
+  assert.deepEqual((await read({ ...query, page: 3 })).counts, matches.counts);
 });
 
 test("chat capture uses live membership and exact message ids, never a client supplied body or a title", async (t) => {
@@ -700,4 +712,41 @@ test("large personal tasks use searchable previews and lossless detail", async (
   assert.equal(original.text, goal.slice(0, 300) + "文末提纲");
   assert.equal(original.criteria, criteria.slice(0, 100) + "资料出处");
   assert.equal(original.result, result);
+});
+
+test("task search handles mixed widths, accents and literal punctuation before and after dispatch", async (t) => {
+  const { board, act } = await env(t);
+  const text = "核对 Ｆy２６ 文档";
+  const notes = "长备注".repeat(80) + "ＣＡＦÉ / Cafe\u0301资料 / ① / ｸﾗﾌﾞ / ＊？［］％＿＾－";
+  const id = await act({
+    op: "create",
+    requestId: crypto.randomUUID(),
+    text,
+    notes,
+    criteria: "附 ＲＣ－３ 截图",
+  });
+  await act({ op: "create", requestId: crypto.randomUUID(), text: "核对 FY25 文档", notes: "普通内容" });
+  const find = async (search) => (await board.read("owner", { search })).items.map((row) => row.id);
+  const checks = async () => {
+    for (const search of [
+      "fy26",
+      "ＦＹ２６",
+      "核对 rc-3 café",
+      "CAFÉ资料",
+      "Cafe\u0301资料",
+      "①",
+      "ｸﾗﾌﾞ",
+      "*?[]%_^-",
+      ..."*?[]%_^-",
+    ]) {
+      assert.deepEqual(await find(search), [id], search);
+    }
+    for (const search of ["FY2?", "文*档", "FY2[56]", "核对%文档", "核对_文档"]) {
+      assert.deepEqual(await find(search), [], search);
+    }
+    assert.equal((await board.details("owner", id)).notes, notes);
+  };
+  await checks();
+  await act({ op: "dispatch", id, botId: "agent_test" });
+  await checks();
 });

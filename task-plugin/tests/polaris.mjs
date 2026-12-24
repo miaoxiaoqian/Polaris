@@ -274,6 +274,19 @@ try {
     await tasks.getByLabel("搜索任务").clear();
     await tasks.locator(".tt-rows").getByText("示例任务 5000", { exact: true }).waitFor();
     console.log("PASS: paging and searching outside the latest 300 tasks");
+    await hub.store.db.serial(() =>
+      hub.store.db.run(
+        "INSERT INTO task_plugin_details(owner_id,task_id,notes,deadline,revision) VALUES('owner','sample_1234',?,'',1)",
+        ["备注".repeat(100) + "核对 ＲＣ－３ Café"],
+      ),
+    );
+    await tasks.getByLabel("搜索任务").fill("rc-3 核对 CAFÉ");
+    const match = tasks.locator(".tt-rows").getByText("示例任务 1234", { exact: true });
+    await match.waitFor();
+    assert.equal(await tasks.locator(".tt-row").count(), 1);
+    await tasks.getByLabel("搜索任务").clear();
+    await tasks.locator(".tt-rows").getByText("示例任务 5000", { exact: true }).waitFor();
+    console.log("PASS: search finds a mixed-width word beyond a note preview and outside the first page");
     if (process.env.QA_SLOW_QUERY) {
       const search = tasks.getByLabel("搜索任务");
       const value = "示例任务 3210";

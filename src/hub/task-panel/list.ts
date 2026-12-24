@@ -35,23 +35,65 @@ const categories = {
   today: "NOT closed AND due_today",
 } as const;
 
+// SQLite lower() only folds ASCII. Match simple case pairs and full-width
+// forms in the same bound pattern. Each ASCII character is a literal class,
+// including *, ?, [ and ]. ] and - go first in their class, ^ goes last.
+function searchPattern(term: string) {
+  const pattern = Array.from(term, (ch) => {
+    const lower = ch.toLowerCase();
+    const pair = lower === ch ? ch.toUpperCase() : lower;
+    const forms = pair !== ch && pair.toLowerCase() === lower && [...pair].length === 1 ? ch + pair : ch;
+    if (ch < "!" || ch > "~") return forms === ch ? ch : "[" + forms + "]";
+    const wide = Array.from(forms, (c) => String.fromCharCode(c.charCodeAt(0) + 0xfee0)).join("");
+    return "[" + (ch === "^" ? wide + forms : forms + wide) + "]";
+  }).join("");
+  return pattern === term || term.includes("\0")
+    ? { literal: true, value: term }
+    : { literal: false, value: "*" + pattern + "*" };
+}
+
+// Preserve a pasted original when normalization changes a symbol or kana.
+// Decomposed accents are common in filenames copied from macOS.
+function searchTerm(word: string) {
+  const raw = word.replace(/[！-～]/gu, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0));
+  const normalized = raw.normalize("NFKC");
+  const forms = new Set([normalized, raw, normalized.normalize("NFD")]);
+  const variants = Array.from(forms, searchPattern);
+  // Check the exact spelling with a fast byte search before falling back
+  // to full-width and case variants.
+  if (!variants[0]!.literal) variants.unshift({ literal: true, value: word });
+  return variants;
+}
+
+const countSQL = `SELECT json_object(${Object.entries(categories)
+  .map(([key, expression]) => `'${key}',COUNT(CASE WHEN ${expression} THEN 1 END)`)
+  .join(",")}) AS totals FROM matched`;
+
 // Page on IDs first. In particular, SQLite must not materialize a large
 // result, prompt or long note for each row just to sort the inbox.
 export async function readBoard(db: HubDatabase, owner: string, view?: PanelView) {
-  const terms = [
-    ...new Set(
-      view?.search?.normalize("NFKC").slice(0, 160).toLowerCase().trim().split(/\s+/).filter(Boolean) ?? [],
-    ),
-  ];
+  const terms = [...new Set(view?.search?.slice(0, 160).trim().split(/\s+/).filter(Boolean) ?? [])];
   const page = Number.isSafeInteger(view?.page) && view!.page! > 0 ? Math.min(view!.page!, 1_000_000) : 0;
   const filter =
     view?.filter && Object.hasOwn(categories, view.filter) ? (view.filter as keyof typeof categories) : "all";
   const source = view?.source && view.source !== "all" ? view.source : undefined;
-  const bindings = [Date.now() - 86400000, owner, ...terms, owner, ...terms];
-  // Free text is always a bound parameter. % and _ have no wildcard meaning.
-  const search = (columns: string) => terms.map(() => ` AND instr(lower(${columns}),?)>0`).join("");
+  // Literal byte comparisons go first, before costlier mixed-case matches.
+  const patterns = terms
+    .map(searchTerm)
+    .sort((a, b) => a.length - b.length || b[0]!.value.length - a[0]!.value.length);
+  const values = patterns.flat().map((term) => term.value);
+  const bindings = [Date.now() - 86400000, owner, ...values, owner, ...values];
+  const search = (columns: string) =>
+    patterns
+      .map((variants) => {
+        const any = variants.map(({ literal }) =>
+          literal ? `instr(CAST(${columns} AS BLOB),CAST(? AS BLOB))>0` : `(${columns}) GLOB ?`,
+        );
+        return ` AND (${any.join(" OR ")})`;
+      })
+      .join("");
   const taskSearch = search(
-    "t.title||' '||t.prompt||' '||COALESCE(t.result,'')||' '||COALESCE(t.bot_name,b.name,'')||' '||COALESCE(d.notes,'')",
+    "t.title||' '||t.prompt||' '||COALESCE(t.acceptance_criteria,'')||' '||COALESCE(t.result,'')||' '||COALESCE(t.bot_name,b.name,'')||' '||COALESCE(d.notes,'')",
   );
   const inboxSearch = search(
     "i.text||' '||i.criteria||' '||COALESCE(i.result,'')||' '||COALESCE(i.bot_name,'')||' '||COALESCE(d.notes,'')",
@@ -81,7 +123,7 @@ export async function readBoard(db: HubDatabase, owner: string, view?: PanelView
     LEFT JOIN task_plugin_details d ON d.owner_id=t.owner_id AND d.task_id=t.id
     ${taskSearch ? "LEFT JOIN bots b ON b.id=t.target_bot_id" : ""}
     WHERE t.owner_id=? AND t.parent_id IS NULL${view ? "" : " AND i.id IS NOT NULL"}${taskSearch}
-  ), matched AS (
+  ), matched AS ${terms.length ? "MATERIALIZED" : ""} (
     SELECT id,managed,source,closed,deadline,recent,sequence,needs_acceptance,child_attention,
       CASE WHEN child_attention OR needs_acceptance THEN 'review' ELSE state END AS state,
       (deadline=? OR (length(deadline)>10 AND deadline>=? AND deadline<?)) AS due_today
@@ -94,7 +136,11 @@ export async function readBoard(db: HubDatabase, owner: string, view?: PanelView
   const start = Date.parse(view?.start ?? "");
   const midnight = Date.parse((view?.day ?? "") + "T00:00:00.000Z");
   const offset = Number.isFinite(start - midnight) ? start - midnight : 0;
+  // Count the matched keys in the same statement as the search. A separate
+  // count would scan all long notes, prompts and results twice on every page.
+  const totals = terms.length ? `,(${countSQL}) AS totals` : "";
   const keys = await db.all<{
+    totals?: string;
     id: string;
     managed: number;
     state: Row["state"];
@@ -102,7 +148,7 @@ export async function readBoard(db: HubDatabase, owner: string, view?: PanelView
     needs_acceptance: number;
   }>(
     candidates +
-      ` SELECT id,managed,state,child_attention,needs_acceptance FROM matched
+      ` SELECT id,managed,state,child_attention,needs_acceptance${totals} FROM matched
     WHERE ${categories[filter]} ORDER BY closed, (NOT closed AND deadline IS NULL),
       CASE WHEN NOT closed THEN julianday(deadline)+(CASE WHEN length(deadline)=10 THEN 1+(?-1)/86400000.0 ELSE 0 END) END,
       (state='active'),recent DESC,sequence DESC,id LIMIT ? OFFSET ?`,
@@ -110,18 +156,12 @@ export async function readBoard(db: HubDatabase, owner: string, view?: PanelView
   );
   const more = keys.length > pageSize;
   if (more) keys.pop();
-  const counts =
-    more || page || filter !== "all"
-      ? await db.get<Record<string, number>>(
-          candidates +
-            " SELECT " +
-            Object.entries(categories)
-              .map(([key, expression]) => `COUNT(CASE WHEN ${expression} THEN 1 END) AS "${key}"`)
-              .join(",") +
-            " FROM matched",
-          bindings,
-        )
-      : undefined;
+  let counts: Record<string, number> | undefined;
+  if (more || page || filter !== "all") {
+    const summary =
+      keys[0]?.totals ?? (await db.get<{ totals: string }>(candidates + " " + countSQL, bindings))?.totals;
+    if (summary) counts = JSON.parse(summary);
+  }
   let focusOnly: string | undefined;
   if (
     view?.focus &&
