@@ -63,7 +63,9 @@ describe("engine turns for a Claude /resume binding", () => {
     vi.mocked(stat).mockReset();
     try { await adapter?.destroy(); } finally {
       adapter = undefined;
-      await rm(root, { recursive: true, force: true });
+      // Delivery can finish just before the session or archive store releases
+      // its last filesystem lock. Retry only transient errors during teardown.
+      await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
     }
   });
 
