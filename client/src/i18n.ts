@@ -20,6 +20,37 @@ export { localeBcp47, localeIntlTag, normalizeLocale, SUPPORTED_LANGUAGES };
 
 export { UI_CATALOGS };
 
+// The first view has a small dictionary in both languages. Keep imports
+// separate so the bundler cannot preload an unselected language.
+const dictionaries = {
+  en: () => import("./locales/en.json"),
+  ja: () => import("./locales/ja.json"),
+};
+const loaded = new Set<SupportedLocale>();
+const requests = new Map<SupportedLocale, Promise<void>>();
+let workspace = false;
+
+export const catalogError = () => t("无法加载所选语言，请重新打开 Polaris。");
+
+function loadCatalog(language: SupportedLocale) {
+  if (language === "zh" || loaded.has(language)) return;
+  const existing = requests.get(language);
+  if (existing) return existing;
+  const pending = dictionaries[language]().then(module => {
+    UI_CATALOGS[language] = module.default;
+    loaded.add(language);
+  }).finally(() => requests.delete(language));
+  requests.set(language, pending);
+  return pending;
+}
+
+// Wait for saved preferences before loading a workspace dictionary. A device
+// may be set to Chinese even when its browser defaults to another language.
+export function prepareWorkspaceLocale(next: LocalePreference, onFailure: () => void) {
+  workspace = true;
+  return setLocale(next, onFailure);
+}
+
 let preference: LocalePreference = "system";
 let locale: SupportedLocale = "zh";
 const listeners = new Set<() => void>();
@@ -28,9 +59,22 @@ export function getLocale(): SupportedLocale {
   return locale;
 }
 
-export function setLocale(next: LocalePreference): void {
+export function setLocale(next: LocalePreference, onFailure?: () => void): void | Promise<void> {
   preference = next;
   const resolved = resolveLocalePreference(next);
+  const pending = workspace && loadCatalog(resolved);
+  if (pending) {
+    // A slower previous selection must not undo a newer choice.
+    return pending.then(() => {
+      if (resolveLocalePreference(preference) === resolved) applyLocale(resolved);
+    }, () => {
+      if (resolveLocalePreference(preference) === resolved) onFailure?.();
+    });
+  }
+  applyLocale(resolved);
+}
+
+function applyLocale(resolved: SupportedLocale) {
   const htmlLang = localeBcp47(resolved);
   const changed = resolved !== locale;
   locale = resolved;

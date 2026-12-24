@@ -81,7 +81,7 @@ test("an abandoned first enrollment can be removed without trapping the welcome 
     await page.getByRole("button", { name: "从此设备移除", exact: true }).click();
     await page.getByRole("checkbox").check();
     await page.getByRole("button", { name: "确认移除", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "连接你的 TaroBird", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "连接你的 Polaris", exact: true })).toBeVisible();
     await expect(page.getByLabel("配对码", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect((await hub.store.devices("owner")).filter(device => device.id !== "pairing_fixture_owner")).toHaveLength(0);

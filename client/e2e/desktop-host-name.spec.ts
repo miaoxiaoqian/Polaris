@@ -47,7 +47,7 @@ test("joining an existing network first registers the named local host without o
   });
   await expect(page.getByLabel("主机名称", { exact: true })).toHaveValue("我的 Windows");
   await page.getByRole("button", { name: "加入已有网络", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "连接你的 TaroBird" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "连接你的 Polaris" })).toBeVisible();
   expect(await page.evaluate(() => (window as any).hostNameFixture)).toEqual({ starts: 1, paired: 1, savedName: "我的 Windows", connected: 0 });
 });
 
@@ -109,6 +109,6 @@ test("a database from a newer version says to update the App instead of retrying
     fixture.renderPairing();
   });
   await page.getByRole("button", { name: "将这台电脑设为主机", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("主机数据来自更新版本的 TaroBird");
+  await expect(page.getByRole("alert")).toContainText("主机数据来自更新版本的 Polaris");
   await expect(page.getByRole("alert")).not.toContainText("请重试");
 });

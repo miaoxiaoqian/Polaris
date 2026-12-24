@@ -194,7 +194,7 @@ test("pending pairing renews on same-host #pair= link and switches cleanly on di
     })).hash;
     await page.evaluate((hash) => { window.location.hash = hash; }, otherHostHash);
     await expect.poll(() => page.evaluate(() => window.location.hash)).toBe("");
-    await expect(page.getByRole("heading", { name: "连接你的 TaroBird" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "连接你的 Polaris" })).toBeVisible();
     await expect(page.getByText("已读取浏览器配对链接", { exact: true })).toBeVisible();
     // Returning to the pending pairing still lets us approve the renewed code.
     await page.getByRole("button", { name: "返回配对申请", exact: true }).click();

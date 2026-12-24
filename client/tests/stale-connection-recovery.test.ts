@@ -346,6 +346,77 @@ describe("HubConnection stale-state handling (issue #754)", () => {
     connection.close();
   });
 
+  it.each(["receipt", "timeout", "cancel"] as const)("defers the first web socket during registration until %s", async mode => {
+    Object.defineProperty(document, "hidden", { value: false });
+    const identity = makeIdentity({
+      pendingPairing: { code: "", expiresAt: 0, request: { requestId: "request-a" } },
+    });
+    io.socket.mockImplementation(() => fakeSocket());
+    io.fetch.mockImplementation(async () => Response.json({ ok: true, publicKey: HUB_KEY_A }));
+    const connection = new HubConnection(identity, makeStubCache(identity));
+    try {
+      await connection.start();
+      await vi.advanceTimersByTimeAsync(350);
+      expect(io.socket).not.toHaveBeenCalled();
+      if (mode === "receipt") {
+        identity.pendingPairing = { code: "12345678", expiresAt: Date.now() + 60_000 };
+        connection.resume(true);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(io.socket).toHaveBeenCalledTimes(1);
+      } else if (mode === "cancel") {
+        connection.close();
+      }
+      await vi.advanceTimersByTimeAsync(1149);
+      expect(io.socket).toHaveBeenCalledTimes(mode === "receipt" ? 1 : 0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(io.socket).toHaveBeenCalledTimes(mode === "cancel" ? 0 : 1);
+      expect(connection.state.status).not.toBe("online");
+    } finally { connection.close(); }
+  });
+
+  it.each([
+    { mode: "visible", delays: [2500, 3000, 5500, 5500] },
+    { mode: "hidden", delays: [5500] },
+    { mode: "expired", delays: [5500] },
+    { mode: "no receipt", delays: [5500] },
+  ])("bounds the initial approval check for a $mode request", async ({ mode, delays }) => {
+    Object.defineProperty(document, "hidden", { value: mode === "hidden" });
+    const identity = makeIdentity({
+      pendingPairing: {
+        code: mode === "no receipt" ? "" : "12345678",
+        expiresAt: Date.now() + 60_000,
+        serverTimeOffset: mode === "expired" ? 65_000 : 0,
+      },
+    });
+    const sockets: ReturnType<typeof fakeSocket>[] = [];
+    io.socket.mockImplementation(() => {
+      const ws = fakeSocket();
+      ws.close.mockImplementation(() => ws.onclose?.({ code: 4001 }));
+      sockets.push(ws);
+      return ws;
+    });
+    io.fetch.mockImplementation(async () => Response.json({ ok: true, publicKey: HUB_KEY_A }));
+    const connection = new HubConnection(identity, makeStubCache(identity));
+    try {
+      await connection.start();
+      for (const [index, delay] of delays.entries()) {
+        const ws = sockets[index]!;
+        ws.onopen!();
+        await vi.advanceTimersByTimeAsync(0);
+        ws.onmessage!({ data: JSON.stringify({ v: 1, type: "error", code: "untrusted_device", retryable: false }) });
+        await vi.advanceTimersByTimeAsync(delay - 1);
+        expect(sockets).toHaveLength(index + 1);
+        expect(connection.state.awaitingApproval).toBe(true);
+        expect(connection.state.status).toBe("offline");
+        await vi.advanceTimersByTimeAsync(1);
+        expect(sockets).toHaveLength(index + 2);
+      }
+      expect(io.sign).not.toHaveBeenCalled();
+    } finally {
+      connection.close();
+    }
+  });
+
   it("exposes isPairingRequired on device_pairing_required and stops without persisting revocation", async () => {
     const identity = makeIdentity({ keyRef: "device_phone_a" });
     const ws = fakeSocket();

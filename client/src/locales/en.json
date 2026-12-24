@@ -1584,6 +1584,7 @@
   "未能清理{0}。旧连接已停止，请重试；重新打开应用也会继续清理。": "Could not clear {0}. The old connection has stopped. Retry; reopening the app also resumes cleanup.",
   "重试清理": "Retry cleanup",
   "正在清理{0}…": "Clearing {0}…",
+  "无法加载所选语言，请重新打开 Polaris。": "Could not load the selected language. Reopen Polaris to try again.",
   "无法读取本地数据，请重试。": "Could not read local data. Please retry.",
   "请先回答这个问题": "Please answer this question first",
   "回答问题": "Answer questions",

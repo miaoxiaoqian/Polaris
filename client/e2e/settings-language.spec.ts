@@ -94,3 +94,49 @@ for (const width of [1360, 320]) test(`settings language changes preserve drafts
     }
   } finally { await page.close(); await hub.close(); await rm(root, { recursive: true, force: true }); }
 });
+
+test("deferred languages respect the last selection and survive saved-language reload", async ({ browser }) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "client-language-order-"));
+  const hub = await HubServer.start({ stateDir: root, clientDir: path.resolve("dist") });
+  const context = await browser.newContext({ serviceWorkers: "block", locale: "zh-CN" });
+  const page = await context.newPage();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let japanese = 0, english = 0;
+  try {
+    await page.route("**/assets/ja-*.js", async route => {
+      japanese++;
+      await gate;
+      await route.continue();
+    });
+    await page.route("**/assets/en-*.js", async route => {
+      english++;
+      await route.continue();
+    });
+    await page.goto(hub.url);
+    await preparePairing(page, hub);
+    await page.getByRole("button", { name: "配对此设备", exact: true }).click();
+    await hub.auth.approve(await page.getByLabel("配对码", { exact: true }).innerText(), "local-owner");
+    await expect(page.locator(".connection-pill.online")).toHaveCount(1, { timeout: 15000 });
+    await openSettings(page, "general");
+    expect([japanese, english]).toEqual([0, 0]);
+    await page.locator("#language").selectOption("ja");
+    await expect.poll(() => japanese).toBe(1);
+    await page.locator("#language").selectOption("en");
+    await expect(page.getByRole("dialog", { name: "Settings", exact: true })).toBeVisible();
+    const done = page.waitForResponse("**/assets/ja-*.js");
+    release();
+    await (await done).finished();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    expect([japanese, english]).toEqual([1, 1]);
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Settings", exact: true }).first()).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    expect([japanese, english]).toEqual([1, 2]);
+  } finally {
+    release();
+    await context.close();
+    await hub.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

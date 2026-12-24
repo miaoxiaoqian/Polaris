@@ -15,7 +15,7 @@ test("fresh browser contexts reach pairing without loading chat or the Markdown 
     for (let i = 0; i < 5; i++) {
       // Isolate first-view work from the service worker's background offline
       // precache. This is browser-context startup, not native app cold start.
-      const context = await browser.newContext({ serviceWorkers: "block" });
+      const context = await browser.newContext({ serviceWorkers: "block", locale: "zh-CN" });
       try {
         const page = await context.newPage();
         const errors: string[] = []; page.on("pageerror", (error) => errors.push(error.message));
@@ -47,6 +47,7 @@ test("fresh browser contexts reach pairing without loading chat or the Markdown 
       expect(sample.scriptBytes).toBeGreaterThan(0);
       expect(sample.scriptBytes).toBeLessThan(700_000);
       expect(sample.scripts.some((name) => /\/App-[^/]+\.js$/.test(name))).toBe(false);
+      expect(sample.scripts.some(name => /\/(?:HostApp|en|ja)-[^/]+\.js$/.test(name))).toBe(false);
       expect(sample.scripts.some((name) => name.includes("markdown.worker"))).toBe(false);
       expect(sample.scripts.some((name) => /PdfPreview|pdf\.worker/.test(name))).toBe(false);
     }
@@ -127,4 +128,52 @@ test("a missing chat chunk has recoverable feedback and retains the approved dev
     expect(((await hub.store.devices("owner")).filter(device => device.id !== "pairing_fixture_owner"))).toHaveLength(1);
     expect(requested).toBe(2); expect(errors).toEqual([]);
   } finally { release(); await context.close(); await hub.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test("two empty tabs converge on one pending device and require approval before showing tasks", async ({ browser }) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "client-first-tabs-"));
+  const hub = await HubServer.start({ stateDir: root, clientDir: path.resolve("dist") });
+  const context = await browser.newContext({ serviceWorkers: "block", locale: "zh-CN" });
+  const errors: string[] = [];
+  let requests = 0;
+  try {
+    const tabs = await Promise.all([context.newPage(), context.newPage()]);
+    const [first, second] = tabs;
+    await context.route("**/api/pair", async route => {
+      if (route.request().method() === "POST") {
+        requests++;
+        // The other tab opens its registry while the first response is in flight.
+        await new Promise(resolve => setTimeout(resolve, 650));
+      }
+      await route.continue();
+    });
+    await Promise.all(tabs.map(async tab => {
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(hub.url);
+      await expect(tab.getByRole("heading", { name: "连接你的 Polaris" })).toBeVisible();
+    }));
+    const code = (page: typeof first) => page.getByLabel("配对码", { exact: true });
+    const tasks = (page: typeof first) => page.getByRole("button", { name: "任务", exact: true }).first();
+    await preparePairing(first, hub);
+    await first.getByRole("button", { name: "配对此设备", exact: true }).click();
+    const value = await code(first).innerText();
+    await expect(code(second)).toHaveText(value, { timeout: 10000 });
+    for (const tab of tabs) await expect(tasks(tab)).toBeHidden();
+    await hub.auth.approve(value, "local-owner");
+    await Promise.all(tabs.map(tab => expect(tasks(tab)).toBeVisible({ timeout: 15000 })));
+    // Browsers without database enumeration must load the paired directory.
+    await second.addInitScript(() => {
+      Object.defineProperty(indexedDB, "databases", { configurable: true, value: undefined });
+    });
+    await second.reload();
+    await tasks(second).click();
+    await expect(second.locator(".tt-add")).toBeVisible();
+    expect((await hub.store.devices("owner")).filter(device => device.id !== "pairing_fixture_owner")).toHaveLength(1);
+    expect(requests).toBe(1);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+    await hub.close();
+    await rm(root, { recursive: true, force: true });
+  }
 });

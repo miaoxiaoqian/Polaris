@@ -499,7 +499,7 @@ test("Windows offers local hosting and can return from failed remote pairing", a
   await expect(page.getByRole("heading", { name: "从这台电脑开始" })).toBeVisible();
   await expect(page.getByRole("button", { name: "将这台电脑设为主机", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "加入已有网络", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "连接你的 TaroBird" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "连接你的 Polaris" })).toBeVisible();
   await expect(page.getByRole("button", { name: "粘贴连接信息", exact: true })).toBeVisible();
   await expect(page.getByLabel("主机身份公钥", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "手动连接与高级选项", exact: true }).click();
@@ -779,7 +779,7 @@ test("paired route probe timeouts stay unavailable and preserve host name withou
     return { error, health: connection.state.routeHealth };
   });
   expect(result).toEqual({
-    error: "无法通过中转或公网地址连接「macmini」，正在自动重试。请确认主机未休眠、TaroBird 正在运行，且中转服务在线。",
+    error: "无法通过中转或公网地址连接「macmini」，正在自动重试。请确认主机未休眠、Polaris 正在运行，且中转服务在线。",
     health: [
       { url: "https://primary.invalid", status: "unreachable", reason: "timeout" },
       { url: "https://backup.invalid", status: "unreachable", reason: "timeout" },
@@ -857,7 +857,7 @@ test("pairing clears stale diagnostics across navigation and surfaces /api/pair 
   await importNativeInvitation(page, key);
   // First attempt fails with native_tls_untrusted and surfaces its diagnostic code
   await page.getByRole("button", { name: "配对此设备", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("主机证书不受信任");
+  await expect(page.getByRole("alert")).toContainText("转发或公网线路证书不受信任");
   await page.getByText("技术诊断", { exact: true }).click();
   await expect(page.locator(".pairing-diagnostic")).toContainText("诊断码：native_tls_untrusted");
 

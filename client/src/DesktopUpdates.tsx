@@ -236,7 +236,7 @@ export function DesktopUpdates({ visible = true }: { visible?: boolean } = {}) {
     catch (error) { setAccountError(githubUpdateError(error)); }
     finally { setAccountBusy(false); }
   };
-  return <section className="desktop-updates"><h3>{t("应用更新")}</h3><p>TaroBird {state.version ?? ""}</p>
+  return <section className="desktop-updates"><h3>{t("应用更新")}</h3><p>Polaris {state.version ?? ""}</p>
     {state.phase === "disabled" ? <p className="muted">{state.disabledByPolicy ? t("已禁用应用内更新检查，请通过系统包管理器更新 TaroBird。") : state.releaseRepositoryMissing ? t("此版本构建时未设置发布仓库，应用内更新检查已关闭。") : t("此开发版本尚未配置签名更新源。")}</p> : <>
       {state.provider === "github" && !state.public && <>
         {state.authenticated ? <><p>{t("已登录 GitHub：{0}", state.login ?? "GitHub")}</p><button disabled={busy || updateBlocked} onClick={() => { void logout(); }}>{t("退出 GitHub 登录")}</button></> : <>

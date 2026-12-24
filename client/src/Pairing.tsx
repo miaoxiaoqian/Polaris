@@ -12,7 +12,7 @@ import { connectionConfiguration, multipathConfiguration } from "./connection-ro
 import { orderedRoutes, type Deployment } from "../../src/client-protocol/routes.js";
 import { wireDevicePlatform } from "../../src/client-protocol/device-platform.js";
 import { createIdentity, randomNonce } from "./identity.js";
-import { cache, type Route, type Identity, type PendingPairing } from "./storage.js";
+import type { Route, Identity, PendingPairing } from "./storage.js";
 import { nativePlatform, deleteNativeIdentity } from "./native.js";
 import { t, useLocale } from "./i18n.js";
 import { hubFetch, usesPinnedTransport } from "./transport.js";
@@ -21,7 +21,7 @@ import { classifyRouteKind, diagnoseRouteFailures, routeDiagnosisMessage, type R
 import { pairingInviteError } from "./pairing-invite-errors.js";
 import { inspectBrowserPairingHash, stripBrowserPairingHash, type ConnectPayload } from "./web-browser.js";
 import { PairingCandidateRaceError, racePairingCandidates, type PairingProbeSuccess } from "./pairing-candidate-race.js";
-import { CloudAccountEntry } from "./CloudMembershipSettings.js";
+const CloudAccountEntry = lazy(() => import("./CloudMembershipSettings.js").then(module => ({ default: module.CloudAccountEntry })));
 
 const PairingCode = lazy(() => import("./PairingCode.js").then(module => ({ default: module.PairingCode })));
 const PairingScanner = lazy(() => import("./PairingCode.js").then(module => ({ default: module.PairingScanner })));
@@ -33,14 +33,15 @@ class PairingRequestError extends Error { constructor(readonly code: string, mes
 class PairingDiagnosticError extends Error { constructor(message: string, readonly diagnostic?: string) { super(message); } }
 const idle = { status: "offline" as const, error: undefined as string | undefined, routeDiagnosis: undefined as RouteDiagnosis | undefined, awaitingApproval: false };
 const noopSubscribe = () => () => undefined;
-export function Pairing({ connected, save, beforePair, discard, cancel, pendingConnection, manage, manageConnections, existingHostStatus, browserImport, consumeBrowserImport, localHostReady = false }: PairingProps) {
+export function Pairing({ connected, save, prepare, beforePair, discard, cancel, pendingConnection, manage, manageConnections, existingHostStatus, browserImport, consumeBrowserImport, localHostReady = false }: PairingProps) {
   useLocale();
   const [preparedLocal, setPreparedLocal] = useState<Identity>();
-  const saveLocal = async (identity: Identity, name: string) => { if (save) await save(identity, name); else await cache.saveIdentity(identity); setPreparedLocal(identity); setName(name); };
+  const saveLocal = async (identity: Identity, name: string) => { if (save) await save(identity, name); else await (await import("./storage.js")).cache.saveIdentity(identity); setPreparedLocal(identity); setName(name); };
   const platform = nativePlatform(), desktop = platform === "macos" || platform === "windows" || platform === "linux", phone = platform === "ios" || platform === "android";
   const [remote, setRemote] = useState(!!pendingConnection?.identity.pendingPairing), [manual, setManual] = useState(platform === "web");
   const [hostName, setHostName] = useState(t("我的主机"));
   const [scan, setScan] = useState(false), [inputMode, setInputMode] = useState<"scan" | "text" | "image">("scan"), [optionsOpen, setOptionsOpen] = useState(false), [expectedKey, setExpectedKey] = useState<string>();
+  useEffect(() => { if (scan) prepare?.(); }, [scan, prepare]);
   const [invite, setInvite] = useState<string>();
   const [requestError, setRequestError] = useState<string>();
   const [manualKey, setManualKey] = useState(""); const trustedKey = expectedKey ?? (manualKey.replace(/\s/g, "") || undefined);
@@ -165,6 +166,7 @@ export function Pairing({ connected, save, beforePair, discard, cancel, pendingC
     }
     imported.current = true;
     setFromBrowserLink(fromBrowser);
+    if (payload.invite) prepare?.();
     setInvite(payload.invite);
     setDeployment(payload.deployment);
     // Same bookkeeping as a scanned code: the candidate list always belongs to
@@ -299,7 +301,7 @@ export function Pairing({ connected, save, beforePair, discard, cancel, pendingC
       const identityRoutes = [available.route, ...routes.filter(route => route.url !== available.route.url)];
       const device = await createIdentity(name.trim(), identityRoutes); device.deployment = routeDeployment; device.hubPublicKey = available.publicKey; created = device;
       device.pendingPairing = { code: "", expiresAt: 0, request: { invite, requestId: randomNonce() } };
-      if (save) await save(device, hostName); else await cache.saveIdentity(device);
+      if (save) await save(device, hostName); else await (await import("./storage.js")).cache.saveIdentity(device);
       persisted = true;
       setIdentity(device); setNow(Date.now());
     } catch (e) {
@@ -315,23 +317,45 @@ export function Pairing({ connected, save, beforePair, discard, cancel, pendingC
     const expected = { requestId: request.requestId, code: identity.pendingPairing!.code };
     admission.current = true; setBusy(true); clearError(); setRouteFailure(undefined); setRequestError(undefined);
     const failedAttempts: RouteFailureAttempt[] = [];
-    try {
+    const key = identity.hubPublicKey;
+    const send = async () => {
       const active = identity.routes.find(route => route.url === pendingConnection.state.route?.url && route.certificateAuthority === pendingConnection.state.route?.certificateAuthority);
       const ordered = orderedRoutes(identity.routes);
       let fastWinner: Route | undefined;
       if (!active && ordered.length > 1) {
         fastWinner = await racePairingCandidates(ordered, {
-          probe: (route, signal) => probeHealth(route, identity.hubPublicKey, signal),
+          probe: (route, signal) => probeHealth(route, key, signal),
         }).then(winner => winner.route, () => undefined);
       }
       const routes = [active, fastWinner, ...ordered].filter((route): route is Route => !!route);
       let next: PendingPairing | undefined, failure: unknown;
       for (const route of routes.filter((route, index) => routes.findIndex(other => other.url === route.url) === index)) {
-        try { next = await requestPair(identity, route, identity.hubPublicKey, request); break; }
+        try { next = await requestPair(identity, route, key, request); break; }
         catch (e) { if (e instanceof PairingRequestError) throw e; failure = e; failedAttempts.push({ route, error: e }); }
       }
       if (!next) throw failure ?? new Error("pairing_response_unknown");
       await pendingConnection.cache.savePendingPairing(identity, next, expected);
+      return next;
+    };
+    try {
+      // A second tab can mount between registration and the HTTP response.
+      // Share only the matching receipt and keep the durable compare-and-set
+      // on writes. A later request, changed device or approval always wins.
+      const next = platform === "web" && navigator.locks
+        ? await navigator.locks.request(`polaris-pair:${identity.deviceId}`, async () => {
+          const saved = await pendingConnection.cache.identity();
+          const receipt = saved?.pendingPairing;
+          if (pendingConnection.isClosed || !saved || saved.deviceId !== identity.deviceId ||
+              saved.hubPublicKey !== key || saved.publicKey !== identity.publicKey ||
+              !receipt || receipt.request?.requestId !== request.requestId) {
+            throw new Error("pairing_request_changed");
+          }
+          if (receipt.code && !expected.code) return receipt;
+          if (receipt.code !== expected.code || receipt.request.invite !== request.invite) throw new Error("pairing_request_changed");
+          return send();
+        })
+        : await send();
+      if (pendingConnection.isClosed || identity.pendingPairing?.request?.requestId !== expected.requestId) return;
       identity.pendingPairing = next; pendingConnection.identity.pendingPairing = next;
       setNow(Date.now()); pendingConnection.refreshCache(); pendingConnection.resume(true);
     } catch (e) {
@@ -458,7 +482,7 @@ export function Pairing({ connected, save, beforePair, discard, cancel, pendingC
     {!pending && displayedError && <p ref={failure} role="alert" className="error-text">{displayedError}</p>}
     {!pending && displayedError && diagnostic && <details className="pairing-options pairing-diagnostic"><summary>{t("技术诊断")}</summary><p className="muted">{t("诊断码：{0}", diagnostic)}</p></details>}
     {!pending && reviewing && !displayedError && routeHint}
-    {!pending && !reviewing && !fromBrowserLink && <CloudAccountEntry/>}
+    {platform !== "web" && !pending && !reviewing && !fromBrowserLink && <Suspense fallback={null}><CloudAccountEntry/></Suspense>}
     <footer><ShieldCheck size={13} aria-hidden="true"/>{t("只有经过你确认的设备才能访问 Bot。")}</footer>
   </div>{!pending && <PairingIntro/>}</div>
   {scan && <Suspense fallback={null}><PairingScanner initialMode={inputMode} close={() => setScan(false)} receive={(payload) => {
@@ -472,6 +496,7 @@ export function Pairing({ connected, save, beforePair, discard, cancel, pendingC
     imported.current = true;
     setFromBrowserLink(false);
     const directRoutes = payload.routes.filter(isDirectRoute);
+    if (payload.invite) prepare?.();
     setInvite(payload.invite);
     setDeployment(payload.deployment); setImportedRoutes(payload.routes); setImportedDirects(directRoutes); setLegacyDirect(directRoutes[0]); setAddress(directRoutes[0]?.url ?? ""); setRelays(payload.routes.filter(isRelayRoute)); setExpectedKey(payload.hubPublicKey); setManual(false); setOptionsOpen(false); clearError(); setRouteFailure(undefined);
   }}/></Suspense>}</main>;

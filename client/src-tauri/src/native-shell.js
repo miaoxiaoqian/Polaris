@@ -32,7 +32,7 @@
   // Do not call window.stop(): it can leave Chromium's frame scheduler stopped
   // and make a failure/retry screen unresponsive. Only constant markup enters.
   document.open();
-  document.write("<!doctype html><html><head><meta charset='utf-8'><title>TaroBot</title></head><body></body></html>");
+  document.write("<!doctype html><html><head><meta charset='utf-8'><title>Polaris</title></head><body></body></html>");
   document.close();
   const html = document.documentElement || document.appendChild(document.createElement("html"));
   const body = document.createElement("body");
@@ -40,18 +40,18 @@
   body.style.cssText = "margin:0;min-height:100vh;display:grid;place-items:center;background:#fafafa;color:#202126;font:15px/1.6 system-ui,sans-serif";
   const card = document.createElement("main");
   card.style.cssText = "box-sizing:border-box;width:min(480px,calc(100vw - 40px));padding:28px;border:1px solid #dedee4;border-radius:18px;background:white";
-  const title = document.createElement("h1"); title.textContent = "正在更新 TaroBot 页面"; title.style.cssText = "font-size:20px;margin:0 0 12px";
+  const title = document.createElement("h1"); title.textContent = "正在更新 Polaris 页面"; title.style.cssText = "font-size:20px;margin:0 0 12px";
   const detail = document.createElement("p"); detail.textContent = "正在移除旧版页面缓存。配对信息和聊天草稿会保留。";
-  const status = document.createElement("p"); status.setAttribute("role", "status"); status.textContent = "TaroBot " + version;
+  const status = document.createElement("p"); status.setAttribute("role", "status"); status.textContent = "Polaris " + version;
   const retry = document.createElement("button"); retry.textContent = "重新尝试"; retry.hidden = true;
   retry.style.cssText = "padding:8px 16px;font:inherit;border:1px solid #ccc;border-radius:8px;background:#fff;cursor:pointer";
   card.append(title, detail, status, retry); body.append(card);
   let busy = false;
   let attempt = 0;
   const fail = (code) => {
-    busy = false; title.textContent = "TaroBot 页面更新未完成";
+    busy = false; title.textContent = "Polaris 页面更新未完成";
     detail.textContent = "配对信息和聊天草稿仍然保留。请重新尝试；若仍失败，请将此页截图发给我们。";
-    status.textContent = "TaroBot " + version + " · " + code; retry.hidden = false; retry.disabled = false;
+    status.textContent = "Polaris " + version + " · " + code; retry.hidden = false; retry.disabled = false;
   };
   const recover = async () => {
     if (busy) return;

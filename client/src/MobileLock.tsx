@@ -3,7 +3,6 @@ import { Capacitor } from "@capacitor/core";
 import { LockKeyhole, LoaderCircle } from "lucide-react";
 import { LockController } from "./lock-controller.js";
 import { t, useLocale, setLocale } from "./i18n.js";
-import { HostRegistry } from "./host-registry.js";
 import { nativeDevice } from "./native-device.js";
 import { deviceStorageErrorMessage } from "./connection-verification.js";
 
@@ -21,15 +20,21 @@ export function MobileLock({ children }: { children: ReactNode }) {
   useLocale(); const native = Capacitor.isNativePlatform(); const state = useSyncExternalStore(lock.subscribe, lock.snapshot); const opened = useRef(false);
   const hidden = native && (!state.ready || state.locked); if (!hidden) opened.current = true;
   useEffect(() => { if (!native) return; let disposed = false; let remove: (() => void) | undefined;
-    const registry = new HostRegistry();
-    void registry.preferences().then((preferences) => { if (!disposed) setLocale(preferences.locale); }).catch(() => undefined).finally(() => registry.close());
+    void import("./host-registry.js").then(async ({ HostRegistry }) => {
+      if (disposed) return;
+      const registry = new HostRegistry();
+      try {
+        const preferences = await registry.preferences();
+        if (!disposed) setLocale(preferences.locale);
+      } finally { registry.close(); }
+    }).catch(() => undefined);
     void lock.initialize();
     void import("@capacitor/app").then(async ({ App }) => { const listener = await App.addListener("appStateChange", ({ isActive }) => { if (!isActive) lock.background(); }); if (disposed) await listener.remove(); else remove = () => { void listener.remove(); }; });
     return () => { disposed = true; remove?.(); };
   }, [native]);
   useLayoutEffect(() => { document.documentElement.dataset.mobileLocked = hidden ? "true" : "false"; return () => { delete document.documentElement.dataset.mobileLocked; }; }, [hidden]);
   if (!native) return children;
-  return <><div className="mobile-lock-content" hidden={hidden} inert={hidden} aria-hidden={hidden}>{opened.current ? children : null}</div>{hidden && <main className="app-lock-screen"><LockKeyhole size={36}/><h1>TaroBird</h1><p>{state.ready ? t("解锁后查看你的对话") : t("正在检查应用锁…")}</p><button className="primary" disabled={state.busy} onClick={() => { void (state.ready ? lock.unlock() : lock.initialize()); }}>{state.busy ? <LoaderCircle className="spin" size={18}/> : state.ready ? t("解锁") : t("重试")}</button>{state.error && <p role="alert" className="error-text">{lockError(state.error)}</p>}</main>}</>;
+  return <><div className="mobile-lock-content" hidden={hidden} inert={hidden} aria-hidden={hidden}>{opened.current ? children : null}</div>{hidden && <main className="app-lock-screen"><LockKeyhole size={36}/><h1>Polaris</h1><p>{state.ready ? t("解锁后查看你的对话") : t("正在检查应用锁…")}</p><button className="primary" disabled={state.busy} onClick={() => { void (state.ready ? lock.unlock() : lock.initialize()); }}>{state.busy ? <LoaderCircle className="spin" size={18}/> : state.ready ? t("解锁") : t("重试")}</button>{state.error && <p role="alert" className="error-text">{lockError(state.error)}</p>}</main>}</>;
 }
 export function MobileLockSettings() {
   useLocale(); const state = useSyncExternalStore(lock.subscribe, lock.snapshot);

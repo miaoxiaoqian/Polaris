@@ -1,5 +1,4 @@
 import { preparePairing } from "./fixtures/pairing-invite.js";
-import { clickAppAction } from "./fixtures/desktop-actions.js";
 import { waitForClientOnline } from "./fixtures/mobile.js";
 import { test, expect } from "@playwright/test";
 import { createServer } from "./fixtures/vite.js";
@@ -147,10 +146,10 @@ test("failed local purge survives restart, stays disconnected and can retry with
     // Recovery renders a direct control after registry hydration, without the
     // ordinary workspace menu. Wait for that surface before choosing a route.
     await expect(page.getByRole("button", { name: "设备与网络", exact: true })).toBeVisible();
-    await clickAppAction(page, "设备与网络", page.getByRole("button", { name: "设备与网络", exact: true })); await page.getByRole("dialog", { name: "设备与网络", exact: true }).getByRole("button", { name: "此设备的连接", exact: true }).click(); await expect(page.getByRole("button", { name: "重试清理", exact: true })).toBeVisible(); expect(sockets).toBe(initialSockets);
+    await page.getByRole("button", { name: "设备与网络", exact: true }).click(); await page.getByRole("dialog", { name: "设备与网络", exact: true }).getByRole("button", { name: "此设备的连接", exact: true }).click(); await expect(page.getByRole("button", { name: "重试清理", exact: true })).toBeVisible(); expect(sockets).toBe(initialSockets);
     await page.setViewportSize({ width: 390, height: 844 }); await page.screenshot({ path: info.outputPath("reset-recovery-phone.png") });
     await page.evaluate(() => localStorage.removeItem("fail-test-reset")); await page.getByRole("button", { name: "重试清理", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "连接你的 TaroBird" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "连接你的 Polaris" })).toBeVisible();
     const completed = await readSettings(); expect(Object.keys(completed).filter((key) => key !== "preferences")).toEqual(["cacheGeneration"]); expect(await page.evaluate(() => document.documentElement.dataset.palette)).toBe(selectedPalette);
     expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("dark"); expect(sockets).toBe(initialSockets);
     expect((await hub.store.conversations("owner")).map((item) => item.id)).toContain(conversation.id);

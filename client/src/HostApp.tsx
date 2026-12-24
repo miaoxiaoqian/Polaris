@@ -82,7 +82,7 @@ import { clearHostPush } from "./notifications.js";
 import { clearHostShares } from "./share-inbox.js";
 import { hostCleanupError, pairingState, pairingStateLabel } from "./pairing-state.js";
 import type { ResetStep } from "./local-reset.js";
-import { setLocale, t, useLocale } from "./i18n.js";
+import { catalogError, prepareWorkspaceLocale, setLocale, t, useLocale } from "./i18n.js";
 import "./hosts.css";
 import type { MobileHost, MobileScrollPositions, MobileTab } from "./MobileHome.js";
 import { createMobileInboxStore, type MobileInboxStore } from "./mobile-inbox-store.js";
@@ -218,6 +218,7 @@ export type PairingProps = {
   browserImport?: BrowserPairingImport;
   consumeBrowserImport?: (serial: number) => void;
   save?: (identity: Identity, hostName: string) => Promise<void>;
+  prepare?: () => void;
   beforePair?: (publicKey: string) => Promise<void>;
   discard?: (identity: Identity) => Promise<void>;
   cancel?: () => void;
@@ -270,6 +271,27 @@ type HostAppProps = { Workspace: ComponentType<WorkspaceProps>; Pairing: Compone
 const hostLifetimeKey = import.meta.hot ? import.meta.url : "production";
 function hostConnectionLabel(entry: ConnectedHost): string {
   return entry.connection?.state.status === "online" ? t("已连接") : browserPeerRouteUnavailable(entry.host.publicKey, entry) ? browserPeerRouteLabel() : t("离线");
+}
+
+// Both first-run browsers and existing workspaces persist the same pending
+// identity. The Host connection still performs authentication and approval.
+async function persistPairing(registry: HostRegistry, identity: Identity, name: string) {
+  await navigator.locks.request("tarocub-first-pairing", async () => {
+    const legacy = new ClientCache();
+    try {
+      if (!(await registry.list()).length && !await legacy.identity()) { await legacy.initializeIdentity(identity); await registry.importLegacy(name); }
+      else await registry.add(identity, name);
+    } finally { legacy.close(); }
+  });
+}
+
+export async function saveFirstPairing(identity: Identity, name: string) {
+  const registry = new HostRegistry();
+  try {
+    await persistPairing(registry, identity, name);
+  } finally {
+    registry.close();
+  }
 }
 
 export function HostApp(props: HostAppProps) {
@@ -637,7 +659,13 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
   useEffect(() => {
     let alive = true;
     void (async () => {
-      const prefs = await registry.preferences(); if (!alive) return; setLocale(prefs.locale); setPreferences(prefs);
+      const prefs = await registry.preferences();
+      if (!alive) return;
+      await prepareWorkspaceLocale(prefs.locale, () => {
+        if (alive) setError(catalogError());
+      });
+      if (!alive) return;
+      setPreferences(prefs);
       // Complete old single-host cleanup before importing its database. It is
       // never reused as the multi-host removal path.
       if (await cache.pendingReset() && !(await registry.list()).length) { setLegacyReset(true); return; }
@@ -734,7 +762,8 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
   }, [pool]);
   useEffect(() => {
     if (loading) return;
-    setLocale(preferences.locale); applyAppearance(preferences); setTicketConversationsVisible(preferences.showTicketConversations); document.documentElement.style.setProperty("--font-size", `${preferences.fontSize}px`);
+    void setLocale(preferences.locale, () => setError(catalogError()));
+    applyAppearance(preferences); setTicketConversationsVisible(preferences.showTicketConversations); document.documentElement.style.setProperty("--font-size", `${preferences.fontSize}px`);
     void registry.savePreferences(preferences).catch(() => setError(t("无法保存外观设置。")));
   }, [preferences, loading, registry]);
   useEffect(() => { const query = matchMedia("(prefers-color-scheme: dark)"); query.addEventListener("change", syncThemeColor); return () => query.removeEventListener("change", syncThemeColor); }, []);
@@ -1283,13 +1312,7 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
       setLocalHostKey(pool.localHostKey); showLocalIssue();
       if (pool.localHostKey) await registry.rememberNativeLocalHost(pool.localHostKey);
     }
-    await navigator.locks.request("tarocub-first-pairing", async () => {
-      const legacy = new ClientCache();
-      try {
-        if (!(await registry.list()).length && !await legacy.identity()) { await legacy.initializeIdentity(identity); await registry.importLegacy(name); }
-        else await registry.add(identity, name);
-      } finally { legacy.close(); }
-    });
+    await persistPairing(registry, identity, name);
     if (isDesktop() && identity.pendingPairing && pool.localHostKey && identity.hubPublicKey !== pool.localHostKey) {
       const local = state.hosts.find(entry => entry.host.publicKey === pool.localHostKey);
       if (canOfferDesktopJoin(local?.connection?.state.network, pool.localHostKey, identity.hubPublicKey!) !== false) rememberJoin({ sourceKey: pool.localHostKey, targetKey: identity.hubPublicKey! });
@@ -1630,7 +1653,14 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
 
   if (loading) return <div className="loading-screen"><BrandMark/><span><LoaderCircle className="spin" size={16}/>{t("正在打开 TaroBird…")}</span></div>;
   if (legacyReset) return <Suspense fallback={<div className="loading-screen" role="status"><LoaderCircle className="spin"/></div>}><LocalReset complete={() => location.reload()}/></Suspense>;
-  if ((error || localStartupError) && !initialized.current) return <StartupFailure message={localStartupError || error} attempts={startupAttempts}/>;
+  if ((error || localStartupError) && !initialized.current) {
+    // During initial startup the directory is not available yet. A recovery
+    // notice promising access to other hosts only applies once it has opened.
+    const message = localIssue === "background"
+      ? t("本机运行组件未能正常响应，暂时无法进入 TaroBird。")
+      : localStartupError || error;
+    return <StartupFailure message={message} attempts={startupAttempts}/>;
+  }
   return <SidebarOverviewContext.Provider value={overviewControl}><LocalHostKeyContext.Provider value={localHostKey}><BotMessageHostsContext.Provider value={state.hosts}><WorkbenchLibraryContext.Provider value={{ hosts: libraryHosts, open: openLibraryFile, request: workbenchFileRequest, consumed: serial => setWorkbenchFileRequest(old => old?.serial === serial ? undefined : old) }}>{state.hosts.filter((entry) => entry.connection).map((entry) => <DirectoryObserver key={entry.host.registrationId} entry={entry} changed={changed} windowsTray={windowsTray}/>)}
     {!!localStartupError && <div className="host-error" role="alert"><span className="host-error-text">{localStartupError}</span><span className="host-error-actions">{localStopped && <LocalHostStartButton control={localStartControl} className="primary"/>}<button type="button" onClick={() => setLocalStartupError("")}>{t("关闭")}</button></span>{localStopped && <LocalHostStartError control={localStartControl}/>}</div>}
     {!!error && <div className="host-error" role="alert"><span className="host-error-text">{error}</span><span className="host-error-actions"><button type="button" onClick={() => setError("")}>{t("关闭")}</button></span></div>}

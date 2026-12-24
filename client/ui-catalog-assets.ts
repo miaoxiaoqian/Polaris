@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import ts from "typescript-api";
 import { fileURLToPath } from "node:url";
 import { normalizePath, type Plugin } from "vite";
 
@@ -10,8 +12,8 @@ export function packedUiCatalogModule(english: Catalog, japanese: Catalog): stri
     Object.hasOwn(english, key) ? english[key] : null,
     Object.hasOwn(japanese, key) ? japanese[key] : null,
   ]);
-  // Keep both dictionaries synchronous and available offline, but ship each
-  // common source-language key once. Null denotes a missing translation.
+  // Keep first-view labels synchronous and share source-language keys.
+  // Null distinguishes a missing translation from an empty string.
   return `export const UI_CATALOGS = (() => {
     const en = Object.create(null);
     const ja = Object.create(null);
@@ -23,15 +25,49 @@ export function packedUiCatalogModule(english: Catalog, japanese: Catalog): stri
   })();`;
 }
 
+// Discover literal translations for the initial shell and the pairing dialogs
+// that can open before a Host is registered. Ignore type-only dependencies.
+export function startupTranslationKeys(root: string): Set<string> {
+  const keys = new Set<string>();
+  const visited = new Set<string>();
+  const scan = (file: string) => {
+    if (visited.has(file)) return;
+    visited.add(file);
+    const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest);
+    const follow = (name: string) => {
+      if (!name.startsWith(".") || !name.endsWith(".js")) return;
+      const base = resolve(dirname(file), name.slice(0, -3));
+      for (const ext of [".ts", ".tsx"]) if (existsSync(base + ext)) { scan(base + ext); break; }
+    };
+    const visit = (node: ts.Node) => {
+      if (ts.isStringLiteralLike(node)) keys.add(node.text);
+      if (ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly && ts.isStringLiteral(node.moduleSpecifier)) {
+        follow(node.moduleSpecifier.text);
+      }
+      if (ts.isExportDeclaration(node) && !node.isTypeOnly && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+        follow(node.moduleSpecifier.text);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  };
+  for (const entry of ["main", "PairingCode", "PairingRouteOptions"]) scan(resolve(root, entry + ".tsx"));
+  return keys;
+}
+
 export function uiCatalogAssets(): Plugin {
   const module = normalizePath(fileURLToPath(new URL("./src/locales/ui-catalogs.ts", import.meta.url)));
   const parse = (name: "en" | "ja"): Catalog => JSON.parse(readFileSync(new URL(`./src/locales/${name}.json`, import.meta.url), "utf8"));
   return {
-    name: "tarobird-pack-ui-catalogs",
+    name: "polaris-pack-ui-catalogs",
     enforce: "pre",
     apply: "build",
     load(id) {
-      if (id === module) return packedUiCatalogModule(parse("en"), parse("ja"));
+      if (id === module) {
+        const keys = startupTranslationKeys(dirname(dirname(module)));
+        const subset = (catalog: Catalog) => Object.fromEntries(Object.entries(catalog).filter(([key]) => keys.has(key)));
+        return packedUiCatalogModule(subset(parse("en")), subset(parse("ja")));
+      }
     },
   };
 }

@@ -90,7 +90,7 @@ test("a stopped local host can be started from the banner and the devices page",
   await banner.getByRole("button", { name: "关闭" }).click();
   await expect(banner).toHaveCount(0);
   await page.evaluate(() => (window as any).host.release());
-  await expect(banner.locator(".local-host-start-error")).toHaveText("未启动：主机数据来自更新版本的 TaroBird。请先更新 App，再启动本机主机。数据未改动。");
+  await expect(banner.locator(".local-host-start-error")).toHaveText("未启动：主机数据来自更新版本的 Polaris。请先更新 App，再启动本机主机。数据未改动。");
   await expect(banner.locator(".local-host-start-error")).not.toHaveAttribute("role");
   await expect(banner.getByRole("button", { name: "启动本机主机" })).not.toHaveAttribute("aria-disabled");
   await page.screenshot({ path: test.info().outputPath("start-failed.png") });
@@ -102,7 +102,7 @@ test("a stopped local host can be started from the banner and the devices page",
   await expect(localRow).toBeVisible();
   const pageStart = manager.locator(".network-local-start").getByRole("button", { name: "启动本机主机" });
   await expect(pageStart).toBeEnabled();
-  await expect(manager.locator(".network-local-start").getByRole("status")).toContainText("更新版本的 TaroBird");
+  await expect(manager.locator(".network-local-start").getByRole("status")).toContainText("更新版本的 Polaris");
   await page.screenshot({ path: test.info().outputPath("devices-local-entry.png") });
 
   // Success: reconnects through the ordinary recovery path; entries disappear.
@@ -113,6 +113,12 @@ test("a stopped local host can be started from the banner and the devices page",
   await page.evaluate(() => (window as any).host.release());
   await expect(banner).toHaveCount(0);
   await expect(manager.locator(".network-local-start")).toHaveCount(0);
+  // The banner clears when the local controller is available. The connection
+  // pool still has to open the saved device before it can start the socket.
+  await expect.poll(() => page.evaluate(() => {
+    const { starts, localKey } = (window as any).readback();
+    return starts.filter((key: string) => key === localKey).length;
+  })).toBe(1);
   const result = await page.evaluate(() => (window as any).readback());
   expect(result.calls.filter((c: any) => c.command === "desktop_host" && c.action === "start")).toHaveLength(2);
   // After start: resume, then the native controller pairing, then the connection.

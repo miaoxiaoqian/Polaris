@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { idSchema } from "./index.js";
+import { idSchema } from "./id.js";
 
 export const AUTH_STATUS_CAPABILITY = "auth-status.v1";
 export const authDeniedSchema = z.object({

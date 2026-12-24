@@ -42,8 +42,8 @@ test.use({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537
 
 test("unknown native startup shows useful safe diagnostics and retries without creating an identity", async ({ page }) => {
   await page.goto(url);
-  await expect(page.getByRole("heading", { name: "TaroBird 暂时无法启动" })).toBeVisible();
-  await expect(page.getByRole("alert")).toHaveText("本机运行组件未能正常响应，暂时无法进入 TaroBird。");
+  await expect(page.getByRole("heading", { name: "Polaris 暂时无法启动" })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveText("本机运行组件未能正常响应，暂时无法进入 Polaris。");
   const card = await page.locator(".startup-failure-card").boundingBox();
   const retry = await page.getByRole("button", { name: "重新尝试" }).boundingBox();
   expect(card!.width).toBeLessThanOrEqual(502); expect(retry!.y - card!.y).toBeLessThan(300);
@@ -66,18 +66,18 @@ test("unknown native startup shows useful safe diagnostics and retries without c
 
 test("uninstall/reinstall residual pairing and drafts survive repeated startup failures", async ({ page }) => {
   await page.goto(url + "?saved");
-  await expect(page.getByRole("heading", { name: "TaroBird 暂时无法启动" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Polaris 暂时无法启动" })).toBeVisible();
   const before = await page.evaluate(() => (window as any).bootState());
   expect(before.draft).toBe("draft before reinstall");
   await page.getByRole("button", { name: "重新尝试" }).click();
-  await expect(page.getByRole("heading", { name: "TaroBird 暂时无法启动" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Polaris 暂时无法启动" })).toBeVisible();
   expect(await page.evaluate(() => (window as any).bootState())).toEqual(before);
   expect(await page.evaluate(() => (window as any).bootRequests.filter((r: any) => r.command === "desktop_host").map((r: any) => r.action))).toEqual(["resume", "status"]);
 });
 
 test("unrecognized native diagnostics cannot expose paths, tokens or raw stderr", async ({ page }) => {
   await page.goto(url);
-  await expect(page.getByRole("heading", { name: "TaroBird 暂时无法启动" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Polaris 暂时无法启动" })).toBeVisible();
   expect(await page.evaluate(() => {
     const parse = (window as any).startupAttempt;
     return [parse("status", new Error("private C:\\Users\\secret token=123")),

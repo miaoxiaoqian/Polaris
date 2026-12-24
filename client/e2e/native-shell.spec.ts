@@ -97,14 +97,14 @@ test("failed worker removal stops old scripts, redacts errors and allows an expl
     }
     ${bootstrap}` });
   await page.goto(origin, { waitUntil: "commit" }).catch(() => undefined);
-  await expect(page.getByRole("heading")).toHaveText("TaroBird 页面更新未完成");
-  await expect(page.getByRole("status")).toHaveText("TaroBird test-version · native_shell_recovery_failed");
+  await expect(page.getByRole("heading")).toHaveText("Polaris 页面更新未完成");
+  await expect(page.getByRole("status")).toHaveText("Polaris test-version · native_shell_recovery_failed");
   expect(await page.evaluate(() => !!(window as any).newShellExecuted)).toBe(false);
   await expect(page.locator("body")).not.toContainText("private-path-and-token");
   await page.getByRole("button", { name: "重新尝试" }).click();
   await expect(page.getByRole("button", { name: "重新尝试" })).toBeEnabled();
   await page.reload({ waitUntil: "commit" }).catch(() => undefined);
-  await expect(page.getByRole("status")).toHaveText("TaroBird test-version · native_shell_still_cached");
+  await expect(page.getByRole("status")).toHaveText("Polaris test-version · native_shell_still_cached");
 });
 
 test("stalled cache recovery times out without reloading or running the old app", async ({ page, context }) => {
@@ -116,21 +116,25 @@ test("stalled cache recovery times out without reloading or running the old app"
     }
     ${bootstrap}` });
   await page.goto(origin, { waitUntil: "commit" });
-  await expect(page.getByRole("heading")).toHaveText("正在更新 TaroBird 页面");
+  await expect(page.getByRole("heading")).toHaveText("正在更新 Polaris 页面");
   await page.clock.fastForward(10_001);
-  await expect(page.getByRole("status")).toHaveText("TaroBird test-version · native_shell_timeout");
+  await expect(page.getByRole("status")).toHaveText("Polaris test-version · native_shell_timeout");
   await expect(page.getByRole("button", { name: "重新尝试" })).toBeEnabled();
   expect(await page.evaluate(() => !!(window as any).newShellExecuted)).toBe(false);
 });
 
 test("the production native entry does not register a PWA worker", async ({ page, context }) => {
   await context.addInitScript(() => {
-    Object.assign(window, { isTauri: true, __TAURI_INTERNALS__: { invoke: async () => { throw "desktop_host_launch_failed|os=5"; } } });
+    Object.assign(window, { isTauri: true, __TAURI_INTERNALS__: { invoke: async (command: string) => {
+      if (command === "desktop_migration_mode") return { transition: false, appVersion: "test-version" };
+      if (command === "desktop_migration_status") return { exports: [], imported: [] };
+      throw "desktop_host_launch_failed|os=5";
+    } } });
     (window as any).workerRegistrations = [];
     navigator.serviceWorker.register = async (url) => { (window as any).workerRegistrations.push(url); throw new Error("unexpected native registration"); };
   });
   await page.goto(origin + "/?production");
-  await expect(page.getByRole("heading", { name: "TaroBird 暂时无法启动" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Polaris 暂时无法启动" })).toBeVisible();
   expect(await page.evaluate(() => (window as any).workerRegistrations)).toEqual([]);
 });
 

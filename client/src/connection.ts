@@ -1,4 +1,5 @@
 import { dayBounds } from "../../src/task-deadline.js";
+import { pairingRemaining } from "./pairing-time.js";
 import { ENGINE_TASK_DETAILS_CAPABILITY } from "../../src/client-protocol/engine-tasks.js";
 import { TEAMWORK_CAPABILITY } from "../../src/client-protocol/teamwork.js";
 import { CODEX_PICKER_CATALOG_CAPABILITY } from "../../src/client-protocol/model.js";
@@ -435,6 +436,7 @@ export class HubConnection {
   private networkBlocked = false;
   private deviceRevoked = false;
   private pairingRequired = false;
+  private approvalChecks = 0;
   private authRejected = false;
   private authRejectedCode?: "untrusted_device" | "signature_invalid";
   private readonly authRejectedRoutes = new Set<string>();
@@ -660,6 +662,14 @@ export class HubConnection {
       if (revoked) { this.deviceRevoked = true; if (this.networkPin) this.networkBlocked = true; this.close(); this.update({ error: t("此设备已被吊销，请重新配对"), routeDiagnosis: undefined }); return; }
       void this.downloadCheckpoints.sweep().catch(() => undefined);
       void sweepTemporaryDownloads().catch(() => undefined);
+      // A fresh web pairing must register before the Host can trust it. The
+      // pairing form resumes on receipt. Keep a fallback for a lost reply,
+      // another tab finishing approval, or a form that is no longer mounted.
+      const pairing = this.identity.pendingPairing;
+      if (pairing?.code === "" && pairing.request?.requestId && !document.hidden && nativePlatform() === "web") {
+        this.reconnect = setTimeout(() => { void this.connect(); }, 1500);
+        return;
+      }
       await this.connect();
     })();
     this.starting = work.catch((error: unknown) => {
@@ -1410,10 +1420,19 @@ export class HubConnection {
     });
     const identityMismatch = this.state.routeDiagnosis?.code === "identity-mismatch";
     const delay = browserPeerUnavailable ? browserPeerRetryDelay(++this.browserPeerFailures)
-      : this.identity.pendingPairing ? 5500
+      : this.identity.pendingPairing ? this.approvalDelay()
       : (this.authRejected && !hasUntriedRoute) || identityMismatch ? Math.min(60_000, 15_000 * 2 ** Math.min(this.retry++, 2))
       : this.retry++ === 0 ? 0 : Math.min(10_000, 250 * 2 ** Math.min(this.retry - 2, 5));
     this.reconnect = setTimeout(() => { void this.connect(); }, delay);
+  }
+  private approvalDelay(): number {
+    // Check once during the first wait while a new code is on screen. Later
+    // checks keep the previous cadence, including after a manual reconnect.
+    const pending = this.identity.pendingPairing;
+    if (this.approvalChecks >= 2 || !this.state.awaitingApproval || !pending?.code ||
+        document.hidden || nativePlatform() !== "web" ||
+        !pairingRemaining(pending.expiresAt, Date.now(), pending.serverTimeOffset)) return 5500;
+    return this.approvalChecks++ === 0 ? 2500 : 3000;
   }
   private async pollPreferredRoute(generation: number, wake = false): Promise<void> {
     if (document.hidden) { this.preferred = undefined; return; }

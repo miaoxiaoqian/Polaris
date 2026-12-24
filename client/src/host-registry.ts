@@ -1,4 +1,5 @@
 import { adhdLegacyBoardSchema, adhdViewSchema, adhdBoardSchema, emptyAdhdBoard, type AdhdBoardState } from "./adhd-board-state.js";
+import { HOST_DIRECTORY, hostChangeChannel } from "./host-registry-events.js";
 import { deleteDB, openDB, type DBSchema } from "idb";
 import { runtimeHostId } from "./runtime-host-id.js";
 export { runtimeHostId } from "./runtime-host-id.js";
@@ -75,10 +76,10 @@ export class HostRegistry {
   private readonly db;
   private readonly channel?: BroadcastChannel;
   private readonly listeners = new Set<() => void>();
-  constructor(readonly databaseName = "tarocub-hosts-v1") {
+  constructor(readonly databaseName = HOST_DIRECTORY) {
     this.db = openDB<Registry>(databaseName, 2, { upgrade(db, version) { if (version < 1) { db.createObjectStore("hosts", { keyPath: "id" }); db.createObjectStore("meta"); } if (version < 2) db.createObjectStore("networkCandidates", { keyPath: "id" }); }, blocking: () => this.close() });
     if (typeof BroadcastChannel !== "undefined") {
-      this.channel = new BroadcastChannel(`${databaseName}:changed`);
+      this.channel = new BroadcastChannel(hostChangeChannel(databaseName));
       this.channel.onmessage = () => this.listeners.forEach((listener) => listener());
     }
   }

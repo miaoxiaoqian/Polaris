@@ -67,4 +67,8 @@ optimizeDeps: { include: ["unified", "remark-parse", "remark-rehype", "remark-gf
 worker: { format: "es" },
 resolve: { conditions: ["worker", "module", "browser", "development|production"], dedupe: ["react", "react-dom", "zod"] }, // Fetch lazy modules once via import(). A failed WebKit modulepreload can
 // poison the following import even across reload; CSS loading is preserved.
-build: { modulePreload: false, target: "es2022", chunkSizeWarningLimit: 1200 }, server: { port: 1420, strictPort: true, fs: { allow: [".."] } } });
+build: {
+  // Lazily imported workspaces share the database wrapper with migration.
+  // Initialize its dependencies before the persistent client cache opens.
+  rolldownOptions: { output: { strictExecutionOrder: true } },
+  modulePreload: { polyfill: false }, target: "es2022", chunkSizeWarningLimit: 1200 }, server: { port: 1420, strictPort: true, fs: { allow: [".."] } } });

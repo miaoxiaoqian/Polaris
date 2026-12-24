@@ -32,6 +32,7 @@ async function hostStates(page: Page) {
   await expect(rows.first()).toBeVisible();
   const states = await rows.evaluateAll(nodes => Object.fromEntries(nodes.map(node => [node.getAttribute("aria-label"), node.querySelector(".saved-host-state")?.textContent])));
   await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "关闭设置", exact: true }).click();
   return states;
 }
 
@@ -66,7 +67,7 @@ test("an expired request offers paste and the normal add flow, stays renewable, 
     await clickAppAction(page, "连接另一台主机"); await expect(page.getByRole("heading", { name: "用已配对设备确认" })).toBeVisible();
     // ...and one explicit choice returns to the normal add flow with scan and paste.
     await page.getByRole("button", { name: "连接其他主机", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "连接你的 TaroBird" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "连接你的 Polaris" })).toBeVisible();
     for (const name of ["粘贴连接信息", "导入二维码图片", "扫描连接二维码", "返回配对申请"]) await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
     await approve(page, c, await request(page, c, "主机丙"));
     expect(await others(b)).toHaveLength(0);

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { idSchema } from "./index.js";
+import { idSchema } from "./id.js";
 const httpsUrl = z.string().max(4096).url().refine((v) => { const u = new URL(v); return u.protocol === "https:" && !u.username && !u.password && !u.hash; }, "HTTPS push endpoint required");
 const pushKeysSchema = z.object({ p256dh: z.string().min(80).max(128).regex(/^[A-Za-z0-9_=-]+$/), auth: z.string().min(16).max(64).regex(/^[A-Za-z0-9_=-]+$/) }).strict();
 /** The installed iOS App's bundle identifier. Sent only to Hubs that advertise
