@@ -52,9 +52,47 @@ export function displayDeadline(value: string, now: number) {
 const datePattern =
   /[今明][天日早晚]|后天|(?:本|这|下)?(?:周|星期)[一二三四五六日天]|20\d{2}\s*[-年/]\s*\d{1,2}\s*[-月/]\s*\d{1,2}(?:\s*[日号])?|\d{1,2}\s*月\s*\d{1,2}(?:\s*[日号])?/gu;
 const clockPattern =
-  /^\s*(凌晨|早上|上午|下午|晚上|中午)?\s*(?:(\d{1,2}|十一|十二|[一二两三四五六七八九十])(?:[点时](?:(半)|([0-5]?\d)分?)?|[:：]([0-5]\d)))?\s*/u;
-const prefix = /(?:截止|最晚|截至|限时|不晚于|deadline|due)(?:日期|时间)?(?:到|在|为|是)?[：:\s]*$/iu;
-const suffix = /^(?:之前|以前|前(?!往|台|端|面|天|后|进|的|一|两)|截止|以内)/u;
+  /^\s*(凌晨|早上|上午|下午|晚上|中午)?\s*(?:(\d{1,2}|[零一二两三四五六七八九十]{1,3})\s*(?:[点时]\s*(?:(半|一刻|三刻)|(\d{1,2})\s*分?|([零一二两三四五六七八九十]{1,3})\s*分)?|:\s*(\d{2})))?\s*/u;
+const twelveHour = /^\s*(\d{1,2})(?::(\d{2}))?\s*([ap]m)\b\s*/iu;
+const timeRangeOrZone =
+  /^(?:(?:到|至|to\b|[-~–—])\s*(?:\d|[零一二两三四五六七八九十]|凌晨|早上|上午|下午|中午|晚上|明天|后天)|[+]\d|(?:Z|UTC|GMT|[ECMP][DS]T)\b)/iu;
+const prefix =
+  /(?:截止|最晚|截至|限时|不晚于|\b(?:deadline|due|by)\b)(?:日期|时间)?(?:到|在|为|是)?[:\s]*$/iu;
+const suffix = /^(?:之前|以前|前(?!往|台|端|面|天|后|进|一|两)|截止|以内)/u;
+const historical = /^(?:之?前|以前|截止)?\s*(?:的|已|收到的|收集的|提交的|发布的)/u;
+
+function clockNumber(value: string) {
+  if (/^\d+$/.test(value)) return Number(value);
+  const digit = (c: string) => "零一二三四五六七八九".indexOf(c === "两" ? "二" : c);
+  if (value.length === 1 && value !== "十") return digit(value);
+  if (/^零[一二三四五六七八九]$/u.test(value)) return digit(value[1]!);
+  const tens = /^([一二三四五]?)十([一二三四五六七八九]?)$/u.exec(value);
+  return tens ? 10 * (tens[1] ? digit(tens[1]) : 1) + (tens[2] ? digit(tens[2]) : 0) : NaN;
+}
+
+// Only accept 24-hour times that agree with the period. In particular,
+// 中午十一点 is 11:00, and 晚上两点 is too ambiguous to infer.
+function clockHour(value: string, period?: string) {
+  const hour = clockNumber(value);
+  switch (period) {
+    case "am":
+    case "pm":
+      return hour >= 1 && hour <= 12 ? (hour % 12) + (period === "pm" ? 12 : 0) : NaN;
+    case "凌晨":
+      return hour === 12 ? 0 : hour <= 6 ? hour : NaN;
+    case "早上":
+    case "上午":
+      return hour > 0 && hour < 12 ? hour : NaN;
+    case "中午":
+      return hour === 1 ? 13 : hour >= 11 && hour <= 13 ? hour : NaN;
+    case "下午":
+      return hour >= 1 && hour <= 7 ? hour + 12 : hour >= 12 && hour <= 19 ? hour : NaN;
+    case "晚上":
+      return hour >= 6 && hour < 12 ? hour + 12 : hour >= 18 && hour < 24 ? hour : NaN;
+    default:
+      return hour < 24 ? hour : NaN;
+  }
+}
 
 function setCalendarDay(date: Date, day: string): boolean {
   if (day.includes("周") || day.includes("星期")) {
@@ -83,41 +121,60 @@ function setCalendarDay(date: Date, day: string): boolean {
   return true;
 }
 
-export function messageDeadline(text: string, reference: number) {
-  const date = new Date(reference);
-  if (!Number.isFinite(date.getTime()) || reference < 1) return "";
-  const body = text.slice(0, 4000).normalize("NFKC");
+export function messageDeadline(text: string, reference: number, source: "message" | "draft" = "message") {
+  if (!Number.isFinite(new Date(reference).getTime()) || reference < 1) return "";
+  const body = text.slice(0, 4000).normalize("NFKC").trimStart();
+  let found = "";
   for (const match of body.matchAll(datePattern)) {
     const day = match[0];
     const before = body.slice(Math.max(0, match.index - 20), match.index);
     if ((day === "后天" && before.endsWith("大")) || (/(周|星期)/u.test(day) && /[上下每隔]$/u.test(before)))
       continue;
     if (/^\d/u.test(day) && /(?:\d|年|每|上个月|下个月)\s*$/u.test(before)) continue;
+    if (/(?:不是|不必|不用|不需要|无需|取消|不要)(?:在|到)?\s*$/u.test(before)) continue;
     const after = body.slice(match.index + day.length, match.index + day.length + 40);
-    const [clock, period, hour, half, mins, minutes] = clockPattern.exec(after)!;
+    const [localClock, period, localHour, fraction, numeric, chinese, minutes] = clockPattern.exec(after)!;
+    const twelve = twelveHour.exec(after);
+    const hour = twelve?.[1] ?? localHour;
+    const clock = twelve?.[0] ?? localClock;
     const shortPeriod = day.endsWith("早") ? "早上" : day.endsWith("晚") ? "晚上" : undefined;
-    if (shortPeriod && (period || !hour)) continue;
-    const meridian = period ?? shortPeriod;
+    if (shortPeriod && (period || twelve || !hour)) continue;
     const rest = after.slice(clock.length);
-    if (!suffix.test(rest) && !prefix.test(before)) continue;
-    if (/^[\d:：]|^(\d{1,2}|[一二三四五六七八九十])[点时]/u.test(rest)) return "";
+    // A manually typed schedule can start with "明天 15:00 提交周报".
+    // Require a precise clock, a separator and a title. Imported messages
+    // still need an explicit due cue, even when the sender mentions a time.
+    const scheduled =
+      source === "draft" &&
+      match.index === 0 &&
+      hour &&
+      (minutes || twelve || period || shortPeriod) &&
+      /\s$/u.test(clock) &&
+      /^\p{L}/u.test(rest) &&
+      !/^(?:后|开始|结束|左右)/u.test(rest);
+    if ((!scheduled && !suffix.test(rest) && !prefix.test(before)) || historical.test(rest)) continue;
+    if (hour && timeRangeOrZone.test(rest)) return "";
+    if (/^[\d:]|^T\d|^[零一二两三四五六七八九十]{1,3}\s*[点时分]/u.test(rest)) return "";
+    const date = new Date(reference);
     if (!setCalendarDay(date, day)) return "";
-    if (!hour) return meridian ? "" : localDay(date);
-    let h = /^[0-9]/.test(hour)
-      ? Number(hour)
-      : ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二"].indexOf(
-          hour === "两" ? "二" : hour,
-        );
-    if (h < 0 || h > 23) return "";
-    if (shortPeriod === "晚上" && !((h >= 6 && h < 12) || h >= 18)) return "";
-    if (shortPeriod === "早上" && (h === 0 || h >= 12)) return "";
-    if (period && h > 12) return "";
-    if ((meridian === "下午" || meridian === "晚上" || meridian === "中午") && h < 12) h += 12;
-    if (["凌晨", "早上", "上午"].includes(meridian ?? "") && h === 12) h = 0;
-    const minute = half ? 30 : Number(mins || minutes || 0);
-    date.setHours(h, minute, 0, 0);
-    if (date.getHours() !== h || date.getMinutes() !== minute) return "";
-    return date.toISOString();
+    if (!hour && period) return "";
+    if (hour) {
+      const h = clockHour(hour, twelve?.[3]?.toLowerCase() ?? period ?? shortPeriod);
+      const minute =
+        fraction === "半"
+          ? 30
+          : fraction === "一刻"
+            ? 15
+            : fraction === "三刻"
+              ? 45
+              : clockNumber(twelve?.[2] ?? numeric ?? chinese ?? minutes ?? "0");
+      if (!Number.isFinite(h) || !Number.isFinite(minute) || minute > 59) return "";
+      date.setHours(h, minute, 0, 0);
+      if (date.getHours() !== h || date.getMinutes() !== minute) return "";
+    }
+    const candidate = hour ? date.toISOString() : localDay(date);
+    // Keep the original text but leave the field empty for competing deadlines.
+    if (found && candidate !== found) return "";
+    found = candidate;
   }
-  return "";
+  return found;
 }

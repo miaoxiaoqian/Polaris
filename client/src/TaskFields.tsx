@@ -48,6 +48,24 @@ export function useTaskFields(connection: HubConnection, summary?: Item) {
   return { item };
 }
 
+// Plain Enter stays a new line in notes and acceptance criteria. The title
+// already handles its own quick submission and IME candidate selection.
+export function submitTaskShortcut(event: React.KeyboardEvent<HTMLFormElement>) {
+  if (
+    event.defaultPrevented ||
+    event.key !== "Enter" ||
+    !(event.metaKey || event.ctrlKey) ||
+    event.altKey ||
+    event.shiftKey ||
+    !(event.target instanceof HTMLTextAreaElement) ||
+    event.nativeEvent.isComposing ||
+    event.nativeEvent.keyCode === 229
+  )
+    return;
+  event.preventDefault();
+  if (!event.repeat) event.currentTarget.requestSubmit();
+}
+
 export function DeadlineFields({
   value,
   change,
@@ -198,6 +216,7 @@ export function NoteFields({
   return (
     <form
       className="tt-note-block"
+      onKeyDown={submitTaskShortcut}
       onSubmit={(event) => {
         event.preventDefault();
         if (working || saving || stale || !edit.text.trim()) return;
@@ -299,7 +318,12 @@ export function NoteFields({
           <button type="button" onClick={() => update()}>
             取消
           </button>
-          <button className="tt-main" disabled={working || stale || !edit.text.trim()}>
+          <button
+            className="tt-main"
+            aria-keyshortcuts="Control+Enter Meta+Enter"
+            title="保存 · Ctrl / ⌘ + Enter"
+            disabled={working || stale || !edit.text.trim()}
+          >
             保存
           </button>
         </div>

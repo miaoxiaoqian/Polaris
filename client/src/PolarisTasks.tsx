@@ -229,7 +229,7 @@ export function TaskDetail({
     task && (
       <button
         type="button"
-        className={["dispatch", "approve", "resume", "retry"].includes(action) ? "sa-btn primary" : "sa-btn"}
+        className={["dispatch", "approve", "resume", "retry"].includes(action) ? "sa-btn tt-main" : "sa-btn"}
         disabled={locked}
         onClick={() =>
           action === "dispatch" && task.risk !== "HIGH" && task.risk !== "CRITICAL"
@@ -291,7 +291,9 @@ export function TaskDetail({
             <p key={i}>{f}</p>
           ))}
           {task.state === "queued" && (
-            <p className="sa-queued">尚未发送给 Agent。满足条件后主机可能自动派发，如需暂缓请点「暂停派发」。</p>
+            <p className="sa-queued">
+              尚未发送给 Agent。满足条件后主机可能自动派发，如需暂缓请点「暂停派发」。
+            </p>
           )}
           {task.error && <p className="sa-inline-error">{task.error}</p>}
           <div className="pol-tools">
@@ -328,7 +330,7 @@ export function TaskDetail({
                 </p>
                 <button
                   type="button"
-                  className="sa-btn primary"
+                  className="sa-btn tt-main"
                   disabled={locked}
                   onClick={() => void act(pending.action)}
                 >
@@ -366,7 +368,7 @@ export function TaskDetail({
               <p>已验收 · {new Date(task.userAcceptedAt).toLocaleString()}</p>
             ) : feedback === undefined ? (
               <div className="pol-tools">
-                <button className="sa-btn primary" disabled={locked} onClick={() => void act("accept")}>
+                <button className="sa-btn tt-main" disabled={locked} onClick={() => void act("accept")}>
                   验收通过
                 </button>
                 <button className="sa-btn" disabled={locked} onClick={() => setFeedback("")}>
@@ -391,7 +393,7 @@ export function TaskDetail({
                 />
                 <p>保存后回到待处理，确认派发前不会执行。</p>
                 <div className="pol-tools">
-                  <button className="sa-btn primary" disabled={locked || !feedback.trim()}>
+                  <button className="sa-btn tt-main" disabled={locked || !feedback.trim()}>
                     保存修改意见
                   </button>
                   <button className="sa-btn" type="button" onClick={() => setFeedback(undefined)}>

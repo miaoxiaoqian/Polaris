@@ -7,6 +7,37 @@ import { join } from "node:path";
 import { HubServer } from "../../dist/src/hub/server.js";
 import { prepareReadmePairing, pairReadmeDevice } from "../../scripts/readme-pairing.mjs";
 
+// Simulate the visual viewport above a soft keyboard. The layout viewport
+// remains the size of the device, unlike a small desktop browser window.
+async function keyboard(page, height) {
+  await page.evaluate((height) => {
+    const viewport = window.visualViewport;
+    if (height) Object.defineProperty(viewport, "height", { configurable: true, value: height });
+    else delete viewport.height;
+    viewport.dispatchEvent(new Event("resize"));
+  }, height);
+  await page.waitForFunction((height) => {
+    const root = document.documentElement;
+    return (
+      root.dataset.keyboardOpen === String(!!height) &&
+      (!height || root.style.getPropertyValue("--app-height") === height + "px")
+    );
+  }, height);
+}
+
+async function aboveKeyboard(control) {
+  await control.waitFor();
+  const target = await control.evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    return (
+      rect.top >= 0 &&
+      rect.bottom <= window.visualViewport.height + 0.5 &&
+      el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
+    );
+  });
+  assert.ok(target, String(control) + " must be reachable above the keyboard");
+}
+
 const dir = await mkdtemp(join(tmpdir(), "polaris-phone-"));
 const hub = await HubServer.start({
   stateDir: dir,
@@ -71,12 +102,30 @@ try {
   await button("添加待办").tap();
   await tasks.getByLabel("快速添加任务").fill("明早九点前整理访谈记录");
   assert.match(await tasks.locator(".tt-detected").innerText(), /明天 09:00/);
+  for (const [width, height, visible] of [
+    [320, 568, 260],
+    [667, 375, 196],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await keyboard(page, visible);
+    await aboveKeyboard(tasks.getByLabel("快速添加任务"));
+    await aboveKeyboard(button("设置日期和备注"));
+    await aboveKeyboard(button("添加"));
+  }
   await button("添加").tap();
   await row.waitFor();
   assert.match(await row.innerText(), /明天 09:00/);
-  await row.tap();
+  await aboveKeyboard(button("查看详情"));
+  await button("查看详情").tap();
+  await tasks.locator(".tt-detail h3").waitFor();
+  await keyboard(page, 0);
+  await page.setViewportSize({ width: 390, height: 844 });
   await button("编辑").tap();
   await tasks.getByLabel("详细备注").fill(memo);
+  await button("返回任务列表").tap();
+  await row.getByText("有未保存的编辑").waitFor();
+  await row.tap();
+  assert.equal(await tasks.getByLabel("详细备注").inputValue(), memo);
   await button("保存").tap();
   await tasks.locator(".tt-note").filter({ hasText: memo }).waitFor();
   await capture("phone-detail");
@@ -102,7 +151,9 @@ try {
   await entry.waitFor();
   await entry.tap();
   await row.tap();
-  await button("任务列表").tap();
+  assert.equal(await button("返回聊天").count(), 0);
+  assert.equal(await button("关闭详情").count(), 0);
+  await button("返回任务列表").tap();
   await button("返回聊天").tap();
   await entry.waitFor();
   await page.reload();
@@ -113,15 +164,52 @@ try {
   assert.equal(await tasks.locator(".tt-host").innerText(), "Polaris Lab");
   await capture("phone-tasks");
   const touchTarget = tasks.locator(".tt-check");
-  const bounds = await touchTarget.boundingBox();
-  assert.ok(bounds && bounds.width >= 44 && bounds.height >= 44);
+  // Test the actual hit area. A visually large label may be clipped by the
+  // scroll container or covered by the adjacent detail button.
+  for (const width of [320, 375, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const area = await touchTarget.evaluate((label) => {
+      const rect = label.getBoundingClientRect();
+      const inside = [1, rect.width - 1].every((x) =>
+        [1, rect.height - 1].every((y) =>
+          label.contains(document.elementFromPoint(rect.left + x, rect.top + y)),
+        ),
+      );
+      return { width: rect.width, height: rect.height, inside };
+    });
+    assert.ok(area.width >= 44 && area.height >= 44 && area.inside, JSON.stringify({ width, area }));
+  }
   await touchTarget.tap({ position: { x: 5, y: 5 } });
-  await tasks.getByRole("checkbox", { name: /重新打开 .*整理访谈记录/ }).tap();
+  const completed = tasks.getByRole("checkbox", { name: /重新打开 .*整理访谈记录/ });
+  // A second tick from the global theme would push the visible one out of the circle.
+  assert.equal(await completed.evaluate((input) => getComputedStyle(input, "::before").content), "none");
+  await completed.tap();
   await tasks.getByRole("checkbox", { name: /标记完成 .*整理访谈记录/ }).waitFor();
+  // A tap on a search result blurs the search input before the click.
+  // Keep the target stable and preserve the unfinished quick entry.
+  await button("添加待办").tap();
+  await tasks.getByLabel("快速添加任务").fill("未提交的草稿");
+  const search = tasks.getByLabel("搜索任务");
+  await search.fill("整理访谈记录");
+  await page.setViewportSize({ width: 667, height: 375 });
+  await keyboard(page, 196);
+  await tasks.locator('.tt-rows[aria-busy="false"]').waitFor();
+  await aboveKeyboard(search);
+  await aboveKeyboard(row.getByText("明早九点前整理访谈记录", { exact: true }));
+  await row.tap();
+  await tasks.locator(".tt-note").filter({ hasText: memo }).waitFor();
+  await keyboard(page, 0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button("返回任务列表").tap();
+  await tasks.locator(".tt-tabs").waitFor();
+  await search.clear();
+  await button("继续编辑草稿").tap();
+  assert.equal(await tasks.getByLabel("任务内容").inputValue(), "未提交的草稿");
+  await button("返回任务列表").tap();
   await button("返回聊天").tap();
   await entry.waitFor();
   console.log(
-    "Fresh phone session, 320/375/390 px, create, edit, reload, done and reopen passed without bots.",
+    "Fresh phone session, portrait and landscape keyboards, 320/375/390 px, create, edit, reload, done and reopen passed without bots.",
   );
   assert.deepEqual(errors, []);
 } finally {

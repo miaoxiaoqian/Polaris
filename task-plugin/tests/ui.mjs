@@ -61,7 +61,16 @@ try {
     assert.equal(await page.locator(".conversation-main:visible").count(), 0, "navigation must replace the chat, not open beside it");
     assert.equal(await page.locator(".task-side-dock:visible, .conversation-side-panel:visible, dialog.tb-task:visible").count(), 0);
     await panel.waitFor();
-    await panel.getByRole("button", { name: "返回聊天" }).waitFor();
+    const navigation = panel.getByRole("button", { name: /^(?:返回聊天|返回任务列表)$/ });
+    await navigation.waitFor();
+    assert.equal(await navigation.count(), 1);
+    const width = await panel.locator(".tb-task").evaluate(el => el.getBoundingClientRect().width);
+    const detailPane = panel.locator(".tt-detail");
+    const detail = (await detailPane.isVisible()) ? await detailPane.boundingBox() : null;
+    const single = width <= 760 && !!detail;
+    assert.equal(await navigation.getAttribute("aria-label"), single ? "返回任务列表" : "返回聊天");
+    assert.equal(await panel.locator(".tt-inbox").isVisible(), !single);
+    if (single) assert.ok(Math.abs(detail.width - width) < 2, "narrow detail must occupy the entire panel");
     const box = await panel.boundingBox();
     const view = page.viewportSize();
     const sidebar = await page.locator(".app-shell > .sidebar:visible").first().boundingBox({timeout:500}).catch(() => null);
@@ -245,7 +254,34 @@ try {
     console.log('PASS: IME, shortcut repeat, single write, next draft retained');
   } else await button("添加任务").click();
   await panel.locator(".tt-row").filter({hasText:prompt}).click();
-  await button("确认派发").click();
+  const picker = panel.getByLabel("执行智能体");
+  const dispatch = button("确认派发");
+  assert.equal(await picker.inputValue(), "agent_qa");
+  // The sole online Agent changes while the owner reads a task. A refresh
+  // cannot turn the previous choice into consent for a different recipient.
+  await hub.store.db.transaction(async () => {
+    await hub.store.db.run("UPDATE bots SET online=0 WHERE id='agent_qa'");
+    await hub.store.db.run(
+      "INSERT INTO bots(id,name,secret_hash,engine,online) VALUES('replacement_qa','备用执行者','unused','custom-acp',1)",
+    );
+  });
+  await button("刷新任务").click();
+  await picker.locator('option[value="replacement_qa"]').waitFor({ state: "attached" });
+  assert.equal(await picker.inputValue(), "agent_qa", "a refresh must never change the recipient");
+  assert.ok(await dispatch.isDisabled());
+  await picker.selectOption("replacement_qa");
+  assert.ok(await dispatch.isEnabled());
+  await hub.store.db.transaction(async () => {
+    await hub.store.db.run("DELETE FROM bots WHERE id='replacement_qa'");
+    await hub.store.db.run("UPDATE bots SET online=1 WHERE id='agent_qa'");
+  });
+  await button("刷新任务").click();
+  await picker.locator('option[value="replacement_qa"]').waitFor({ state: "detached" });
+  assert.equal(await picker.inputValue(), "", "a removed Agent requires a new explicit selection");
+  assert.ok(await dispatch.isDisabled());
+  await picker.selectOption("agent_qa");
+  console.log("PASS: offline and removed Agents do not silently retarget the task");
+  await dispatch.click();
   await panel.locator(".pol-detail").getByText(/主机已受理|执行中/).first().waitFor();
   const timer = panel.locator('.tt-run .tt-elapsed');
   await timer.waitFor({timeout:3000});
@@ -470,7 +506,7 @@ try {
     console.log("PASS: conversation → plugin tile → main page → original chat draft; rail navigation");
   }
   await page.screenshot({ path: join(out, "tasks-ui.png") });
-  for (const width of [1024, 960, 900, 768, 760, 550, 375, 1330]) {
+  for (const width of [1024, 960, 900, 830, 829, 828, 768, 761, 760, 759, 550, 375, 1330]) {
     await page.setViewportSize({ width, height: 750 });
     await page.waitForTimeout(250);
     await panel.waitFor();

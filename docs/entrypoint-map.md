@@ -964,6 +964,13 @@ The host owns the inbox, personal fields and read model under
 `src/hub/superagent/`. CLI operations enter through
 `src/host-cli/superagent.ts` and use the same authenticated routes.
 
+New web clients enter through `client/src/Bootstrap.tsx`. The pairing
+page shares `client/src/host-registry-events.ts` with the full host
+registry. The build extracts the initial strings in
+`client/ui-catalog-assets.ts` and `client/src/i18n.ts` loads the selected
+language as needed. See `client/e2e/startup.spec.ts` for pairing,
+recovery and the first page script budget.
+
 ## Main Entrypoints
 
 - macOS and Windows overlay title bars: `client/src/desktop-window-chrome.ts` and its CSS

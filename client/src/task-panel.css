@@ -74,7 +74,7 @@
   color: var(--on-primary);
   font-weight: 550;
 }
-.tb-task .tt-main:hover {
+.tb-task .tt-main:hover:not(:disabled) {
   background: var(--primary-hover);
 }
 .tb-task select {
@@ -136,7 +136,9 @@
 }
 .app-shell:has(> :is(.task-workspace,.superagent-workspace):not([hidden])) > .sidebar.is-modern-sidebar:not([data-rail-collapsed=true]) > .sidebar-list-column { display:none; }
 
-.tb-task :is(.tt-heading,.tt-host,.tt-bar,.tt-tools,.tt-pick,.tt-actions,.tt-tabs,.tt-line,.tt-info,.tt-owner,.tt-detail-head,.tt-meta,.tt-run,.tt-result-head,.tt-note-line,.tt-due,.tt-note-line>span,.tt-assigned,.tt-date-edit>span,.tt-date-edit>div) {
+.tb-task :is(.tt-heading,.tt-host,.tt-bar,.tt-tools,.tt-pick,.tt-actions,.tt-tabs,.tt-line,.tt-info,.tt-owner,.tt-detail-head,.tt-meta,.tt-run,.tt-result-head,.tt-note-line,.tt-due,.tt-assigned),
+.tb-task .tt-note-line>span,
+.tb-task .tt-date-edit>:is(span,div) {
   display:flex; align-items:center; gap:8px;
 }
 .tb-task .tt-bar {
@@ -160,7 +162,7 @@
 .tb-task .tt-inbox {
   display:flex; flex-direction:column; min-height:0;
   width:min(100%,1020px); padding:0 clamp(14px,4cqw,48px); margin-inline:auto;
-  container: inbox / inline-size;
+  container: inbox / size; overflow:auto; overscroll-behavior:contain;
 }
 .tb-task .tt-tools { margin:22px 0 14px; gap:12px; flex:none; }
 .tb-task .tt-tools label {
@@ -194,10 +196,12 @@
   border:1.5px solid color-mix(in srgb,var(--muted) 82%,transparent);
   cursor:pointer; display:grid; place-items:center;
 }
+/* The shared checkbox tick would add a second grid row. */
+.tb-task .tt-line input[type=checkbox]::before { content:none; }
 .tb-task .tt-line input[type=checkbox]:not(:disabled):hover { border-color:var(--accent); background:var(--accent-soft); }
 .tb-task .tt-line input[type=checkbox]:checked { color:var(--on-primary); background:var(--primary-bg); border-color:transparent; }
 .tb-task .tt-line input:checked::after {
-  content:""; width:8px; height:4px; border-left:1.6px solid currentColor; border-bottom:1.6px solid currentColor;
+  content:""; box-sizing:border-box; width:10px; height:6px; border-left:2px solid currentColor; border-bottom:2px solid currentColor;
   transform:translateY(-1px) rotate(-45deg);
 }
 .tb-task .tt-line input:disabled { cursor:default; opacity:.6; }
@@ -213,6 +217,7 @@
 .tb-task :is(.tt-title>*,.tt-owner>span:last-child) { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .tb-task .tt-title strong { font-size:15px; line-height:1.45; font-weight:520; }
 .tb-task .tt-snippet,.tb-task .tt-info,.tb-task .tt-meta,.tb-task .tt-run { font-size:12px; color:var(--muted); line-height:1.45; }
+.tb-task .tt-snippet.tt-unsaved { color:var(--text); font-weight:500; }
 .tb-task .tt-line[data-ended=true] strong { color:var(--muted); text-decoration:line-through; }
 .tb-task .tt-info { gap:14px; max-width:65%; }
 .tb-task .tt-info:empty { display:none; }
@@ -228,19 +233,19 @@
 }
 .tb-task .tt-detail-head { margin:10px -6px; justify-content:end; }
 .tb-task .tt-detail-head button { padding:6px; color:var(--muted); }
-.tb-task .tt-back { display:none; }
+.tb-task .tt-heading .tt-back { display:none; }
 .tb-task .tt-detail h3 { font-size:20px; font-weight:630; margin:12px 0 18px; white-space:pre-wrap; line-height:1.45; max-height:12em; overflow:auto; }
 .tb-task .tt-detail h4 { font-size:14px; margin:0 0 12px; }
 .tb-task .tt-detail :is(small,p) { font-size:12px; color:var(--muted); }
 .tb-task .tt-detail p { margin:10px 0; }
 .tb-task .tt-meta,.tb-task .tt-run { flex-wrap:wrap; gap:6px; }
 .tb-task .tt-detail :is(button,select) { font-size:13px; font-weight:480; min-height:32px; border:1px solid var(--border); }
-.tb-task .tt-detail :is(.tt-link,.tt-quiet,.tt-back,.tt-close,.tt-copy) { border:0; color:var(--muted); padding:5px 6px; }
+.tb-task .tt-detail :is(.tt-link,.tt-quiet,.tt-close,.tt-copy) { border:0; color:var(--muted); padding:5px 6px; }
 .tb-task .tt-detail .tt-link { color:var(--text); margin-top:8px; }
 .tb-task .tt-detail .tt-copy { font-size:12px; }
 .tb-task .tt-detail .tt-note-add { padding-left:0; }
-.tb-task .tt-detail :is(.tt-main,.sa-btn.primary) { background:var(--primary-bg); color:var(--on-primary); border-color:transparent; }
-.tb-task .tt-detail :is(.tt-main,.sa-btn.primary):hover { background:var(--primary-hover); }
+.tb-task .tt-detail .tt-main { background:var(--primary-bg); color:var(--on-primary); border-color:transparent; }
+.tb-task .tt-detail .tt-main:hover:not(:disabled) { background:var(--primary-hover); }
 .tb-task .tt-detail .pol-detail { font-size:14px; }
 .tb-task .tt-detail .pol-card { display:grid; white-space:normal; width:100%; margin:6px 0; justify-content:start; text-align:left; }
 .tb-task .tt-actions,.tb-task .pol-tools { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:16px 0; }
@@ -278,17 +283,17 @@
 .tb-task .tt-detail input[type=checkbox] { width:16px; height:16px; appearance:auto; accent-color:var(--accent); }
 .tb-task .tt-detail code { display:block; margin-top:14px; overflow-wrap:anywhere; }
 
-@container tasks (min-width: 760px) {
+/* Exclusive ranges avoid the two-column layout overlapping narrow mode at 760px. */
+@container tasks (width > 760px) {
   .tb-task .tt-cols[data-viewing=true] { grid-template-columns:minmax(0,1fr) clamp(360px,41%,540px); }
   .tb-task .tt-cols[data-viewing=true] .tt-inbox { padding-inline:clamp(16px,2cqw,32px); }
   .tb-task .tt-detail { border-left:1px solid var(--border); }
 }
-@container tasks (max-width: 759.99px) {
+@container tasks (width <= 760px) {
   .tb-task .tt-cols[data-viewing=true] .tt-inbox { visibility:hidden; grid-area:1/1; pointer-events:none; }
-  .tb-task .tt-detail { grid-area:1/1; padding-inline:16px; }
-  .tb-task .tt-detail-head { justify-content:start; }
-  .tb-task .tt-detail-head .tt-close { display:none; }
-  .tb-task .tt-detail-head .tt-back { display:inline-flex; }
+  .tb-task .tt-detail { grid-area:1/1; padding:14px 16px 36px; }
+  .tb-task .tt-detail > .tt-detail-head,.tb-task .tt-heading:has(.tt-back) .tt-exit { display:none; }
+  .tb-task .tt-heading .tt-back { display:inline-flex; }
   .tb-task .tt-bar { padding:10px 12px; gap:5px; }
 }
 @container tasks (max-width: 500px) {
@@ -300,9 +305,9 @@
   .tb-task .tt-bar button { padding-inline:7px; }
 }
 @container inbox (max-width: 660px) {
-  .tb-task .tt-line { padding-inline:5px; align-items:start; gap:9px; }
-  .tb-task .tt-line input[type=checkbox] { margin-top:15px; }
-  .tb-task .tt-indicator { margin-top:12px; }
+  /* Keep all 44px of the checkbox between the scroll edge and the title. */
+  .tb-task .tt-line { padding-inline:7px 5px; align-items:start; }
+  .tb-task .tt-line :is(.tt-check,.tt-indicator) { margin-top:2px; }
   .tb-task .tt-row { display:grid; grid-template-columns:minmax(0,1fr); gap:7px; justify-items:stretch; }
   .tb-task .tt-info { max-width:none; gap:8px; flex-wrap:wrap; }
   .tb-task .tt-tabs { justify-content:space-between; gap:10px; }
@@ -325,7 +330,9 @@
 }
 .tb-task .tt-quick:focus-within { border-color:var(--accent); }
 .tb-task .tt-quick input { flex:1; padding:6px; font-size:14px; outline:none; color:var(--text); }
-.tb-task .tt-flash { padding:6px 10px; color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
+.tb-task .tt-flash { display:flex; align-items:center; gap:8px; padding:4px 6px; color:var(--muted); font-size:12px; }
+.tb-task .tt-flash span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.tb-task .tt-flash button.tt-link { margin:0; flex:none; font-weight:550; }
 @container inbox (max-width: 402px) {
   .tb-task .tt-quick { padding-inline:6px; gap:3px; }
   .tb-task .tt-quick button { padding-inline:7px; }
@@ -336,6 +343,14 @@
 .tb-task .tt-conflict { margin-top:10px; padding:12px; border-radius:8px; background:var(--hover); font-size:13px; }
 .tb-task .tt-conflict p { color:var(--text); margin:0 0 8px; }
 .tb-task .tt-conflict>div:not(.tt-actions) { white-space:pre-wrap; overflow:auto; max-height:10rem; overflow-wrap:anywhere; }
+/* Leave room for the active field and a tappable row above a short
+   on-screen keyboard. The normal controls return when it closes. */
+@container inbox (max-height: 330px) {
+  html[data-keyboard-open="true"] .tb-task .tt-tools { margin-block:8px; }
+  html[data-keyboard-open="true"] .tb-task :is(.tt-tabs,.tt-pages),
+  html[data-keyboard-open="true"] .tb-task .tt-inbox[data-typing="quick"] .tt-tools,
+  html[data-keyboard-open="true"] .tb-task .tt-inbox[data-typing="search"] .tt-compose { display:none; }
+}
 .tb-task .tt-undo { display:flex; gap:18px; align-items:center; justify-content:space-between; flex:none; align-self:center; margin:8px auto 16px; padding:5px 8px 5px 16px; border-radius:10px; background:var(--primary-bg); color:var(--on-primary); font-size:13px; }
 .tb-task .tt-undo button { color:inherit; font-weight:600; }
 .tb-task .tt-undo button:hover { color:inherit; background:var(--primary-hover); }

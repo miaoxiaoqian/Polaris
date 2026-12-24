@@ -9,10 +9,21 @@ export function parsePacket(body: string): Packet {
 }
 // Deliberately narrow, local-only rules. Keep the complete request for the
 // owner's review. Never send unselected conversation text to a model.
+const greeting = /^(?:你好|您好|早上好|辛苦了)[，,！!\s]*/u;
 const request =
-  /^(?:(?:你好|您好|早上好|辛苦了)[，,！!\s]*)?(?:(?:请(?:你|您)?(?:帮我|帮忙|协助)?|麻烦(?:你|您)?(?:帮我|帮忙)?|帮我|帮忙|辛苦(?:你|您)?|能不能帮我|能否帮忙|记得|需要你|请安排)(?:在|于)?|(?:[今明][天日早晚]|后天|(?:本|这|下)?(?:周|星期)[一二三四五六日天])[^。！？\n]{0,12}前(?!往|台|端|面|天|后|进))/u;
+  /^(?:请(?:你|您)?(?:帮我|帮忙|协助)?|麻烦(?:你|您)?(?:帮我|帮忙)?|帮我|帮忙|辛苦(?:你|您)?|(?:能不能|能否|可以|可不可以)(?:请你)?(?:帮我|帮忙)|记得|需要你)(?:在|于)?/u;
+const calendarRequest =
+  /^(?:在|于)?(?:[今明][天日早晚]|后天|(?:本|这|下)?(?:周|星期)[一二三四五六日天]|20\d{2}\s*[-年/]\s*\d{1,2}\s*[-月/]|(?:\d{1,2})\s*月)[^。！？\n]{0,28}?前(?!往|台|端|面|天|后|进|的)/u;
 const action =
-  /整理|汇总|核对|核查|检查|排查|跟进|处理|准备|撰写|起草|写一|写个|修复|修改|更新|完成|提交|安排|确认|制作|生成|设计|开发|实现|测试|验证|复核|审查|审核|评审|上线|部署|发布|发送|发给|发我|传给|转发|收集|统计|分析|调研|导出|翻译|对接|同步|反馈|补充|联系|预约|记录|提醒|清理|删除|打印|上传|下载|看一下|看下|查一下|查下/u;
+  /整理|汇总|核对|核查|检查|排查|跟进|处理|准备|交付|撰写|起草|写一|写个|修复|修改|更新|完成|提交|安排|确认|制作|生成|设计|开发|实现|测试|验证|复核|审查|审核|评审|上线|部署|发布|发送|发给|发我|发一下|发一份|传给|转发|收集|统计|分析|调研|导出|翻译|对接|同步|反馈|补充|联系|预约|记录|提醒|清理|删除|打印|上传|下载|看一下|看下|查一下|查下/u;
+// A reply to a previous task and a cancellation are not new work. A later
+// sentence withdrawing the same message also takes precedence over inference.
+const withdrawal =
+  /(?:^|[.。！？!?；;，,\n])\s*(?:算了|不必了|先不用了|不用了|取消(?:这|了)|这条作废|撤回这条|(?:刚刚|刚才)?发错了|never mind\b|disregard (?:this|that)\b)/iu;
+const negative =
+  /暂时不|暂不|先不|不必|请(?:你|您)?别|麻烦(?:你|您)?别|别再|无需|先别|请勿|不要|不用|暂缓|取消/u;
+const followUp =
+  /^请问|了吗|了没|了嘛|没有[？?]?$|收到了|收到啦|收到没|发过了|处理过了|完成了|已完成|已经|做完了|怎么样了|进展如何|什么时候(?:可以|能)|什么时候.*完成/u;
 const englishRequest =
   /^(?:(?:can|could|would) you (?:please )?|please )(?:prepare|review|check|send|fix|update|write|draft|test|schedule|summarize|summarise|follow up|create|investigate|export|verify|organize|translate|finish)\s+\S/i;
 
@@ -24,15 +35,14 @@ export function taskFromMessage(id: unknown, raw: unknown, infer = true, sentAt 
   const deadline = messageDeadline(marked || message, sentAt);
   const due = deadline ? { deadline } : {};
   if (marked) return marked.length <= 4000 ? [{ id, text: marked, ...due }] : [];
-  if (!infer || message.length < 5 || message.length > 4000) return [];
-  const first = message.split(/[\n。！!]/, 1)[0]!.slice(0, 160);
-  if (
-    /^(?:请问|不用|不要|暂时不)|(?:不用了|别再|无需|先别|请勿|不要|不用|暂缓|取消|已完成|已经|做完了|好了吗|怎么样了|进展如何|完成了吗|完成了没|发了吗|收到没)/u.test(
-      first,
-    )
-  )
-    return [];
-  const lead = request.exec(first);
+  if (!infer || message.length < 5 || message.length > 4000 || withdrawal.test(message)) return [];
+  const first = message
+    .replace(greeting, "")
+    .split(/[\n。！!]/, 1)[0]!
+    .slice(0, 160)
+    .normalize("NFKC");
+  if (negative.test(first) || followUp.test(first)) return [];
+  const lead = request.exec(first) ?? (deadline ? calendarRequest.exec(first) : null);
   const rest = lead && first.slice(lead[0].length).trim();
   const match =
     rest && rest.length >= 3 && action.test(rest) && !/^(?:怎么|如何|是否|为什么|什么时候|能否)/u.test(rest);

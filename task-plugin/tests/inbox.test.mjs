@@ -189,3 +189,140 @@ test("month/day dates and early/late shorthand respect the sender's date and exp
     new Date(2028, 0, 1, 9, 0).toISOString(),
   );
 });
+
+test("inference distinguishes new requests from status follow-ups and withdrawals in the same message", () => {
+  const sent = new Date(2028, 2, 2, 7).getTime();
+  for (const text of [
+    "请先不更新配置",
+    "麻烦你别把文件发给客户",
+    "请暂不提交代码",
+    "请帮我整理的周报收到了",
+    "请帮我发给同事了吗？",
+    "麻烦确认下发给小王了吗？",
+    "请告诉我什么时候能完成",
+    "请把文档发给我。\n算了，先不用了。",
+    "请帮我整理会议材料！这条作废。",
+    "请确认清单。\n刚刚发错了，撤回这条。",
+    "Could you send me the file? Never mind.",
+    "请问可以帮我审核文档吗？",
+    "您好！请问什么时候可以完成？",
+    "Please review this. Never mind.",
+    "请勿将数据发给他人",
+    "周五前端有个开发例会",
+    "上周三前交付的原型有问题",
+  ]) {
+    assert.deepEqual(taskFromMessage("m", text, true, sent), [], text);
+    assert.equal(taskFromMessage("m", "待办：" + text, false, sent)[0]?.text, text);
+  }
+  for (const text of [
+    "可以帮我复核报价吗？",
+    "你好！请在明天前把文档发给我",
+    "１月２日前核对清单",
+    "能否帮我分析一下表格？",
+    "麻烦你把数据发一下",
+    "周三前交付原型",
+    "1月2日前核对清单",
+    "请分别检查两个文档",
+    "麻烦帮我识别并整理图片中的表格",
+    "请核对是否有遗漏",
+    "请帮我整理纪要，谢谢。",
+    "请检查配置。补充一下，测试账号已经准备好了。",
+  ]) {
+    assert.equal(taskFromMessage("m", text, true, sent)[0]?.text, text);
+    assert.deepEqual(taskFromMessage("m", text, false, sent), []);
+  }
+});
+
+test("deadline clues support ordinary work hours, reject inconsistent times and ignore data cutoffs", () => {
+  const sent = new Date(2028, 2, 2, 7).getTime();
+  for (const [text, time] of [
+    ["明天中午11:30前发我报价单", "11:30"],
+    ["明天中午12点半前发我报价单", "12:30"],
+    ["明天中午一点前发我报价单", "13:00"],
+    ["请在明天下午 3 点 15 分前提交", "15:15"],
+    ["明天下午三点一刻前整理", "15:15"],
+    ["明天下午三点四十五分前提交", "15:45"],
+    ["明天上午九点零五分前发我", "09:05"],
+    ["明天下午15:20前提交清单", "15:20"],
+    ["请在明天下午 18:00 前提交", "18:00"],
+    ["明天晚上 20:15 前确认", "20:15"],
+    ["明天十七点三十分前确认", "17:30"],
+    ["明天凌晨十二点前处理", "00:00"],
+    ["今天开会，明天前处理。截止明天", ""],
+    ["Please send me the report by 2028-03-03", ""],
+  ])
+    assert.deepEqual(deadlineParts(messageDeadline(text, sent)), { day: "2028-03-03", time }, text);
+  for (const text of [
+    "请整理1月2日之前的材料",
+    "帮我核对明天以前的票据",
+    "请汇总截至今天的合同",
+    "整理周五之前已提交的问卷",
+    "不用明天前完成",
+    "最晚明天晚上2点",
+    "最晚明天上午12点",
+    "截止明天16点75分",
+    "截止明天14:30:60",
+    "截止明天中午七点",
+    "请在明天中午前提交",
+    "麻烦周三前整理报价，周五前发给我",
+    "请在明天三点前检查，改到明天五点前交付",
+    "Example: standby 2028-03-03",
+  ])
+    assert.equal(messageDeadline(text, sent), "", text);
+  assert.equal(messageDeadline("把今天之前的资料整理好，明天前提交", sent), "2028-03-03");
+  assert.equal(messageDeadline("不是明天前，改为后天前交付", sent), "2028-03-04");
+});
+
+test("manual quick entry recognizes a leading clock without changing message intake", () => {
+  const base = new Date(2028, 1, 28, 20, 30).getTime();
+  for (const [text, time] of [
+    ["明天 15:00 提交周报", "15:00"],
+    ["明天 15:00 到会议室开会", "15:00"],
+    [" 明早九点 核对清单", "09:00"],
+    ["周二下午三点半 开项目会", "15:30"],
+    ["2028-02-29 ３：１５ ＰＭ Draft notes", "15:15"],
+  ]) {
+    assert.deepEqual(deadlineParts(messageDeadline(text, base, "draft")), { day: "2028-02-29", time }, text);
+    assert.equal(messageDeadline(text, base), "", text);
+    assert.equal(taskFromMessage("id", "任务：" + text, true, base)[0].deadline, undefined);
+  }
+  for (const text of [
+    "明天 15:00 的会议材料",
+    "明天 15:00 到 16:30 开会",
+    "今天 9:00 - 10:00 培训",
+    "明早九点的汇报",
+    "明天三点 交报告",
+    "明天 15:00",
+    "明天 25:00 交付",
+    "明天 15:00 参加会议，周五前交报告",
+    "准备明天 15:00 会议的材料",
+    "明天 发布更新",
+  ])
+    assert.equal(messageDeadline(text, base, "draft"), "", text);
+});
+
+test("explicit 12-hour deadlines respect noon, midnight and unsupported zones", () => {
+  const base = new Date(2028, 1, 28, 20, 30).getTime();
+  for (const [clock, time] of [
+    ["3:30 PM", "15:30"],
+    ["12pm", "12:00"],
+    ["12:05 am", "00:05"],
+    ["9AM", "09:00"],
+  ]) {
+    const [task] = taskFromMessage("id", "Please send the notes by 2028-02-29 " + clock, true, base);
+    assert.deepEqual(deadlineParts(task.deadline), { day: "2028-02-29", time });
+  }
+  for (const clock of [
+    "0pm",
+    "14:00 pm",
+    "11:70 AM",
+    "3 PM UTC",
+    "10:30+08:00",
+    "10:30Z",
+    "10:30-12:30",
+    "10:30 to 11:30",
+    "10:30至十一点",
+  ]) {
+    assert.equal(messageDeadline("due 2028-02-29 " + clock, base), "", clock);
+  }
+});

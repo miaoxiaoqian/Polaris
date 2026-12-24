@@ -89,18 +89,38 @@ export async function testTodos({ hub, page, tasks, button, out }) {
   await title.fill("整理用户访谈记录");
   await tasks.getByLabel("截止日期").fill(date(0));
   await tasks.getByLabel("截止时刻").fill("18:30");
-  await tasks.getByLabel("详细备注").fill("重点记录首次使用的阻碍，附三条原始反馈。");
-  await button("添加任务").click();
+  const draftNotes = tasks.getByLabel("详细备注");
+  await draftNotes.fill("重点记录首次使用的阻碍");
+  await draftNotes.press("Enter");
+  await draftNotes.pressSequentially("3");
+  assert.equal(await draftNotes.inputValue(), "重点记录首次使用的阻碍\n3");
+  for (const flags of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }]) {
+    await draftNotes.dispatchEvent("keydown", { key: "Enter", ctrlKey: true, ...flags });
+  }
+  assert.equal(await row("整理用户访谈记录").count(), 0);
+  await draftNotes.fill("重点记录首次使用的阻碍，附三条原始反馈。");
+  await draftNotes.press("Control+Enter");
   await button("标记完成").waitFor();
   assert.match(await row("整理用户访谈记录").innerText(), /18:30/);
   await button("编辑").click();
   const memo = "按使用场景分类，附三条原始反馈。";
-  await tasks.getByLabel("详细备注").fill(memo);
-  await button("保存").click();
+  await draftNotes.fill(memo);
+  await button("关闭详情").click();
+  await row("整理用户访谈记录").getByText("有未保存的编辑").waitFor();
+  assert.ok(await check("标记完成 整理用户访谈记录").isDisabled());
+  await row("整理用户访谈记录").click();
+  assert.equal(await draftNotes.inputValue(), memo);
+  await draftNotes.press("Meta+Enter");
   await button("标记完成").waitFor();
   await tasks.locator(".tt-note").filter({ hasText: memo }).waitFor();
   await capture("detail");
+  await button("编辑").click();
   await button("关闭详情").click();
+  await row("整理用户访谈记录").getByText("有未保存的编辑").waitFor({ state: "hidden" });
+  await page.waitForFunction(
+    () => !document.querySelector('.tt-line input[aria-label*="整理用户访谈记录"]')?.disabled,
+  );
+  console.log("PASS: multiline notes, single shortcut save, unsaved edit recovery and untouched checkbox");
   await check("标记完成 整理用户访谈记录").click();
   await check("重新打开 整理用户访谈记录").waitFor();
   await check("重新打开 整理用户访谈记录").click();
@@ -124,28 +144,80 @@ export async function testTodos({ hub, page, tasks, button, out }) {
         .map((e) => [e.className, e.clientWidth, e.scrollWidth]),
     );
     assert.deepEqual(overflow, [], String(width) + JSON.stringify(overflow));
-    await tasks.locator(".tt-detail-head button:visible").first().click();
+    const goBack = tasks.getByRole("button", { name: /^(?:返回任务列表|关闭详情)$/ });
+    assert.equal(await goBack.count(), 1);
+    await goBack.click();
   }
   await page.setViewportSize({ width: 1330, height: 850 });
   await button("添加待办").click();
   const quick = tasks.getByLabel("快速添加任务");
-  await quick.fill("明天前准备周会");
+  await quick.fill("明天 15:00 提交周报");
+  assert.equal(await tasks.locator(".tt-detected").innerText(), "明天 15:00");
+  await quick.fill("明天 15:00 的会议材料");
+  assert.equal(await tasks.locator(".tt-detected").count(), 0);
+  await quick.fill("明天中午十一点半前发我清单");
+  assert.equal(await tasks.locator(".tt-detected").innerText(), "明天 11:30");
+  await quick.fill("汇总截至今天的合同");
+  assert.equal(await tasks.locator(".tt-detected").count(), 0);
+  await quick.fill("周三前提交初稿，周五前交终稿");
+  assert.equal(await tasks.locator(".tt-detected").count(), 0);
+  await quick.fill("明天 15:00 准备周会");
   await quick.dispatchEvent("keydown", { key: "Enter", isComposing: true });
   assert.equal(await row("准备周会").count(), 0);
   await quick.press("Enter");
   await row("准备周会").waitFor();
-  assert.match(await row("准备周会").innerText(), /明天/);
+  assert.equal(await row("准备周会").locator(".tt-due").innerText(), "明天 15:00");
   await quick.fill("日常安排");
   await quick.press("Enter");
   await row("日常安排").waitFor();
-  await quick.press("Escape");
-  await row("日常安排").click();
+  await button("查看详情").click();
+  await tasks.locator(".tt-detail h3").filter({ hasText: "日常安排" }).waitFor();
   await button("移除").click();
   await button("撤销").waitFor();
   assert.equal(await row("日常安排").count(), 0);
   await button("撤销").click();
   await row("日常安排").waitFor();
   if (process.env.QA_SHARED) {
+    // The owner may close details and keep typing before a slow save arrives.
+    // The receipt only owns the submitted draft, never its successor.
+    await row("日常安排").click();
+    await button("编辑").click();
+    await draftNotes.fill("第一版备注");
+    const { promise: gate, resolve: release } = Promise.withResolvers();
+    const { promise: stored, resolve: signal } = Promise.withResolvers();
+    const board = hub.taskPanel.board;
+    const write = board.act;
+    let committed = 0;
+    board.act = async function (owner, input, validate) {
+      const receipt = await write.call(this, owner, input, validate);
+      if (input.op === "update") {
+        committed++;
+        signal();
+        await gate;
+      }
+      return receipt;
+    };
+    try {
+      await button("保存").click();
+      await Promise.race([
+        stored,
+        page.waitForTimeout(5000).then(() => assert.fail("Update did not reach the Host")),
+      ]);
+      await button("关闭详情").click();
+      await row("日常安排").click();
+      await draftNotes.fill("保存期间补写的内容");
+    } finally {
+      board.act = write;
+      release();
+    }
+    await button("保留我的修改").waitFor();
+    assert.equal(committed, 1);
+    assert.equal(await draftNotes.inputValue(), "保存期间补写的内容");
+    await button("保留我的修改").click();
+    await button("保存").click();
+    await tasks.locator(".tt-note").filter({ hasText: "保存期间补写的内容" }).waitFor();
+    await button("关闭详情").click();
+    console.log("PASS: a delayed save cannot erase a new edit of the same task");
     const other = await page
       .context()
       .browser()
@@ -325,6 +397,7 @@ export async function testTodos({ hub, page, tasks, button, out }) {
     .filter({ hasText: "已核对，需补上回滚验证。" })
     .first();
   await source.waitFor();
+  const messageId = await source.getAttribute("data-message-id");
   for (let i = 0; i < 2; i++) {
     if (i && process.env.QA_TOUCH) {
       const touch = await page.context().newCDPSession(page);
@@ -363,6 +436,33 @@ export async function testTodos({ hub, page, tasks, button, out }) {
   }
   assert.equal(await attempts(), before + 1);
   if (process.env.QA_TOUCH) await page.setViewportSize({ width: 1330, height: 850 });
+  if (process.env.QA_ARCHIVE) {
+    assert.ok(messageId);
+    const hostId = await tasks.getByLabel("任务主机").inputValue();
+    const taskTitle = "已核对，需补上回滚验证。";
+    const openTasks = async () => {
+      await page.getByRole("button", { name: "任务", exact: true }).first().click();
+      await tasks.waitFor();
+      const host = tasks.getByLabel("任务主机");
+      if ((await host.inputValue()) !== hostId) await host.selectOption(hostId);
+      await row(taskTitle).click();
+    };
+    // Simulate the same conversation being archived from a different device.
+    await hub.store.updateConversation("owner", m.conversationId, { archived: true });
+    await page.reload();
+    await openTasks();
+    await button("查看原消息").click();
+    await source.waitFor();
+    assert.equal(await source.getAttribute("data-message-id"), messageId);
+    await page.locator(".conversation-main:visible .archived-notice").waitFor();
+    assert.equal(await page.locator(".conversation-main:visible .composer-wrap:visible").count(), 0);
+    assert.equal(await attempts(), before + 1);
+    await openTasks();
+    assert.equal(await row(taskTitle).count(), 1);
+    console.log(
+      "PASS: an archived source opens at the original message without restoring that chat or sending",
+    );
+  }
   console.log("PASS: repeated chat capture, jump to source and no implicit execution");
   console.log(
     "PASS: todo dates, notes, personal completion, reopening, channel capture, handoff, acceptance, revision and mobile layouts",
