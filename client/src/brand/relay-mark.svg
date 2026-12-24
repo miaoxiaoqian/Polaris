@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <!-- macOS continuous squircle plate -->
+    <path id="tile" d="M512 100C713 100 813 100 873 166C924 222 924 313 924 512S924 802 873 858C813 924 713 924 512 924S211 924 151 858C100 802 100 711 100 512S100 222 151 166C211 100 311 100 512 100Z"/>
+    <!-- Architectural matte obsidian night sky -->
+    <linearGradient id="obsidian" x1=".2" y1="0" x2=".8" y2="1">
+      <stop offset="0" stop-color="#1E222B"/>
+      <stop offset=".52" stop-color="#12151B"/>
+      <stop offset="1" stop-color="#090B0F"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2=".25" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity=".22"/>
+      <stop offset=".45" stop-color="#FFFFFF" stop-opacity=".04"/>
+      <stop offset="1" stop-color="#000000" stop-opacity=".55"/>
+    </linearGradient>
+    <!-- Lit porcelain white -->
+    <linearGradient id="lit" x1=".15" y1="0" x2=".85" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E4E9F1"/>
+    </linearGradient>
+    <!-- Shadow brushed titanium -->
+    <linearGradient id="shade" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#9CA6B9"/>
+      <stop offset="1" stop-color="#626D82"/>
+    </linearGradient>
+    <!-- Refined matte champagne gold (Polaris True North accent) -->
+    <linearGradient id="north" x1=".2" y1="0" x2=".8" y2="1">
+      <stop offset="0" stop-color="#F7E6C4"/>
+      <stop offset="1" stop-color="#C8A262"/>
+    </linearGradient>
+  </defs>
+  <g id="plate">
+    <use href="#tile" fill="url(#obsidian)" stroke="url(#rim)" stroke-width="3.5"/>
+  </g>
+  <!-- TaroBird Polaris Constellation ("众星拱北"):
+       One sovereign Polaris North Star anchored among an orbiting cluster of companion stars
+       linked by gossamer celestial lines — symbolizing multi-agent orchestration. -->
+  <g id="mark">
+    <!-- Subtle outer celestial arc framing the constellation -->
+    <path id="orbit" fill="none" stroke="#CBD4E4" stroke-opacity=".18" stroke-width="9" stroke-linecap="round"
+      d="M270 368 A288 288 0 0 1 656 262 M744 676 A288 288 0 0 1 356 762"/>
+    <!-- Gossamer constellation threads linking companion stars to Polaris -->
+    <path id="links" fill="none" stroke="#CBD4E4" stroke-opacity=".26" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"
+      d="M294 646 L414 590 L558 430 M558 430 L728 538 M414 590 L534 720 M558 430 L358 344"/>
+
+    <!-- Primary North Star (Polaris) at (558, 430) -->
+    <path id="star-main" fill="url(#lit)"
+      d="M558 214 L604 384 L768 430 L604 476 L558 646 L512 476 L348 430 L512 384 Z"/>
+    <path id="facets" fill="url(#shade)"
+      d="M558 214 L604 384 L558 430 Z M768 430 L604 476 L558 430 Z M558 646 L512 476 L558 430 Z M348 430 L512 384 L558 430 Z"/>
+    <path id="north-facet" fill="url(#north)"
+      d="M558 214 L604 384 L558 430 Z"/>
+
+    <!-- Companion Star 1: mid-left 4-point star at (358, 344) -->
+    <path id="star-1" fill="url(#lit)"
+      d="M358 288 L371 331 L414 344 L371 357 L358 400 L345 357 L302 344 L345 331 Z"/>
+    <!-- Companion Star 2: lower-left 4-point star at (294, 646) -->
+    <path id="star-2" fill="url(#lit)" fill-opacity=".92"
+      d="M294 584 L308 632 L356 646 L308 660 L294 708 L280 660 L232 646 L280 632 Z"/>
+    <!-- Companion Star 3: lower-right 4-point star at (728, 538) -->
+    <path id="star-3" fill="url(#north)" fill-opacity=".92"
+      d="M728 494 L738 528 L772 538 L738 548 L728 582 L718 548 L684 538 L718 528 Z"/>
+
+    <!-- Minor constellation nodes (subtle distant stars) -->
+    <circle id="node-1" cx="414" cy="590" r="15" fill="#E4E9F1"/>
+    <circle id="node-2" cx="534" cy="720" r="19" fill="#CBD4E4"/>
+    <circle id="node-3" cx="696" cy="306" r="12" fill="#CBD4E4" fill-opacity=".75"/>
+  </g>
+</svg>
