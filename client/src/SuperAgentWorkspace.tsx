@@ -45,6 +45,7 @@ import {
   type SuperAgentTicket,
 } from "./superagent-store.js";
 import { assessRisk } from "../../src/superagent/risk.js";
+import { ProjectNotes } from "./PolarisContext.js";
 import { PolarisTasks, useProfiles } from "./PolarisTasks.js";
 import "./superagent-workspace.css";
 
@@ -131,6 +132,8 @@ export function SuperAgentWorkspace({
   const catalog = useProfiles(hosts, active);
   const [dashboard, showDashboard] = useState(true);
   const [focus, setFocus] = useState<{ hostId: string; taskId: string }>();
+  const [expanded,setExpanded] = useState(false);
+  const [project,setProject] = useState<{hostId:string;id:string}>();
   const [decompose, setDecompose] = useState(false);
   const [review, setReview] = useState(false);
   const inFlight = useRef(false);
@@ -176,6 +179,8 @@ export function SuperAgentWorkspace({
     ? analyzeSuperAgentTask(prompt, catalog.profiles, resolvedOverride) : undefined,
     [prompt, catalog, resolvedOverride]);
 
+  const selectedHost = hosts.find(h=>h.id===(resolvedOverride?.hostId ?? previewDecision?.targetHostId)) ??
+    (hosts.length===1 ? hosts[0] : undefined);
   const ticketsByConvKey = useMemo(() => {
     const map = new Map<string, SuperAgentTicket>();
     for (const ticket of sa.tickets) {
@@ -333,9 +338,14 @@ export function SuperAgentWorkspace({
       return;
     }
     try {
+      if (project && previewDecision.targetHostId !== project.hostId) {
+        setActionError("推荐目标与项目不在同一主机。请选择项目主机，或在任务选项中取消项目。");
+        return;
+      }
       const ticket = createSuperAgentTicket(prompt, previewDecision, "observing", sa.mode,
-        {decompose, independentReview: review || undefined});
+        {decompose, independentReview: review || undefined,projectId:project?.id});
       setPrompt("");
+      setExpanded(false);
       setSelectedKey("ticket:" + ticket.id);
       setTab("attention");
       setActionError("");
@@ -403,7 +413,7 @@ export function SuperAgentWorkspace({
           <textarea
             className="sa-intake-input"
             rows={2}
-            placeholder="输入目标或任务，SuperAgent 将自动分析路由、风险与是否需复核…（⌘Enter 提交）"
+            placeholder="想让智能体完成什么？"
             value={prompt}
             disabled={submitting}
             onChange={event => setPrompt(event.target.value)}
@@ -476,9 +486,16 @@ export function SuperAgentWorkspace({
         <div className="pol-tools">
           <button type="button" className="sa-btn" aria-pressed={dashboard} onClick={()=>showDashboard(true)}>主机任务</button>
           <button type="button" className="sa-btn" aria-pressed={!dashboard} onClick={()=>showDashboard(false)}>会话与草稿 · {attentionCount}</button>
+          <details open={expanded} onToggle={e=>setExpanded(e.currentTarget.open)} className="pol-options"><summary>任务选项{project ? " · 项目" : ""}{review ? " · 复核" : ""}{decompose ? " · 拆解" : ""}</summary>
           <label><input type="checkbox" checked={review} onChange={e=>setReview(e.target.checked)}/> 独立复核</label>
-          <label><input type="checkbox" checked={decompose} onChange={e=>setDecompose(e.target.checked)}/> 按主机策略拆解任务</label>
+          <label><input type="checkbox" checked={decompose} onChange={e=>setDecompose(e.target.checked)}/> 拆解任务</label>
           {decompose && <small>子任务在所选主机分别路由</small>}
+          {expanded && selectedHost && writableHost(selectedHost) && <ProjectNotes key={selectedHost.id}
+            host={selectedHost} projectId={selectedHost.id===project?.hostId ? project.id : ""}
+            choose={id=>setProject(id ? {id,hostId:selectedHost.id} : undefined)}
+            insert={text=>setPrompt(p=>[p,"项目记录（仅参考）："+text].filter(Boolean).join("\n"))}/>}
+          {project && selectedHost?.id!==project.hostId && <button type="button" className="sa-btn" onClick={()=>setProject(undefined)}>取消项目关联</button>}
+          </details>
           {!!catalog?.unavailable.length && <small>无法读取能力 · {catalog.unavailable.join("、")}</small>}
         </div>
         {previewDecision && (
@@ -489,7 +506,7 @@ export function SuperAgentWorkspace({
             <span className="sa-host-chip">{shortHostName(resolvedOverride ? (hostOptions.find(o => o.value === overrideTarget)?.host.name ?? previewDecision.targetHostName) : previewDecision.targetHostName)}</span>
             <span className={`sa-risk-pill is-${previewDecision.risk}`}>{RISK_LABEL[previewDecision.risk]}</span>
             {previewDecision.reviewRecommended && <span className="sa-review-pill">建议附带复核</span>}
-            <span className="sa-route-reason">{previewDecision.reason}</span>
+            <details><summary>推荐理由</summary>{previewDecision.reason}</details>
           </div>
         )}
         {actionError && <p className="sa-inline-error" role="alert">{actionError}</p>}

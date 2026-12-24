@@ -976,3 +976,34 @@
   .pol-list { max-height: 200px; }
   .pol-tools input[type=search] { flex: 1; }
 }
+
+.pol-tasks summary, .pol-options summary, .sa-route-preview summary {
+  color: var(--muted); cursor: pointer; font-size: 12px; padding-block: 5px;
+}
+.pol-options[open] { flex-basis: 100%; }
+.pol-options label { margin-right: 10px; }
+.pol-options[open] summary { color: var(--text); }
+.pol-context { margin-top: 8px; max-height: 175px; overflow: auto; }
+.pol-context :is(input,select,textarea) {
+  box-sizing: border-box; max-width: 100%; padding: 6px 9px; margin: 3px 5px 3px 0;
+  color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+  font: inherit;
+}
+.pol-context textarea { width: 100%; min-height: 60px; resize: vertical; }
+.pol-note { padding: 5px; overflow-wrap: anywhere; }
+.pol-note .sa-btn { margin-left: 5px; }
+.pol-empty { max-width: 32em; margin: 10% auto; color: var(--muted); text-align: center; }
+.pol-empty strong { color: var(--text); }
+.pol-tools .pol-count { margin-left: auto; }
+.pol-card strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pol-card small { text-align: start; }
+.pol-card .pol-live { color: var(--accent); }
+.pol-card .pol-alert { color: var(--danger); }
+.pol-detail summary { margin-top: 10px; }
+.pol-detail .pol-log { border-inline-start: 2px solid var(--border); padding-inline-start: 12px; }
+.pol-detail h3 { font-size: 16px; }
+.pol-detail pre { max-height: 18em; overflow: auto; }
+@media (max-height: 550px) {
+  .sa-shell { overflow: auto; }
+  .pol-tasks { flex: none; }
+}

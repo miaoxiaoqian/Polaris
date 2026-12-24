@@ -18,7 +18,7 @@
 | The page disappears after the smoke test | Start the persistent host without `--smoke`. |
 | The page opens but the task endpoint returns 401 | Check that the current browser profile has been paired. The endpoint rejects anonymous requests. |
 | A loopback link fails on another computer | A loopback address points to the device opening it. Use a separately configured remote connection. |
-| Local tickets disappear after switching profiles | Return to the original browser profile. Check host conversations for messages already submitted. |
+| Missing tickets after switching profiles | Reconnect to the same host to check registered tasks. Pending local drafts, up to 120 history items and 200 audit entries stay in the original browser profile. |
 
 ## Remote access
 

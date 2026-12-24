@@ -8,7 +8,7 @@ const exec=promisify(execFile);
 it('ASR CLI checks state without creating a Hub and requires explicit install confirmation',async()=>{
   const home=await realpath(await mkdtemp(path.join(os.tmpdir(),'asr-cli-')));
   const args=[path.resolve('bin/tarobot.mjs'),'integrations','asr'];
-  const options={env:{...process.env,HOME:home,USERPROFILE:home},timeout:15000};
+  const options={env:{...process.env,PYTHONDONTWRITEBYTECODE:"1",HOME:home,USERPROFILE:home},timeout:15000};
   try{
     await expect(exec(process.execPath,[...args,'install','--json'],options)).rejects.toMatchObject({code:1});
     await expect(exec(process.execPath,[...args,'status','--state-dir',home,'--json'],options)).rejects.toMatchObject({code:1});

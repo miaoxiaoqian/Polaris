@@ -10,9 +10,9 @@ Choose an AI agent on a connected computer, approve the assignment and follow th
 
 Open **SuperAgent** from the desktop sidebar (⌘5 or Ctrl+5). In the default observation mode, ask `@codex List the tests for this project without changing files`. Check the suggested host and agent, select another target if needed, then queue the ticket for approval. Open the resulting conversation to verify the reply.
 
-For a second opinion, send a separate review request with a diff or an accessible commit link. Hosts do not automatically share files. Suggestions depend on agent names and keywords. Configure an online agent first. The **task panel** handles manual tasks and optional channel imports, with receipts stored on the host.
+Start with one online agent. Check permissions, tools and capacity before dispatch. For a second opinion on a completed task, send a summary to another paired host. It receives a pending request with source identifiers. Files stay on the original host. Use the task panel for manual entries and channel imports.
 
-**Direct dispatch and automatic mode can send high-risk requests without a separate approval.** A dispatched ticket does not prove completion. The client keeps up to 120 tickets with their prompts and 200 audit entries locally. Keep secrets out of prompts.
+**Host policy requires approval for HIGH and CRITICAL tasks even in automatic mode.** Verify the output in the conversation. Registered tasks live in host SQLite. The browser also keeps pending drafts, up to 120 history items and 200 audit entries. Keep secrets out of prompts.
 
 ## Local browser build on macOS
 

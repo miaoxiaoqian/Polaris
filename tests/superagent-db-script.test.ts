@@ -86,6 +86,10 @@ describe("Host CLI superagent 命令入口", () => {
     await runSuperAgentCommand(fakeClient, "detail", "task_abc123", {}, undefined);
     expect(calls[1]).toMatchObject({ route: "/api/superagent/tasks/task_abc123" });
 
+    await runSuperAgentCommand(fakeClient, "create", undefined, {text:"project test", "project-id":"p1", decompose:true, "independent-review":true});
+    expect(calls[2]?.body).toMatchObject({projectId:"p1", decompose:true, independentReview:true,autoStart:false});
+    await runSuperAgentCommand(fakeClient,"memories",undefined,{"project-id":"p1"});
+    expect(calls[3]?.route).toBe("/api/superagent/memories?scope=project&scopeId=p1");
     await expect(runSuperAgentCommand(fakeClient, "retry", "task_abc123", {}, undefined)).rejects.toThrow("--yes");
   });
 });

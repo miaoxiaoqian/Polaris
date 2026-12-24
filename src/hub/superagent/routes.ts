@@ -87,7 +87,7 @@ export async function handleSuperAgentRoute(ctx: SuperAgentRouteContext): Promis
             ...(ctx.query.get("kind") ? { kind: ctx.query.get("kind")! } : {}),
             ...(ctx.query.get("query") ? { query: ctx.query.get("query")! } : {}),
             ...(ctx.query.get("limit") ? { limit: Number(ctx.query.get("limit")) } : {}),
-          }),
+          }, ctx.query.get("compact") === "1"),
         });
         return true;
       }
@@ -118,7 +118,10 @@ export async function handleSuperAgentRoute(ctx: SuperAgentRouteContext): Promis
     }
     const action = seg[2];
     if (seg.length !== 3 || method !== "POST") throw new HubError("method_not_allowed", 405);
-    const body = (await ctx.readBody(1024 * 1024).catch(() => ({}))) as Record<string, unknown>;
+    const body = await ctx.readBody(1024 * 1024) as Record<string, unknown>;
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new HubError("invalid_task_action", 400);
+    if (body.expectedVersion !== undefined && !Number.isSafeInteger(body.expectedVersion))
+      throw new HubError("invalid_task_version", 400);
     switch (action) {
       case "dispatch":
         await ctx.reply(200, await engine.dispatchTask(ctx.userId, taskId, body as DispatchOptions, ctx.validateInQueue));
@@ -127,13 +130,13 @@ export async function handleSuperAgentRoute(ctx: SuperAgentRouteContext): Promis
         await ctx.reply(200, await engine.approveTask(ctx.userId, taskId, body as ApproveOptions, ctx.validateInQueue));
         return true;
       case "pause":
-        await ctx.reply(200, await engine.pauseTask(ctx.userId, taskId, (body.scope as "dispatch" | "execution" | "auto") ?? "auto", ctx.validateInQueue));
+        await ctx.reply(200, await engine.pauseTask(ctx.userId, taskId, (body.scope as "dispatch" | "execution" | "auto") ?? "auto", ctx.validateInQueue, body.expectedVersion as number | undefined));
         return true;
       case "resume":
         await ctx.reply(200, await engine.resumeTask(ctx.userId, taskId, body, ctx.validateInQueue));
         return true;
       case "cancel":
-        await ctx.reply(200, await engine.cancelTask(ctx.userId, taskId, ctx.validateInQueue));
+        await ctx.reply(200, await engine.cancelTask(ctx.userId, taskId, ctx.validateInQueue, body.expectedVersion as number | undefined));
         return true;
       case "retry":
         await ctx.reply(200, await engine.retryTask(ctx.userId, taskId, body, ctx.validateInQueue));

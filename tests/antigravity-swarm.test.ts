@@ -2112,10 +2112,15 @@ describe("AntigravityAcpAdapter /swarm lifecycle", () => {
       process.env.ANTIGRAVITY_EXECUTABLE = failAgy;
 
       await channel.onCall!("commands", { query: "s" });
-      await new Promise((resolve) => setTimeout(resolve, 600));
+      // The background probe may start late on busy workers. Wait for its first write.
+      const { readFile: readFileAsync } = await import("node:fs/promises");
+      await vi.waitFor(async () => {
+        expect((await readFileAsync(countFile, "utf8")).trim()).toBe("x");
+      }, { timeout: 3000 });
       await channel.onCall!("commands", { query: "sw" });
       await channel.onCall!("commands", { query: "swa" });
-      const { readFile: readFileAsync } = await import("node:fs/promises");
+      // Give a duplicate spawn time to appear before asserting the final count.
+      await new Promise((resolve) => setTimeout(resolve, 600));
       const spawns = (await readFileAsync(countFile, "utf8")).trim().split("\n").filter(Boolean);
       expect(spawns).toHaveLength(1);
     } finally {

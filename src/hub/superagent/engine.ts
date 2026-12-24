@@ -13,7 +13,7 @@ import { validateTaskPlan, evaluateReadySubtasks, propagateBlockedSubtasks, isPl
 import { createHandoffPackage, checkHandoffUsableOnTarget, formatHandoffContext } from "../../superagent/handoff.js";
 import { redactSecrets } from "../../superagent/security.js";
 import {
-  ACTIVE_TASK_STATES, TERMINAL_TASK_STATES,
+  ACTIVE_TASK_STATES, TERMINAL_TASK_STATES, RISK_LEVELS,
   type AgentCapabilityProfile, type ApprovalRecord, type ExecutionAttempt, type HandoffPackage,
   type MemoryRecord, type PauseScope, type ProjectRecord, type ReviewReport, type RiskLevel,
   type RoleDefinition, type RouterWeights, type RoutingOutcome, type SubtaskNode, type SubtaskStatus,
@@ -59,6 +59,9 @@ export type CreateTaskInput = {
   handoffTargetCheck?: { commitReachableOnTarget?: boolean; sharedRepoVerified?: boolean; sharedDirectoryAccessible?: boolean };
   dispatchRequestId?: string;
 };
+
+type TaskFilter = { state?: string; projectId?: string; kind?: string; query?: string; limit?: number };
+type TaskSummary = Pick<SuperAgentTask,"id"|"title"|"state"|"risk"|"role"|"updatedAt"|"botName"|"targetBotId"|"projectId"|"version">;
 
 export type DispatchOptions = {
   expectedVersion?: number;
@@ -982,6 +985,12 @@ export class SuperAgentEngine {
         }
       }
 
+      if (task.handoff?.expiresAt !== undefined && task.handoff.expiresAt <= Date.now()) {
+        const next = await this.advanceToInTx(task.id, "needs_attention", {
+          reason: "交接材料已过期，请重新获取授权材料。",actor:{kind:"policy",id:"handoff"},
+        });
+        return {task:next,dispatched:false,reason:"交接材料已过期"};
+      }
       // Update binding target before marking attempt (approval hash for manual target checked via scope above).
       const targetBotId = chosen.botId;
       const targetWorkspace = task.workspacePath ?? chosen.workspacePath ?? (this.hooks.resolveBotWorkspace ? undefined : undefined);
@@ -1546,9 +1555,10 @@ export class SuperAgentEngine {
   // Pause / resume / cancel / retry / update / health / legacy migration
   // ---------------------------------------------------------------------------
 
-  async pauseTask(ownerId: string, taskId: string, scope: PauseScope | "auto" = "auto", validate?: () => Promise<unknown>) {
+  async pauseTask(ownerId: string, taskId: string, scope: PauseScope | "auto" = "auto", validate?: () => Promise<unknown>, expectedVersion?: number) {
     await this.init();
     const pre = await this.getTask(ownerId, taskId);
+    if (expectedVersion !== undefined && pre.version !== expectedVersion) throw new HubError("task_version_conflict",409);
     const canPauseExec = pre.targetBotId && this.hooks.canPauseExecution ? this.hooks.canPauseExecution(pre.targetBotId) : false;
     const decision = evaluatePauseRequest(pre.state, scope, Boolean(canPauseExec));
     if (!decision.ok) {
@@ -1556,6 +1566,7 @@ export class SuperAgentEngine {
       return { ok: false, limitation: decision.limitation, message: decision.message, task: pre };
     }
     const task = await this.tx(ownerId, async () => {
+      if (Number((await this.getRowInTx(taskId)).version) !== pre.version) throw new HubError("task_version_conflict",409);
       await this.advanceToInTx(taskId, "paused", {
         reason: decision.message,
         actor: { kind: "user", id: ownerId },
@@ -1568,10 +1579,11 @@ export class SuperAgentEngine {
     return { ok: true, pauseScope: decision.pauseScope, message: decision.message, task };
   }
 
-  async resumeTask(ownerId: string, taskId: string, options: { autoStart?: boolean } = {}, validate?: () => Promise<unknown>) {
+  async resumeTask(ownerId: string, taskId: string, options: { autoStart?: boolean; expectedVersion?: number } = {}, validate?: () => Promise<unknown>) {
     await this.init();
     const task = await this.tx(ownerId, async () => {
       const cur = rowToTask(await this.getRowInTx(taskId));
+      if (options.expectedVersion !== undefined && cur.version !== options.expectedVersion) throw new HubError("task_version_conflict",409);
       if (cur.state !== "paused") throw new HubError("task_not_paused", 409);
       return this.advanceToInTx(taskId, cur.pauseScope === "execution" ? "accepted" : "queued", {
         reason: cur.pauseScope === "execution" ? "恢复已暂停的执行" : "恢复暂停派发，任务重新进入派发队列",
@@ -1586,10 +1598,11 @@ export class SuperAgentEngine {
     return { task };
   }
 
-  async cancelTask(ownerId: string, taskId: string, validate?: () => Promise<unknown>) {
+  async cancelTask(ownerId: string, taskId: string, validate?: () => Promise<unknown>, expectedVersion?: number) {
     await this.init();
     const before = await this.getTask(ownerId, taskId);
-    if (before.state === "cancelled") return { task: before, stopConfirmed: true, alreadyCancelled: true };
+    if (before.state === "cancelled") return { task: before, alreadyCancelled: true };
+    if (expectedVersion !== undefined && before.version !== expectedVersion) throw new HubError("task_version_conflict",409);
     if (before.state === "completed") throw new HubError("task_already_completed", 409);
 
     let stopConfirmed = false;
@@ -1598,7 +1611,7 @@ export class SuperAgentEngine {
       if (this.hooks.stopBot) {
         try {
           const res = await this.hooks.stopBot(before.targetBotId, { conversationId: before.conversationId, userId: ownerId });
-          const stopped = res && typeof res === "object" && "stopped" in (res as Record<string, unknown>) ? Boolean((res as { stopped: unknown }).stopped) : true;
+          const stopped = res && typeof res === "object" && "stopped" in (res as Record<string, unknown>) ? (res as { stopped: unknown }).stopped === true : false;
           stopConfirmed = stopped;
         } catch (err) { stopError = err instanceof Error ? err.message : "stop_failed"; }
       } else stopError = "stop_channel_unavailable";
@@ -1621,10 +1634,11 @@ export class SuperAgentEngine {
     return { task, stopConfirmed, ...(stopError ? { stopError } : {}) };
   }
 
-  async retryTask(ownerId: string, taskId: string, options: { confirmSideEffectRetry?: boolean; autoStart?: boolean } = {}, validate?: () => Promise<unknown>) {
+  async retryTask(ownerId: string, taskId: string, options: { confirmSideEffectRetry?: boolean; autoStart?: boolean; expectedVersion?: number } = {}, validate?: () => Promise<unknown>) {
     await this.init();
     const task = await this.tx(ownerId, async () => {
       const cur = rowToTask(await this.getRowInTx(taskId));
+      if (options.expectedVersion !== undefined && cur.version !== options.expectedVersion) throw new HubError("task_version_conflict",409);
       if (["accepted", "running", "queued", "dispatching"].includes(cur.state)) {
         const active = await this.db.get("SELECT 1 FROM sa_execution_attempts WHERE task_id=? AND status IN ('prepared','accepted','running')", [taskId]);
         if (active) return { task: cur, alreadyActive: true };
@@ -1665,41 +1679,40 @@ export class SuperAgentEngine {
       const manualTarget = patch.targetBotId !== undefined ? Boolean(patch.targetBotId) : cur.manualTarget;
       const approvalForMedium = this.resources.getSettingsInTransaction(ownerId).then(s => s.approvalForMedium);
 
-      const changed = nextPrompt !== cur.prompt || nextTargetBot !== cur.targetBotId || nextTargetHost !== cur.targetHostId || nextWorkspace !== cur.workspacePath;
+      const changed = (patch.projectId !== undefined && patch.projectId !== cur.projectId) || nextPrompt !== cur.prompt || nextTargetBot !== cur.targetBotId || nextTargetHost !== cur.targetHostId || nextWorkspace !== cur.workspacePath;
       const settings = { approvalForMedium: await approvalForMedium };
       const risk = assessRisk({ prompt: nextPrompt, target: { hostId: nextTargetHost ?? this.hooks.hostId, botId: nextTargetBot, workspacePath: nextWorkspace }, policy: { approvalForMedium: settings.approvalForMedium } });
 
       if (changed) {
         await this.db.run("UPDATE sa_approvals SET revoked_at=? WHERE task_id=? AND revoked_at IS NULL", [Date.now(), taskId]);
       }
-      const newHash = computeTaskBindingHash({ id: taskId, prompt: nextPrompt, targetHostId: manualTarget ? nextTargetHost : null, targetBotId: manualTarget ? nextTargetBot : null, workspacePath: nextWorkspace, risk: risk.level });
+      // A task can have tool/production risk that cannot be reconstructed from text alone.
+      const keepRisk = RISK_LEVELS.indexOf(cur.risk) > RISK_LEVELS.indexOf(risk.level);
+      const level = keepRisk ? cur.risk : risk.level;
+      const requiresApproval = risk.requiresApproval || level === "HIGH" || level === "CRITICAL";
+      const newHash = computeTaskBindingHash({ id: taskId, prompt: nextPrompt, targetHostId: manualTarget ? nextTargetHost : null, targetBotId: manualTarget ? nextTargetBot : null, workspacePath: nextWorkspace, risk: level });
 
       const extra: Record<string, unknown> = {
         title: patch.title !== undefined ? String(patch.title).slice(0, 160) : cur.title,
         prompt: nextPrompt, target_bot_id: nextTargetBot, target_host_id: nextTargetHost ?? this.hooks.hostId,
         workspace_path: nextWorkspace, manual_target: manualTarget ? 1 : 0, content_hash: newHash,
-        risk: risk.level, risk_factors_json: JSON.stringify(risk.factors.map(f => `${f.level}:${f.code}:${f.detail}`)),
+        risk: level, risk_factors_json: JSON.stringify(keepRisk ? cur.riskFactors : risk.factors.map(f => `${f.level}:${f.code}:${f.detail}`)),
       };
       if (patch.projectId !== undefined) extra.project_id = patch.projectId;
       if (patch.independentReview !== undefined) extra.independent_review = patch.independentReview ? 1 : 0;
 
       let targetState: TaskState = cur.state;
-      if (cur.state === "awaiting_approval" && !risk.requiresApproval) {
-        targetState = "queued";
-      } else if (risk.requiresApproval || cur.state === "awaiting_approval") {
+      if (requiresApproval || cur.state === "awaiting_approval") {
         targetState = "awaiting_approval";
-      } else if (cur.state === "needs_attention" && changed) {
-        targetState = "queued";
+      } else if (changed && (cur.state === "needs_attention" || cur.state === "queued")) {
+        targetState = "pending";
       }
 
       if (targetState !== cur.state) {
-        const isQueueAfterApproval = targetState === "queued" && cur.state === "awaiting_approval";
         return this.advanceToInTx(taskId, targetState, {
-          reason: changed ? "任务内容或目标已修改：原审批已失效，重新评估风险并更新审批状态" : "风险重评估后任务无需额外审批，进入派发队列",
+          reason: changed ? "任务内容或目标已修改：原审批已失效，重新评估风险并更新审批状态" : "任务已重新评估，等待确认",
           actor: { kind: "user", id: ownerId },
-          risk: risk.level,
-          requiresApproval: !isQueueAfterApproval && (risk.requiresApproval || risk.level === "HIGH" || risk.level === "CRITICAL"),
-          ...(isQueueAfterApproval ? { evidence: { approvalVerified: true } } : {}),
+          risk: level, requiresApproval,
         }, extra);
       }
       const sets: string[] = []; const params: unknown[] = [];
@@ -1930,7 +1943,9 @@ export class SuperAgentEngine {
     }));
   }
 
-  async listTasks(ownerId: string, filter?: { state?: string; projectId?: string; kind?: string; query?: string; limit?: number }): Promise<SuperAgentTask[]> {
+  async listTasks(ownerId: string, filter?: TaskFilter, compact?: false): Promise<SuperAgentTask[]>;
+  async listTasks(ownerId: string, filter: TaskFilter, compact: boolean): Promise<TaskSummary[]>;
+  async listTasks(ownerId: string, filter?: TaskFilter, compact = false): Promise<TaskSummary[]> {
     await this.init();
     return this.db.serial(async () => {
       const clauses = ["owner_id=?"]; const params: unknown[] = [ownerId];
@@ -1938,8 +1953,15 @@ export class SuperAgentEngine {
       if (filter?.projectId) { clauses.push("project_id=?"); params.push(filter.projectId); }
       if (filter?.kind) { clauses.push("kind=?"); params.push(filter.kind); }
       if (filter?.query?.trim()) { clauses.push("(title LIKE ? OR prompt LIKE ?)"); params.push(`%${filter.query.trim().slice(0, 80)}%`, `%${filter.query.trim().slice(0, 80)}%`); }
-      const limit = Math.max(1, Math.min(10000, filter?.limit ?? 1000));
+      if (filter?.limit !== undefined && !Number.isSafeInteger(filter.limit)) throw new HubError("invalid_limit",400);
+      const limit = Math.max(1, Math.min(compact ? 300 : 10000, filter?.limit ?? 1000));
       params.push(limit);
+      if (compact) {
+        // The queue polls frequently. Keep prompts, results and handoff contents on the host until selected.
+        return this.db.all<TaskSummary>(`SELECT id,title,state,risk,role,updated_at AS updatedAt,
+          bot_name AS botName,target_bot_id AS targetBotId,project_id AS projectId,version
+          FROM sa_tasks WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC,id LIMIT ?`, params);
+      }
       const rows = await this.db.all<TaskRowDb>(`SELECT * FROM sa_tasks WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC LIMIT ?`, params);
       return rows.map(rowToTask);
     });

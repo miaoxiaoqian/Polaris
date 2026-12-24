@@ -38,6 +38,7 @@ export type SuperAgentTicket = {
   modeAtCreate: SuperAgentMode;
   decision: SuperAgentRouterDecision;
   submission?: { hostId: string; botId: string; hub: string; owner: string; autoStart: boolean };
+  projectId?: string;
   decompose?: boolean;
   independentReview?: boolean;
   state: "observing" | "dispatched" | "dismissed";
@@ -192,7 +193,7 @@ export function createSuperAgentTicket(
   decision: SuperAgentRouterDecision,
   state: SuperAgentTicket["state"],
   modeAtCreate: SuperAgentMode,
-  options: Pick<SuperAgentTicket, "decompose" | "independentReview"> = {},
+  options: Pick<SuperAgentTicket, "decompose" | "independentReview" | "projectId"> = {},
 ): SuperAgentTicket {
   const now = Date.now();
   const ticket: SuperAgentTicket = {
@@ -298,6 +299,7 @@ export async function submitTicket(
     const saved = readSnapshot().tickets.find(t => t.id === ticket.id);
     if (!saved || saved.state !== "observing") throw Error("工单已处理，请刷新主机任务");
     const hostId = saved.submission?.hostId ?? override?.hostId ?? saved.decision.targetHostId;
+    if (saved.projectId && hostId !== saved.decision.targetHostId) throw Error("请先在项目所在的主机处理此工单");
     const botId = saved.submission?.botId ?? override?.botId ?? saved.decision.targetBotId;
     const host = hosts.find(h => h.id === hostId);
     if (!host || !writableHost(host)) throw Error("目标主机离线、只读或当前账号没有管理权限");
@@ -313,7 +315,7 @@ export async function submitTicket(
       task: SuperAgentTask; dispatch?: { reason?: string };
     }>("tasks", {
       requestId: saved.id, targetBotId: botId, prompt: saved.prompt,
-      autoStart: submission.autoStart, independentReview: saved.independentReview, decompose: saved.decompose,
+      projectId: saved.projectId, autoStart: submission.autoStart, independentReview: saved.independentReview, decompose: saved.decompose,
     });
     if (!task?.id || task.requestId !== saved.id || task.ownerId !== owner) throw Error("主机回执未匹配，请核对任务");
     updateSuperAgentTicket(saved.id, {

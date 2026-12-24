@@ -231,7 +231,8 @@ export const HOST_CLI_HELP = `TaroBird — 同一台主机，桌面与命令行�
     只补充指定当前任务；结果未确认时用原编号和原内容核对，不会排成下一轮。
     拒绝、未采纳或结果未确认时退出码为 1，原回执仍输出为 JSON；Bot 常规协作补充请用 messages send。
   superagent overview|capabilities|list    Polaris 持久任务、审批与执行智能体能力视图
-  superagent create --text 文本 [--request-id ID] [--bot BOT]
+  superagent projects|memories [--project-id ID]    项目与项目记忆
+  superagent create --text 文本 [--request-id ID] [--bot BOT] [--project-id ID] [--decompose] [--independent-review]
   superagent detail|dispatch|approve|pause|resume|cancel TASK_ID
     高风险操作仍需在 Polaris 中完成审批；暂停执行不支持时如实返回引擎限制。
   tasks list CONVERSATION --bot BOT    查看原生子代理与后台任务
@@ -412,6 +413,7 @@ export async function runHostCli(argv: string[]): Promise<void> {
     coordinator: { type: "string" }, members: { type: "string" },
     participants: { type: "string" }, supersedes: { type: "string" }, then: { type: "string" }, "if-running": { type: "boolean" }, recover: { type: "boolean" },
     member: { type: "string" }, history: { type: "string" }, "new-session": { type: "boolean" }, "needs-you": { type: "boolean" },
+    "project-id": {type:"string"}, decompose: {type:"boolean"}, "independent-review": {type:"boolean"},
     state: { type: "string" }, scope: { type: "string" }, auto: { type: "boolean" }, "confirm-side-effect": { type: "boolean" },
   } });
   const [command, sub, argument, ...extra] = p;
@@ -444,7 +446,7 @@ export async function runHostCli(argv: string[]): Promise<void> {
     messages: sub === "mesh" ? ["enabled"] : ["ids", "before", "through", "yes", "to", "source-bot", "text-file", "file", "new-conversation", "message", "timeout", "out", "request-id", "from", "bot", "context-message", "cross-host", "delivery", "follow-up-to", "enabled", ...(sub === "send" ? ["host", "engine", "model"] : sub === "pair" ? ["host"] : [])],
     queue: ["bot", "message", "before", "last", "text", "text-file", "revision", "request-id"],
     tasks: ["bot", "task", "token", "yes", "request-id"],
-    superagent: ["bot", "task", "text", "text-file", "title", "workspace", "role", "state", "scope", "request-id", "yes", "auto", "confirm-side-effect"],
+    superagent: ["project-id","decompose","independent-review","bot", "task", "text", "text-file", "title", "workspace", "role", "state", "scope", "request-id", "yes", "auto", "confirm-side-effect"],
     attachments: ["conversation", "ids", "sort", "offset", "yes"],
     steer: ["bot", "target", "text", "request-id", "mode", "message"],
     side: ["bot", "text", "text-file", "file", "timeout", "request-id"],
@@ -1161,7 +1163,7 @@ export async function runHostCli(argv: string[]): Promise<void> {
       else { const notice = steeringCommandNotice(sub, result); if (notice) console.error(notice); }
       return;
     }
-    if (command === "superagent") { await output(await runSuperAgentCommand(management.client, sub, argument, { bot: v.bot, task: v.task, text: v.text, "text-file": v["text-file"], title: v.title, workspace: v.workspace, role: v.role, state: v.state, scope: v.scope, "request-id": v["request-id"], yes: v.yes, auto: v.auto, "confirm-side-effect": v["confirm-side-effect"] }, id => console.error(`SuperAgent 请求编号：${id}。未确认结果时使用同一 --request-id ${id} 重试，不会重复执行。`))); return; }
+    if (command === "superagent") { await output(await runSuperAgentCommand(management.client, sub, argument, { "project-id": v["project-id"],decompose:v.decompose,"independent-review":v["independent-review"],bot: v.bot, task: v.task, text: v.text, "text-file": v["text-file"], title: v.title, workspace: v.workspace, role: v.role, state: v.state, scope: v.scope, "request-id": v["request-id"], yes: v.yes, auto: v.auto, "confirm-side-effect": v["confirm-side-effect"] }, id => console.error(`SuperAgent 请求编号：${id}。未确认结果时使用同一 --request-id ${id} 重试，不会重复执行。`))); return; }
     if (command === "tasks") { await output(await runTasksCommand(management.client, sub, argument, { bot: v.bot, task: v.task, token: v.token, yes: v.yes, "request-id": v["request-id"] }, id => console.error(`任务操作编号：${id}。结果未确认时使用原编号核对，不会自动重发。`))); return; }
     if (command === "side") {
       const abort = new AbortController(), stop = () => abort.abort(); process.once("SIGINT", stop); process.once("SIGTERM", stop);

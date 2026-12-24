@@ -1,5 +1,22 @@
 # Polaris 技术报告
 
+## 当前实现
+
+用户在工作台提交任务，主机保存任务、核验审批并投递到智能体会话。默认路径只需核对目标并批准。项目记忆、任务拆分和复核均由用户选择。跨机复核只传递填写的摘要和来源标识，接收端等待审核。
+
+本轮减少了列表重复读取的正文和结果。1,000 条模拟任务中，最近 300 条的 JSON 从 1,178,714 字节降到 56,413 字节。同机双主机浏览器测试通过，真实模型和实体机跨网测试仍待进行。
+
+- [架构与数据流](polaris/01-architecture.md) · [下一轮验收计划](polaris/02-development-plan.md) · [工作台交互](polaris/03-superagent.md)
+- [任务生命周期](polaris/04-task-engine.md) · [分工与复核](polaris/05-multi-agent.md) · [跨主机复核](polaris/06-multi-host.md)
+- [审批与权限](polaris/07-security.md) · [SQLite 迁移与恢复](polaris/08-database.md) · [任务列表性能](polaris/09-performance.md) · [验证方法](polaris/10-testing.md)
+- [第一次使用](polaris/11-user-guide.md) · [本轮变更](polaris/12-changelog.md) · [已知限制](polaris/13-known-issues.md)
+
+---
+
+## 历史分析与复现实验
+
+以下章节记录早期版本的问题和当时的改造建议。原有代码位置、风险行为与实验脚本仅适用于基线。复现时请在独立工作目录检出 `b6fd454`。当前版本请使用上方验证方法。
+
 [项目首页](../README.md) · [浏览器操作指南](client/web-client.zh-CN.md) · [分析基线 b6fd454](https://github.com/miaoxiaoqian/Polaris/tree/b6fd454)
 
 **评估范围**　桌面端 SuperAgent 中枢、主机任务面板、消息投递和浏览器构建。下文区分代码行为、本地实验和建议目标。测试在 macOS arm64、Node.js 24.24.0 环境完成，复用了本机已安装的项目依赖。未使用真实模型账号，未在两台实体设备上做端到端测试。

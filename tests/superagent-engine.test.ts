@@ -75,6 +75,11 @@ describe("SuperAgent 主机引擎集成测试（真实 Hub SQLite 持久化与�
     expect(updated.version).toBeGreaterThan(task.version);
     await expect(engine.approveTask(OWNER, task.id, {expectedVersion: task.version})).rejects.toThrow("task_version_conflict");
     await expect(engine.dispatchTask(OWNER, task.id, {expectedVersion: task.version})).rejects.toThrow("task_version_conflict");
+    await expect(engine.pauseTask(OWNER,task.id,"auto",undefined,task.version)).rejects.toThrow("task_version_conflict");
+    await expect(engine.cancelTask(OWNER,task.id,undefined,task.version)).rejects.toThrow("task_version_conflict");
+    await expect(engine.retryTask(OWNER,task.id,{expectedVersion:task.version})).rejects.toThrow("task_version_conflict");
+    const edited = await engine.updateTask(OWNER, task.id, {prompt:"读取说明"});
+    expect(edited.state).toBe("awaiting_approval");
     expect(await countRows("SELECT COUNT(*) AS n FROM sa_approvals")).toBe(0);
     expect(await countRows("SELECT COUNT(*) AS n FROM sa_execution_attempts")).toBe(0);
   });
@@ -90,6 +95,14 @@ describe("SuperAgent 主机引擎集成测试（真实 Hub SQLite 持久化与�
       expect(dispatch?.rejected?.some(row => row.reasons.includes("tools_unknown"))).toBe(true);
     }
     expect(await countRows("SELECT COUNT(*) AS n FROM sa_execution_attempts")).toBe(0);
+  });
+
+  it("returns a compact searchable queue without raw task bodies", async () => {
+    const {task} = await engine.createTask(OWNER,{requestId:"summary",title:"查看说明",prompt:"内容只用于本机检索"});
+    const [item] = await engine.listTasks(OWNER,{query:"检索"},true);
+    expect(item).toMatchObject({id:task.id, title:task.title, version:task.version});
+    for (const key of ["prompt","result","handoff","plan","deliverables"]) expect(item).not.toHaveProperty(key);
+    await expect(engine.listTasks(OWNER,{limit:NaN},true)).rejects.toThrow("invalid_limit");
   });
 
   it("100 次并发创建 + 100 次并发派发同一 requestId：只产生 1 个任务、1 个会话、1 条投递消息与 1 次执行尝试", async () => {

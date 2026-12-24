@@ -46,7 +46,7 @@
     "start": "node dist/src/index.js",
     "smoke:claude-auth": "bash scripts/smoke-claude-auth.sh",
     "test:types:dispatch": "tsc -p tsconfig.tests-dispatch.json",
-    "pretest": "node node_modules/typescript/bin/tsc -p tsconfig.app.json",
+    "pretest": "node node_modules/typescript/bin/tsc -p tsconfig.app.json && node scripts/build-relay.mjs",
     "test": "vitest run",
     "test:node:task-plugin": "node --import tsx --test task-plugin/tests/*.test.mjs",
     "posttest": "npm run test:node:task-plugin && node --test scripts/macos-artifact-paths.test.mjs scripts/check-upload-privacy.test.mjs scripts/release-version.test.mjs scripts/claude-history-native-helper.test.mjs",
