@@ -1,0 +1,22 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { host } from "./host.mjs";
+test("paired HTTP owner, no unauthenticated access or implicit execution", async (t) => {
+  const { request, url, close } = await host();
+  t.after(close);
+  assert.equal((await fetch(url)).status, 401);
+  const r = await request();
+  assert.equal(r.status, 200);
+  const first = await r.json();
+  assert.deepEqual(first.items, []);
+  assert.equal(first.channels.feishu, "未配置");
+  const create = { op: "create", text: "核对编译日志", requestId: crypto.randomUUID() };
+  assert.equal((await request({ ...create, botId: "unknown" })).status, 400);
+  const result = await request(create);
+  assert.equal(result.status, 200);
+  const i = (await (await request()).json()).items[0];
+  assert.equal(i.state, "queued");
+  assert.equal(i.text, create.text);
+  assert.equal((await request({ op: "dismiss", id: i.id })).status, 200);
+  assert.equal((await (await request()).json()).items.length, 0);
+});

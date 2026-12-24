@@ -1,0 +1,1552 @@
+/*
+ * Phone IM home (MobileHome.tsx). Hidden on desktop; at <=760px it is the
+ * phone home screen instead of a shrunken sidebar. Every selector is scoped to
+ * .mobile-home, except the opt-in chat header tweaks at the end, which only
+ * apply under .mobile-im-chat.
+ */
+
+.mobile-home {
+  display: none;
+}
+
+.brand > .mobile-teamwork-entry {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin-inline-start: auto;
+}
+
+/* Shares the motion vocabulary in brand-theme.css: --t-med with --ease-out. */
+@keyframes mh-menu-in {
+  from { opacity: 0; transform: translateY(-4px) scale(.97); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (max-width: 760px) {
+  .mobile-home {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 15px;
+    line-height: 1.4;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  .mobile-home,
+  .mobile-home *,
+  .mobile-home *::before,
+  .mobile-home *::after {
+    box-sizing: border-box;
+  }
+
+  .mobile-home button,
+  .mobile-home input {
+    font: inherit;
+    /* Keep component foregrounds, especially inverse primary actions inside
+       dialogs. A descendant colour reset here hides their labels. */
+  }
+
+  .mobile-home button {
+    margin: 0;
+    cursor: pointer;
+    transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), box-shadow var(--t-med) var(--ease);
+  }
+
+  .mobile-home button:disabled {
+    cursor: default;
+    opacity: 0.45;
+  }
+
+  .mobile-home button:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+
+  .mobile-home ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .mobile-home .mh-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  /* One line: the summary (tap for details), retry or 主机管理, and close. Details wrap below when opened. */
+  .mobile-home .mh-connection-notice {
+    display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; column-gap:2px; flex:none;
+    margin:0 max(12px, var(--app-safe-right)) 6px max(12px, var(--app-safe-left)); padding:0 2px 0 4px; border-radius:12px;
+    background:var(--surface-alt); color:var(--muted);
+    font-size:12px; line-height:1.5;
+  }
+  .mobile-home .mh-connection-notice button { display:flex; align-items:center; gap:4px; flex:none; min-height:44px; padding:4px 8px; border:0; background:transparent; color:var(--accent); border-radius:8px; }
+  .mobile-home .mh-connection-notice .mh-connection-summary { justify-self:stretch; justify-content:flex-start; min-width:0; gap:10px; padding-left:8px; color:var(--muted); text-align:left; font:inherit; }
+  .mobile-home .mh-connection-summary > svg { flex:none; }
+  .mobile-home .mh-connection-summary strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text); font-size:13px; font-weight:500; }
+  .mobile-home .mh-connection-notice .mh-connection-close { width:44px; justify-content:center; padding:0; color:var(--muted); }
+  .mobile-home .mh-connection-detail { grid-column:1 / -1; padding:0 12px 10px 39px; }
+  .mobile-home .mh-connection-detail p { margin:0; overflow-wrap:anywhere; }
+  .mobile-home .mh-connection-detail p + p { margin-top:2px; }
+  /* After closing: a small dot by the title while still offline; tap brings the notice back. */
+  .mobile-home .mh-offline-dot { display:grid; place-items:center; flex:none; width:44px; height:44px; margin-block:-6px; margin-left:2px; padding:0; border:0; border-radius:50%; background:transparent; }
+  .mobile-home .mh-offline-dot > i { width:8px; height:8px; border-radius:50%; background:#f59e0b; box-shadow:0 0 0 2px var(--bg); }
+  .mobile-home .mh-heading:has(> .mh-offline-dot) { display:flex; flex-wrap:wrap; align-items:center; }
+  .mobile-home .mh-heading:has(> .mh-view-title):has(> .mh-offline-dot) { flex-wrap:nowrap; }
+  .mobile-home .mh-heading:has(> .mh-offline-dot) > .mh-title { flex:0 1 auto; min-width:0; }
+  .mobile-home .mh-heading:has(> .mh-offline-dot) > .mh-scope-host { flex-basis:100%; }
+
+  /* Header: view selector, Host switch, search, create menu and filters.
+     No hairline under it: the title's weight separates it from the list. */
+
+  .mobile-home .mh-header {
+    position: relative;
+    z-index: 2;
+    flex: none;
+    padding: max(4px, var(--app-safe-top)) max(12px, var(--app-safe-right)) 10px max(12px, var(--app-safe-left));
+    background: var(--bg);
+  }
+
+  /* The filter touch area already separates the title from the list options.
+     Avoid adding another spacer below it in any density setting. */
+  .mobile-home[data-tab='messages'] .mh-header {
+    --density-header-bottom: 0px;
+    padding-bottom: 0;
+  }
+
+  .mobile-home .mh-titlebar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 46px;
+    padding-left: 4px;
+  }
+
+  .mobile-home .mh-heading {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .mobile-home .mh-title-actions { display: contents; }
+
+  .mobile-home .mh-titlebar[data-inbox] { gap: 2px; }
+  .mobile-home .mh-titlebar[data-inbox] .mh-heading { flex: 1 0 auto; }
+  .mobile-home[data-overview] .mh-titlebar[data-inbox] .mh-heading { flex: 1 1 auto; }
+
+  .mobile-home .mh-titlebar[data-scoped] .mh-title { font-size: 20px; }
+
+  .mobile-home .mh-scope-host {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .mobile-home .mh-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 22px;
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -0.02em;
+  }
+
+  .mobile-home .mh-heading .mh-view-title {
+    display: flex;
+    align-items: center;
+    overflow: visible;
+  }
+
+  .mobile-home :is(.mh-view-switch, .mh-host-switch) { position: relative; }
+  .mobile-home .mh-host-switch { flex: 0 1 auto; min-width: 44px; }
+  .mobile-home .mh-titlebar :is(.mh-view-trigger, .mh-host-trigger) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-height: 44px;
+    min-width: 44px;
+    max-width: 100%;
+    padding: 0 3px;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    color: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.3;
+  }
+  .mobile-home .mh-titlebar .mh-view-trigger {
+    /* Match the original Messages heading at every phone density. */
+    max-width: none;
+    justify-content: flex-start;
+    font: inherit;
+    padding: 0 6px;
+    margin-left: -6px;
+    gap: 4px;
+  }
+  .mobile-home .mh-host-trigger > svg { flex: none; }
+  .mobile-home .mh-host-trigger-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mobile-home .mh-trigger-caret {
+    flex: none;
+    color: var(--muted);
+    transition: transform var(--t-fast) var(--ease);
+  }
+  .mobile-home [aria-expanded='true'] > .mh-trigger-caret { transform: rotate(180deg); }
+
+  .mobile-home .mh-create-menu:is(.mh-view-menu, .mh-host-menu) {
+    animation: none;
+    top: calc(100% + 1px);
+    max-height: min(60vh, 360px);
+    overflow-y: auto;
+    text-align: left;
+    letter-spacing: normal;
+  }
+  .mobile-home .mh-create-menu.mh-view-menu {
+    left: -4px;
+    right: auto;
+    min-width: 148px;
+    transform-origin: top left;
+  }
+  .mobile-home .mh-create-menu.mh-host-menu {
+    right: -20px;
+    min-width: 184px;
+    max-width: min(290px, calc(100vw - 112px - var(--app-safe-right)));
+  }
+  .mobile-home .mh-menu-divider {
+    display: block;
+    height: 1px;
+    margin: 4px 10px;
+    background: var(--border);
+  }
+  .mobile-home .mh-menu-item:is(.mh-host-option, .mh-view-option) {
+    min-height: 44px;
+    font-size: 15px;
+    gap: 10px;
+    line-height: 1.25;
+  }
+  .mobile-home .mh-menu-item.mh-host-option { font-size: 14px; }
+  .mobile-home .mh-menu-item.mh-view-option[aria-checked='true'] {
+    background: var(--surface-alt);
+    font-weight: 600;
+  }
+  .mobile-home .mh-option-label { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+
+  @media (max-width: 360px) {
+    .mobile-home .mh-titlebar { gap: 2px; }
+    .mobile-home .mh-titlebar .mh-host-trigger { gap: 3px; padding: 0 2px; }
+    .mobile-home .mh-titlebar .mh-view-trigger { padding: 0 4px; margin-left: -4px; gap: 3px; }
+  }
+  @media (max-width: 340px) {
+    .mobile-home .mh-titlebar[data-inbox] { gap: 0; }
+    .mobile-home .mh-titlebar .mh-view-trigger { padding-right: 2px; }
+    .mobile-home .mh-titlebar .mh-host-trigger { padding: 0; gap: 2px; font-size: 12px; }
+  }
+
+  /* 44px target, 34px soft disc: the create action is present without shouting. */
+  .mobile-home .mh-icon-button {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 5px solid transparent;
+    border-radius: 50%;
+    background: var(--surface-alt);
+    background-clip: padding-box;
+    color: var(--text);
+  }
+
+  .mobile-home .mh-icon-button:active:not(:disabled),
+  .mobile-home .mh-icon-button[aria-expanded='true'] {
+    background-color: var(--selected-row);
+  }
+
+  .mobile-home .mh-icon-button[aria-pressed='true'] {
+    background-color: var(--accent-soft);
+    color: var(--accent);
+    background-clip: padding-box;
+  }
+
+  /* styles.css `button:hover` uses the background shorthand; keep the disc clipped. */
+  .mobile-home .mh-icon-button:hover:not(:disabled),
+  .mobile-home .mh-icon-button:active:not(:disabled),
+  .mobile-home .mh-icon-button[aria-expanded='true'],
+  .mobile-home .mh-icon-button[aria-pressed='true'] {
+    background-clip: padding-box;
+  }
+
+  .mobile-home .mh-search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 40px;
+    margin-top: 4px;
+    padding-left: 12px;
+    border: 0;
+    border-radius: 12px;
+    background: var(--surface-alt);
+    color: var(--muted);
+    transition: background-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+  }
+
+  .mobile-home .mh-search:focus-within {
+    background: var(--surface-alt);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+  }
+
+  .mobile-home .mh-search-icon {
+    display: inline-flex;
+    flex: none;
+  }
+
+  .mobile-home .mh-search input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    outline: none;
+    background: transparent;
+    color: var(--text);
+    /* 16px keeps iOS Safari from zooming on focus. */
+    font-size: 16px;
+    -webkit-appearance: none;
+    appearance: none;
+  }
+
+  .mobile-home .mh-search input:focus-visible {
+    outline: none;
+    box-shadow: none;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .mobile-home .mh-search input::placeholder {
+    color: var(--muted);
+  }
+
+  .mobile-home .mh-search input::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+    appearance: none;
+  }
+
+  .mobile-home .mh-scope-help {
+    margin: 4px 16px 6px;
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .mobile-home .mh-search-clear {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 38px;
+    padding: 0;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--muted);
+  }
+
+  .mobile-home .mh-search-clear::after {
+    content: '';
+    position: absolute;
+    inset: -3px -2px;
+  }
+
+  /* Filters are trackless pills, the same vocabulary as the phone topic strip:
+     plain labels, the current one a recessed filled pill whose edge lines up
+     with the search field. Weight never changes, so nothing reflows. */
+  .mobile-home .mh-filters {
+    display: flex;
+    flex-wrap: wrap;
+    flex: 1;
+    min-width: 0;
+    column-gap: 4px;
+    margin-top: 0;
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  /* Keep every chip and the list options reachable on narrow phones.
+     Wrapping is the last resort. A chip's inline padding is a fixed minimum
+     plus a flexible share (the outer grid tracks, up to --mh-chip-give) that
+     the row gives up evenly before it wraps, so a count badge cannot push
+     the last filter onto a line of its own while the labels still fit.
+     A roomy row keeps the full padding. */
+  .mobile-home .mh-filter-toolbar { display:flex; align-items:flex-start; gap:4px; min-width:0; }
+  :root .mobile-home .mh-filter-toolbar .mh-chip {
+    --mh-chip-give: 4px;
+    display: inline-grid;
+    grid-template-columns: minmax(0, var(--mh-chip-give-start, var(--mh-chip-give))) auto minmax(0, var(--mh-chip-give));
+    gap: 0;
+    flex: 1 1 auto;
+    width: min-content;
+    max-width: max-content;
+    min-width: 44px;
+    padding-inline: 4px;
+  }
+  .mobile-home .mh-chip-label { grid-column: 2; display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+  /* An underline indicator centres on the label, whatever padding remains. */
+  .mobile-home .mh-filter-toolbar .mh-chip::after { grid-column: 2 / 3; }
+  .mobile-home .mh-list-more { background:transparent; color:var(--muted); box-shadow:none; }
+  .mobile-home .mh-list-options-dialog { width:100%; max-width:100%; }
+  .mobile-home .mh-list-preferences .sidebar-host-grouping { margin:0; gap:12px; min-height:48px; font-size:14px; }
+  .mobile-home .mh-list-preferences .sidebar-host-grouping span { min-width:0; overflow-wrap:anywhere; }
+  .mobile-home .mh-list-preferences input { flex:none; }
+  .mobile-home .mh-list-folder-actions { display:grid; gap:4px; margin-top:8px; padding-top:8px; border-top:1px solid var(--border); }
+  .mobile-home .mh-list-folder-actions > button { display:flex; align-items:center; gap:12px; min-height:48px; padding:8px 0; border:0; background:transparent; box-shadow:none; text-align:left; }
+  .mobile-home .mh-list-folder-actions > button > span { flex:1; min-width:0; overflow-wrap:anywhere; font-size:14px; }
+  .mobile-home .mh-list-folder-actions small { display:block; color:var(--muted); font-size:12px; }
+  .mobile-home .mh-list-folder-actions svg { flex:none; color:var(--muted); }
+
+  .mobile-home .mh-chip {
+    position: relative;
+    flex: none;
+    height: 44px;
+    min-height: 44px;
+    min-width: 56px;
+    padding: 0 14px;
+    border: 6px solid transparent;
+    border-inline-width: 0;
+    background-clip: padding-box;
+    border-radius: 999px;
+    background-color: transparent;
+    color: var(--grey);
+    font-size: 13.5px;
+    font-weight: 500;
+    line-height: 32px;
+    white-space: nowrap;
+  }
+
+  /* A real 44px control paints a 32px pill inside its transparent border.
+     No pseudo-element extends into the search field or neighbouring row. */
+  /* The current filter takes the tab indicator's accent tint, so state reads the
+     same way in the filter strip and the tab bar. Weight never changes. */
+  .mobile-home .mh-chip[aria-pressed='true'] {
+    background-color: var(--accent-soft);
+    background-clip: padding-box;
+    box-shadow: none;
+    color: var(--accent);
+  }
+
+  .mobile-home .mh-chip:not([aria-pressed='true']):active {
+    background-color: var(--hover);
+  }
+
+  /* Counts reuse the desktop sidebar badge classes (sidebar-layout.css) but as soft AA-contrast pills
+     instead of the desktop's solid fills; flex gap owns the spacing. */
+  .mobile-home .mh-chip-label > :is(.sidebar-unread-total, .sidebar-pending-total, .sidebar-working-total) {
+    min-width: 17px;
+    height: 17px;
+    padding: 0 5px;
+    background: var(--badge-unread-bg, #fcebeb);
+    color: var(--badge-unread-fg, #b82d33);
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  /* Center the digits using the font's cap height and baseline. Older
+     WebViews keep the inline-flex centering from sidebar-layout.css. */
+  @supports (text-box: trim-both cap alphabetic) and (align-content: center) {
+    .mobile-home .mh-chip-label > :is(.sidebar-unread-total, .sidebar-pending-total, .sidebar-working-total) {
+      display: inline-block;
+      text-box: trim-both cap alphabetic;
+      align-content: center;
+      text-align: center;
+    }
+  }
+
+  .mobile-home .mh-chip-label > .sidebar-pending-total {
+    background: var(--badge-pending-bg, #fdf2df);
+    color: var(--badge-pending-fg, #8c4f00);
+  }
+
+  .mobile-home .mh-chip-label > .sidebar-working-total {
+    background: var(--badge-working-bg, #eaf1fe);
+    color: var(--badge-working-fg, #1f53b5);
+  }
+
+  @media (forced-colors: active) {
+    .mobile-home .mh-chip-label > :is(.sidebar-unread-total, .sidebar-pending-total, .sidebar-working-total) {
+      background: CanvasText;
+      color: Canvas;
+    }
+  }
+
+  .mobile-home .mh-attention-help {
+    margin: 8px 16px;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.5;
+  }
+
+  .mobile-home .mh-attention-badge {
+    flex: none;
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: var(--badge-pending-bg, var(--orange-soft));
+    color: var(--badge-pending-fg, var(--orange));
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 16px;
+    white-space: nowrap;
+  }
+
+  /* Create menu */
+
+  .mobile-home .mh-create {
+    position: relative;
+    flex: none;
+  }
+
+  .mobile-home .mh-create-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+  }
+
+  .mobile-home .mh-create-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 41;
+    width: max-content;
+    min-width: 212px;
+    max-width: calc(100vw - 24px);
+    padding: 6px;
+    border: 0;
+    border-radius: 16px;
+    background: var(--raised);
+    box-shadow: var(--elev-3);
+    transform-origin: top right;
+    animation: mh-menu-in var(--t-med) var(--ease-out) both;
+  }
+
+  .mobile-home .mh-create-scope {
+    padding: 8px 10px 6px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 550;
+  }
+
+  .mobile-home .mh-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 46px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    font-size: 15.5px;
+    font-weight: 500;
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  .mobile-home .mh-menu-item svg {
+    flex: none;
+    color: var(--grey);
+  }
+
+  .mobile-home .mh-create-label { min-width: 0; }
+  .mobile-home .mh-create-label small {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .mobile-home .mh-menu-item:active,
+  .mobile-home .mh-menu-item:focus-visible {
+    outline: none;
+    background: var(--hover);
+  }
+
+  /* Scroll body */
+
+  .mobile-home .mh-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding-bottom: 12px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .mobile-home[data-tab='messages'] .mh-body {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .mobile-home .mh-filter-pager {
+    position: relative;
+    flex: 1 0 auto;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    overflow-x: clip;
+    touch-action: pan-y pinch-zoom;
+    scroll-margin-left: var(--app-safe-left, 0px);
+    scroll-margin-right: var(--app-safe-right, 0px);
+  }
+
+  .mobile-home .mh-filter-track {
+    position: relative;
+    flex: 1 0 auto;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    will-change: transform;
+  }
+
+  .mobile-home .mh-filter-pager[data-swipe-phase='idle'] .mh-filter-track {
+    will-change: auto;
+  }
+
+  .mobile-home .mh-filter-pane {
+    width: 100%;
+    flex: 1 0 auto;
+  }
+
+  .mobile-home .mh-filter-pane[data-role='adjacent'] {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .mobile-home .mh-filter-pane[data-role='adjacent'][data-side='right'] {
+    left: 100%;
+  }
+
+  .mobile-home .mh-filter-pane[data-role='adjacent'][data-side='left'] {
+    left: -100%;
+  }
+
+  .mobile-home .mh-filter-pane-scroll {
+    width: 100%;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mobile-home .mh-filter-track {
+      transition: none !important;
+      transform: none !important;
+      opacity: 1 !important;
+    }
+  }
+
+  .mobile-home .mh-history {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: calc(100% - 24px);
+    min-height: 56px;
+    margin: 6px 12px 4px;
+    padding: 8px 10px 8px 12px;
+    border: 0;
+    border-radius: 14px;
+    background: var(--raised);
+    box-shadow: var(--elev-1);
+    text-align: left;
+  }
+
+  .mobile-home .mh-history-icon {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .mobile-home .mh-history-text {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .mobile-home .mh-history-label {
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .mobile-home .mh-history-scope {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .mobile-home .mh-section-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    padding: 16px max(16px, var(--app-safe-right)) 4px max(16px, var(--app-safe-left));
+  }
+
+  .mobile-home .mh-section-title {
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 600;
+    letter-spacing: .02em;
+  }
+
+  .mobile-home .mh-section-empty {
+    margin: 0;
+    padding: 8px 16px 12px;
+    color: var(--muted);
+    font-size: 14px;
+  }
+
+  .mobile-home .mh-status {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 5px;
+    margin-left: auto;
+    color: var(--muted);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  .mobile-home .mh-status::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--grey);
+  }
+
+  .mobile-home .mh-status[data-tone='ok']::before {
+    background: var(--green);
+  }
+
+  .mobile-home .mh-status[data-tone='bad']::before {
+    background: var(--red);
+  }
+
+  /* Conversation and bot rows */
+
+  .mobile-home .mh-bot-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px;
+    width: 100%;
+    min-height: 50px;
+    padding: 0 max(17px, var(--app-safe-right)) 0 max(13px, var(--app-safe-left));
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+    color: var(--text);
+    font-size: 15px;
+    font-weight: 610;
+    text-align: left;
+  }
+  .mobile-home .mh-bot-toggle:disabled { opacity: 1; }
+  .mobile-home .mh-bot-caret { flex: none; color: var(--muted); margin-right: -3px; }
+  .mobile-home .mh-bot-toggle:disabled .mh-bot-caret { visibility: hidden; }
+  .mobile-home .mh-bot-toggle[aria-expanded='false'] .mh-bot-caret { transform: rotate(-90deg); }
+  .mobile-home .mh-bot-toggle .host-source-badge { margin-left: auto; max-width: min(41%, 13em); font-size: 11.5px; gap: 5px; }
+  .mobile-home .mh-bot-toggle .bot-name { gap: 6px; min-width: 0; }
+  .mobile-home .mh-bot-toggle .bot-brand-icon { width: 13px; height: 13px; flex-basis: 13px; }
+  .mobile-home .mh-bot-count { color: var(--muted); font-size: 12px; font-weight: 450; font-variant-numeric: tabular-nums; }
+  .mobile-home .mh-bot-group > .mh-list { position: relative; }
+  .mobile-home:not([data-bulk]) .mh-bot-group > .mh-list::before {
+    content: "";
+    position: absolute;
+    left: calc(max(13px, var(--app-safe-left)) + 35px);
+    top: 1px;
+    bottom: 9px;
+    width: 1px;
+    background: color-mix(in srgb, var(--text) 9%, transparent);
+    pointer-events: none;
+  }
+  .mobile-home:not([data-bulk]) .mh-bot-group :is(.mh-row, .mh-preview-row) {
+    min-height: 55px;
+    padding: 5px max(17px, var(--app-safe-right)) 6px calc(max(13px, var(--app-safe-left)) + 58px);
+    gap: 0;
+  }
+  .mobile-home .mh-bot-group .mh-row-title { font-size: 14px; font-weight: 500; line-height: 1.4; }
+  .mobile-home .mh-bot-group [data-unread] .mh-row-title { font-weight: 590; }
+  .mobile-home .mh-bot-group .mh-row-preview { font-size: 12.5px; line-height: 1.44; }
+  .mobile-home .mh-bot-group .mh-row-main { gap: 2px; }
+  .mobile-home .mh-bot-group .mh-row-time { font-size: 11px; }
+  .mobile-home .mh-bot-working { color: var(--blue, #386bc8); font-size: 11px; line-height: 1; letter-spacing: 1px; }
+  .mobile-home .mh-inline-unread {
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    min-width: 16px;
+    height: 16px;
+    padding-inline: 4px;
+    border-radius: 20px;
+    background: var(--red, #e84541);
+    color: white;
+    font-size: 10.5px;
+    font-weight: 560;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mobile-home .mh-list > li {
+    position: relative;
+  }
+
+  .mobile-home :is(.mh-row, .mh-preview-row),
+  .mobile-home .mh-bot-main {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 68px;
+    padding: 9px max(16px, var(--app-safe-right)) 9px max(16px, var(--app-safe-left));
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--text);
+    text-align: left;
+  }
+
+  /* Press lands at once and lifts over --t-slow, so a tap reads as touched even
+     when navigation follows immediately. Colour only; rows never move. */
+  .mobile-home .mh-row,
+  .mobile-home button.mh-bot-main {
+    transition: background-color var(--t-slow) var(--ease-out);
+  }
+
+  .mobile-home .mh-row:active,
+  .mobile-home button.mh-bot-main:active {
+    background: var(--hover);
+    transition-duration: 0s;
+  }
+
+  .mobile-home .mh-avatar {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+  }
+
+  .mobile-home .mh-presence {
+    position: absolute;
+    right: -1px;
+    bottom: -1px;
+    width: 12px;
+    height: 12px;
+    border: 2px solid var(--bg);
+    border-radius: 50%;
+    background: var(--green);
+  }
+
+  .mobile-home .mh-row-main {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .mobile-home .mh-row-top,
+  .mobile-home .mh-row-bottom {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .mobile-home .mh-row-bottom {
+    gap: 8px;
+  }
+
+  /* Hierarchy by weight: unread rows read darker and heavier; read rows recede. */
+  .mobile-home .mh-row-title {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 15px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+  }
+
+  .mobile-home :is(.mh-row, .mh-preview-row)[data-unread] .mh-row-title {
+    font-weight: 600;
+  }
+
+  /* The Bot / host tag is a quiet recessed label: a fill, not an outline, so
+     the row reads as title → owner instead of a row of boxed chips. */
+  .mobile-home .mh-row-tag {
+    flex: 0 3 auto;
+    min-width: 0;
+    max-width: 45%;
+    padding: 0 6px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    border-radius: 5px;
+    background: var(--surface-alt);
+    box-shadow: none;
+    color: var(--grey);
+    font-size: 11.5px;
+    font-weight: 400;
+    line-height: 18px;
+  }
+
+  .mobile-home .mh-pin {
+    display: inline-flex;
+    flex: none;
+    color: var(--muted);
+  }
+
+  /* Let long names truncate before the compact icon or its label padding clips. */
+  :root:not([data-model-icons=hidden]) .mobile-home .mh-row-tag:has(.bot-brand-icon) {
+    min-inline-size: 30px;
+  }
+
+  .mobile-home .mh-row-time {
+    flex: none;
+    margin-inline-start: auto;
+    padding-inline-start: 8px;
+    white-space: nowrap;
+    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mobile-home :is(.mh-row, .mh-preview-row)[data-unread] .mh-row-time {
+    color: var(--accent);
+    font-weight: 400;
+  }
+
+  .mobile-home .mh-row-preview {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  .mobile-home :is(.mh-row, .mh-preview-row)[data-unread] .mh-row-preview {
+    color: var(--grey);
+  }
+
+  /* Phone avatar unread counts stay red across palettes for a visible reminder.
+     It sits on the avatar's top-right corner, ringed in the page colour like the
+     presence dot; the spoken count stays after the preview. The aggregate tab
+     count follows the selected accent separately. */
+  .mobile-home .mh-badge {
+    position: absolute;
+    top: -4px;
+    right: -6px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 9px;
+    background: #d13e42;
+    color: #fff;
+    box-shadow: 0 0 0 2px var(--bg);
+    font-size: 11px;
+    font-weight: 650;
+    line-height: 18px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+
+  .mobile-home .mh-bot-row {
+    display: flex;
+    align-items: center;
+    padding-right: max(12px, var(--app-safe-right));
+  }
+
+  .mobile-home .mh-bot-main {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+    padding-right: 8px;
+  }
+
+  .mobile-home .mh-bot-settings {
+    flex: none;
+    width: 44px;
+    min-height: 44px;
+    margin-left: 4px;
+    padding: 10px;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--grey);
+  }
+
+  .mobile-home .mh-bot-settings:active {
+    background: var(--hover);
+  }
+
+  .mobile-home .mh-new-chat {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+    height: 34px;
+    padding: 0 13px 0 10px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--raised);
+    box-shadow: var(--elev-1);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 550;
+    white-space: nowrap;
+  }
+
+  .mobile-home .mh-new-chat svg {
+    color: var(--grey);
+  }
+
+  .mobile-home .mh-new-chat::after {
+    content: '';
+    position: absolute;
+    inset: -5px -4px;
+  }
+
+  .mobile-home .mh-new-chat:active {
+    background: var(--surface);
+  }
+
+  /* Grouped Bot directory only. Search results still identify their host. */
+  .mobile-home[data-tab=bots] .mh-body { background:var(--canvas,var(--bg)); }
+  .mobile-home[data-tab=bots] .mh-section-head {
+    padding:14px max(18px,var(--app-safe-right)) 10px max(18px,var(--app-safe-left));
+  }
+  .mobile-home[data-tab=bots] .mh-section-title { font-size:14px;color:var(--grey); }
+  .mobile-home[data-tab=bots] .mh-list {
+    margin:0 max(12px,var(--app-safe-right)) 10px max(12px,var(--app-safe-left));
+    border-radius:16px;overflow:hidden;background:var(--raised,var(--bg));
+    border:1px solid var(--rule-soft,var(--border));
+  }
+  .mobile-home[data-tab=bots] .mh-bot-row { padding-right:5px; }
+  .mobile-home[data-tab=bots] .mh-bot-main { padding-left:12px;gap:11px;min-height:72px; }
+  .mobile-home[data-tab=bots] .mh-bot-main .mh-row-top { gap:6px;justify-content:flex-start; }
+  .mobile-home[data-tab=bots] .mh-bot-main .mh-row-title { font-size:16px;font-weight:570; }
+  .mobile-home[data-tab=bots] .mh-row-bottom { margin-top:4px; }
+  .mobile-home[data-tab=bots] .mh-list li+li::before {
+    content:"";position:absolute;top:0;right:12px;left:67px;height:1px;background:var(--rule-soft,var(--border));pointer-events:none;
+  }
+  .mobile-home[data-tab=bots] .mh-bot-settings { margin-left:2px; }
+  .mobile-home .mh-bot-state { flex:none;color:var(--muted);font-size:11px;font-weight:500; }
+  .mobile-home .mh-bot-state[data-state=working] { color:#195fca; }
+  .mobile-home .mh-bot-state[data-state=ask] { color:#ac5400; }
+  :root[data-theme=dark] .mh-bot-state[data-state=working] { color:#85b4ff; }
+  :root[data-theme=dark] .mh-bot-state[data-state=ask] { color:#ffb461; }
+  .mobile-home .mh-bot-meta { display:flex;flex:1;min-width:0;color:var(--muted);font-size:12px;white-space:nowrap; }
+  .mobile-home .mh-bot-meta span { overflow:hidden;text-overflow:ellipsis; }
+  .mobile-home .mh-bot-meta span+span { flex-shrink:0;max-width:75%; }
+  .mobile-home .mh-bot-meta span+span::before { content:" · ";white-space:pre; }
+
+  /* Me */
+
+  .mobile-home .mh-me {
+    display: flow-root;
+    padding-bottom: 8px;
+  }
+
+  /* Keep native safety areas and the Me page on the same subtle canvas as Settings,
+     so raised grouped cards separate cleanly from the backdrop. */
+  .mobile-home:has(.mh-me),
+  .mobile-home:has(.mh-me) .mh-header {
+    background: var(--canvas);
+  }
+
+  /* The profile is the first raised panel of the page, aligned to the grouped
+     lists below it (same 12px gutter, 14px corners, --elev-1 edge). */
+  .mobile-home .mh-me-card {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-height: 82px;
+    margin: 10px max(12px, var(--app-safe-right)) 0 max(12px, var(--app-safe-left));
+    padding: 14px 12px 14px 16px;
+    border: 0;
+    border-radius: 14px;
+    /* A restrained accent wash from the avatar side gives the page its focal
+       point; the solid raised base keeps text contrast in every palette. */
+    background-color: var(--raised);
+    background-image: linear-gradient(115deg, var(--accent-soft) 0, var(--raised) 64%);
+    box-shadow: var(--elev-1);
+  }
+
+  .mobile-home button.mh-me-card:active:not(:disabled) {
+    background-color: var(--hover);
+    background-image: none;
+  }
+
+  .mobile-home .mh-avatar-fallback {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    background: var(--surface-alt);
+    color: var(--muted);
+  }
+
+  .mobile-home .mh-me-text {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .mobile-home .mh-me-name {
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+
+  .mobile-home .mh-me-sub {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+
+  .mobile-home .mh-group-title {
+    margin: 18px max(24px, calc(12px + var(--app-safe-right))) 6px max(24px, calc(12px + var(--app-safe-left)));
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: .02em;
+  }
+
+  .mobile-home .mh-group-description {
+    margin: 0 max(24px, calc(12px + var(--app-safe-right))) 8px max(24px, calc(12px + var(--app-safe-left)));
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+
+  /* Grouped cells are raised panels on the canvas, matching Settings. */
+  .mobile-home .mh-group {
+    margin: 0 max(12px, var(--app-safe-right)) 0 max(12px, var(--app-safe-left));
+    overflow: hidden;
+    border: 0;
+    border-radius: 14px;
+    background: var(--raised);
+    box-shadow: var(--elev-1);
+  }
+
+  .mobile-home .mh-me > section > .mh-group:first-child {
+    margin-top: 16px;
+  }
+
+  .mobile-home .mh-group > li {
+    position: relative;
+  }
+
+  .mobile-home .mh-group > li + li::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 56px;
+    height: 1px;
+    background: var(--rule-soft, var(--border));
+    pointer-events: none;
+  }
+
+  .mobile-home .mh-cell {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 50px;
+    padding: 10px 14px;
+    border: 0;
+    background: transparent;
+    font-size: 15px;
+    font-weight: 500;
+    text-align: left;
+  }
+
+  .mobile-home .mh-cell:active:not(:disabled) {
+    background: var(--hover);
+  }
+
+  /* Each cell leads with a 30px recessed tile, so a grouped list scans by its
+     left edge; neutral fill in every palette, the accent stays for state. */
+  .mobile-home .mh-cell-icon {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    background: var(--surface-alt);
+    color: var(--grey);
+  }
+
+  .mobile-home .mh-cell-icon svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .mobile-home .mh-cell-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mobile-home .mh-cell[aria-pressed='true'] .mh-cell-label {
+    font-weight: 600;
+  }
+
+  .mobile-home .mh-cell-check {
+    display: inline-flex;
+    flex: none;
+    width: 20px;
+    color: var(--accent);
+  }
+
+  .mobile-home .mh-cell-chevron {
+    display: inline-flex;
+    flex: none;
+    color: var(--muted);
+  }
+
+  /* Empty states: one calm sentence, then the single next action. */
+
+  .mobile-home .mh-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+    padding: 72px 32px 56px;
+    text-align: center;
+  }
+
+  .mobile-home .mh-empty p {
+    margin: 0;
+    color: var(--grey);
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 1.5;
+  }
+
+  .mobile-home .mh-empty-action {
+    min-height: 44px;
+    padding: 0 22px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--primary-bg);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 1px 2px rgba(40, 32, 24, .16);
+    color: var(--on-primary);
+    font-weight: 600;
+  }
+
+  /* Bottom tabs: 54px row (>=44px hit area) plus the home-indicator inset. The
+     current tab gets a pill indicator behind its icon that widens in (scaleX)
+     over --t-med; colour alone never carries the state (the label also gains weight). */
+
+  .mobile-home .mh-tabbar {
+    display: grid;
+    flex: none;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 0 var(--app-safe-right) var(--app-safe-bottom) var(--app-safe-left);
+    border-top: 1px solid var(--border);
+    background: var(--bg);
+  }
+
+  .mobile-home .mh-tabbar[data-teamwork] {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .mobile-home .mh-tab {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-width: 0;
+    min-height: 56px;
+    padding: 6px 2px 5px;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+  }
+
+  .mobile-home .mh-tab[aria-current='page'] {
+    color: var(--text);
+  }
+
+  .mobile-home .mh-tab-icon {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: min(56px, 100%);
+    height: 30px;
+    isolation: isolate;
+  }
+
+  .mobile-home .mh-tab-icon::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    opacity: 0;
+    transform: scaleX(.6);
+    transition: opacity var(--t-med) var(--ease), transform var(--t-med) var(--ease-out);
+  }
+
+  .mobile-home .mh-tab[aria-current='page'] .mh-tab-icon {
+    color: var(--accent);
+  }
+
+  .mobile-home .mh-tab[aria-current='page'] .mh-tab-icon::before {
+    opacity: 1;
+    transform: none;
+  }
+
+  .mobile-home .mh-workflow-badge,
+  .mobile-home .mh-tab-badge {
+    position: absolute;
+    top: -2px;
+    left: calc(50% + 5px);
+    min-width: 17px;
+    height: 17px;
+    padding: 0 5px;
+    border-radius: 9px;
+    background: #d13e42;
+    box-shadow: 0 0 0 2px var(--bg);
+    color: #fff;
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 17px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mobile-home .mh-workflow-badge {
+    padding: 0 4px;
+    font-size: 11px;
+    font-weight: 650;
+    pointer-events: none;
+  }
+  .mobile-home .mh-workflow-badge[data-state="pending"] { background: #e47c0a; }
+  .mobile-home .mh-workflow-badge[data-state="running"] {
+    top: 1px;
+    left: calc(50% + 8px);
+    min-width: 8px;
+    height: 8px;
+    padding: 0;
+    background: #367fe5;
+  }
+  .mobile-home .mh-workflow-badge[data-state="completed"] {
+    display: grid;
+    place-items: center;
+    min-width: 15px;
+    height: 15px;
+    padding: 0;
+    background: #27865a;
+  }
+  .mobile-home .mh-workflow-badge svg { width: 11px; height: 11px; color: #fff; }
+
+  .mobile-home .mh-tab-label {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.2;
+  }
+
+  .mobile-home .mh-tab[aria-current='page'] .mh-tab-label {
+    font-weight: 600;
+  }
+}
+
+@media (max-width: 760px) and (hover: hover) {
+  .mobile-home .mh-row:hover,
+  .mobile-home button.mh-bot-main:hover,
+  .mobile-home .mh-cell:hover:not(:disabled),
+  .mobile-home .mh-menu-item:hover {
+    background: var(--hover);
+  }
+
+  /* Discs and chips keep their clipped/raised shapes on hover. */
+  .mobile-home .mh-icon-button:hover:not(:disabled) {
+    background-color: var(--selected-row);
+  }
+
+  .mobile-home .mh-history:hover:not(:disabled),
+  .mobile-home .mh-new-chat:hover {
+    background: var(--raised);
+    box-shadow: var(--elev-2);
+  }
+
+  .mobile-home .mh-chip:not([aria-pressed='true']):hover {
+    background: var(--hover);
+  }
+}
+
+/* 320-360px phones: tighter gutters, same 48px avatars and touch targets. */
+@media (max-width: 360px) {
+  .mobile-home :is(.mh-row, .mh-preview-row),
+  .mobile-home .mh-bot-main {
+    gap: 10px;
+    padding-left: max(12px, var(--app-safe-left));
+  }
+
+  .mobile-home :is(.mh-row, .mh-preview-row) {
+    padding-right: max(12px, var(--app-safe-right));
+  }
+
+  .mobile-home .mh-row-tag {
+    max-width: 38%;
+  }
+
+  .mobile-home .mh-new-chat {
+    padding: 0 10px 0 8px;
+  }
+
+  .mobile-home .mh-bot-row .mh-new-chat {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .mobile-home .mh-bot-row .mh-new-chat::after { inset: 0; }
+  .mobile-home .mh-bot-row .mh-new-chat span,
+  .mobile-home .mh-bot-row .mh-row-tag { display: none; }
+}
+
+/*
+ * Opt-in chat header for the phone IM shell: add `mobile-im-chat` to the chat
+ * root while the mobile layout is active. Back + title + more only gain
+ * sizing here; nothing is hidden (model and conversation settings stay).
+ */
+@media (max-width: 760px) {
+  .mobile-im-chat .conversation-header {
+    min-height: 52px;
+    gap: 4px;
+  }
+
+  .mobile-im-chat .conversation-header .mobile-menu,
+  .mobile-im-chat .conversation-header .mobile-back,
+  .mobile-im-chat .conversation-header .mobile-more {
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .mobile-im-chat .header-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+  }
+}
+/* List rows act on conversations; full message text remains selectable in chat. */
+.mobile-home .mh-row, .mobile-home .mh-row * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.mobile-home .mh-row { touch-action: pan-y; }
+.mobile-conversation-action-title {
+  margin: 4px 0 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.mobile-conversation-actions .mobile-chat-action-list > button.text-danger,
+.mobile-conversation-actions .mobile-chat-action-list > button.text-danger > svg {
+  color: var(--red);
+}
+.mh-cell-description {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+  white-space: normal;
+}
+
+@media(min-width:361px){
+  :root .mobile-home[data-tab=bots] .mh-bot-row button.mh-new-chat {
+    justify-content:center;gap:3px;min-width:74px;height:32px;padding:0 8px;border-radius:10px;
+    box-shadow:none;background:var(--surface);color:var(--text);font-size:12px;font-weight:500;
+  }
+  .mobile-home[data-tab=bots] .mh-bot-row .mh-new-chat svg { color:inherit;width:15px; }
+  .mobile-home[data-tab=bots] .mh-bot-row .mh-new-chat::after { inset:-6px 0; }
+  :root .mobile-home[data-tab=bots] .mh-bot-row button.mh-new-chat:active { background:var(--hover); }
+}

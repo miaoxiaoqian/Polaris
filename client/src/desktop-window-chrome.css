@@ -1,0 +1,173 @@
+/* macOS desktop: the content runs under a transparent title bar. The traffic
+   lights sit in the sidebar's top row (Electron trafficLightPosition 9,17: 14px buttons with 9px spacing from x 9 to 69, centred 24px down), so reserve
+   their room wherever the window's top-left corner is something else. Full
+   screen hides them. */
+:root[data-window-chrome=mac-overlay]:not([data-window-fullscreen]){--window-controls-width:78px}
+/* The viewer normally lets blank toolbar areas pass through to the image.
+   Only its visible action row becomes a Mac drag target, not export feedback
+   or the fading gradient below it. Fullscreen keeps the image gesture surface. */
+:root[data-window-chrome=mac-overlay]:not([data-window-fullscreen]) .image-preview-lightbox:not([data-controls=hidden])>.image-preview-toolbar>.image-preview-actions{pointer-events:auto}
+/* At the minimum sidebar width the native buttons leave less room for the
+   wordmark; ellipsize its flex item before it can paint over Agent Bus. */
+:root[data-window-chrome=mac-overlay] .sidebar>.brand .wordmark-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
+@media(min-width:761px){
+  :root[data-window-chrome=mac-overlay]:not([data-window-fullscreen]) :is(.app-shell,.adhd-shell,.overview-shell)>.sidebar>.brand{padding-left:calc(var(--window-controls-width) - 10px)}
+  :root[data-window-chrome=mac-overlay]:not([data-window-fullscreen]) .host-workspace>.app-shell.is-sidebar-collapsed>.conversation-main>.conversation-header{padding-left:var(--window-controls-width)}
+  :root[data-window-chrome=mac-overlay]:not([data-window-fullscreen]) .image-preview-toolbar{padding-left:var(--window-controls-width)}
+}
+/* Narrow desktops hide the sidebar while details are open; the header takes the corner. */
+@media(min-width:761px) and (max-width:1100px){
+  :root[data-window-chrome=mac-overlay]:not([data-window-fullscreen]) .host-workspace>.app-shell:has(>.conversation-details)>.conversation-main>.conversation-header{padding-left:var(--window-controls-width)}
+}
+/* Team work covers the whole window, so its top bar starts after the lights at
+   every width. The bar scrolls sideways in narrow windows, so the space is a
+   margin outside the scrolling box (padding would scroll away with the
+   buttons); the shell paints that strip like the bar. */
+:root[data-window-chrome=mac-overlay]:not([data-window-fullscreen]) .teamwork-shell>.teamwork-topbar{margin-left:var(--window-controls-width)}
+:root[data-window-chrome=mac-overlay]:not([data-window-fullscreen]) .teamwork-shell::before{content:"";position:absolute;z-index:12;top:0;left:0;width:var(--window-controls-width);height:52px;background:var(--surface,#fff);border-bottom:1px solid var(--border,rgba(0,0,0,.08))}
+/* That strip beside the lights is part of the Team work title bar, so it moves
+   the window like the bar does. A modal suspends it like every other handle. */
+:root[data-desktop-engine="electron"][data-window-chrome=mac-overlay]:not([data-window-fullscreen]):not(:has(dialog:modal)) .teamwork-shell::before{-webkit-app-region:drag;app-region:drag}
+/* The phone layout keeps the traffic lights (17-30px) in a strip above its headers via the shared top inset. */
+@media(max-width:760px){
+  :root[data-window-chrome=mac-overlay]:not([data-window-fullscreen]){--app-safe-top:40px}
+}
+/* Keep native regions local to window handles. Electron 44+ can subtract an
+   offscreen no-drag rectangle from a title bar even when a scroll container
+   clips it. Marking every history button no-drag therefore breaks dragging
+   after scrolling. Content outside a handle needs no region declaration. */
+:root[data-desktop-engine="electron"] [data-tauri-drag-region]:not([data-tauri-drag-region="false"]) { -webkit-app-region: drag; app-region: drag; }
+:root[data-desktop-engine="electron"] [data-tauri-drag-region]:not([data-tauri-drag-region="false"]) :is(button, input, textarea, select, a, summary, label, [role], [tabindex], [contenteditable], [data-tauri-drag-region="false"], .desktop-menu) { -webkit-app-region: no-drag; app-region: no-drag; }
+/* Full-page handles mark only their background; preserve text selection and
+   form interaction in their content. Deep title rows still include blank space. */
+:root[data-desktop-engine="electron"] [data-tauri-drag-region=""] > * { -webkit-app-region: no-drag; app-region: no-drag; }
+
+/* Fixed host notices overlap title-bar handles without being their children.
+   Native hit regions ignore z-index: exclude only the visible notice rectangle
+   so its close button and text work while the remaining title bar still drags.
+   A modal makes the notice inert; it must not cut into that modal's handles. */
+:root[data-desktop-engine="electron"]:not(:has(dialog:modal)) :is(.host-error, .desktop-update-toast) { -webkit-app-region: no-drag; app-region: no-drag; }
+/* The expanded or full-screen remote screen covers the conversation header,
+   a title-bar handle, without being its child. Exclude the visible viewer so
+   Start control and the rest of its toolbar take clicks instead of starting a
+   window drag. Side by side it covers no handle and changes nothing. */
+:root[data-desktop-engine="electron"]:not(:has(dialog:modal)) :is(.remote-screen-panel.screen-wide, .remote-screen-panel.screen-fullscreen):not([hidden]) { -webkit-app-region: no-drag; app-region: no-drag; }
+
+/* Electron native hit regions do not follow HTML modal stacking. A modal
+   without window handles (settings, creation, reports, expanded widgets,
+   workbench dialogs) suspends every handle, including those of a lightbox
+   below it, so its title/controls remain usable over the main title bar. A
+   full-window lightbox keeps its own toolbar handle and suspends the rest.
+   Do not add viewport-sized no-drag rectangles; they can outlive clipping and
+   cover unrelated handles. */
+:root[data-desktop-engine="electron"]:has(dialog:modal:not(.lightbox)) [data-tauri-drag-region] { -webkit-app-region: initial; app-region: initial; }
+:root[data-desktop-engine="electron"]:has(dialog.lightbox:modal) [data-tauri-drag-region]:not(dialog.lightbox:modal [data-tauri-drag-region], dialog.lightbox:modal [data-tauri-drag-region] *) { -webkit-app-region: initial; app-region: initial; }
+
+/* Windows Electron. The WCO rectangle describes the available title area,
+   not the buttons. Its right edge changes with DPI, maximize and zoom. */
+:root[data-window-chrome=windows-overlay]:not([data-window-fullscreen]) {
+  --caption-right: clamp(110px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 144px))), 300px);
+  /* Preserve the app row and its drag area even with shorter native buttons.
+     The narrow layout below still uses the actual overlay inset. */
+  --caption-height: max(48px, env(titlebar-area-height, 0px));
+}
+@media (min-width:761px) {
+  /* The visible seam is the panel's border. Include the seam itself
+     and the adjacent two pixels in the grab area, even on clipped boards.
+     The grip follows the title row so it can subtract its native drag area. */
+  :root[data-desktop-engine=electron][data-desktop-layout] .app-shell[data-dock-mode]:not(.conversation-pane)>:is(.conversation-side-panel,.conversation-workspace-rail):not([hidden]):has(>.side-resize-handle) {
+    overflow: clip;
+    overflow-clip-margin: 3px;
+  }
+  :root[data-desktop-engine=electron] .app-shell[data-dock-mode]>:is(.conversation-side-panel,.conversation-workspace-rail)>.side-resize-handle {
+    left: -3px;
+    width: 11px;
+    z-index: 5;
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+  }
+  :root[data-desktop-engine=electron] .app-shell[data-dock-mode]>:is(.conversation-side-panel,.conversation-workspace-rail)>.side-resize-handle::after { left: 2px }
+  /* The queue is flush with the right edge. Keep its back action beside
+     the heading, clear of the native buttons even when the window is zoomed. */
+  :root[data-window-chrome=windows-overlay] .creation-dialog.prompt-queue-panel>header {
+    justify-content: flex-start;
+    padding-right: var(--caption-right, 0px);
+    gap: 8px;
+    &>.icon-button:not(.prompt-queue-refresh) { order: -1; margin: 0 0 0 -6px }
+  }
+  :root[data-window-chrome=windows-overlay] :is(.workbench:is(.conversation-side-panel,.workbench-wide)>.workbench-tabrow,.side-panel-tabrow)>.workbench-tab-actions {
+    order: -1;
+    margin-left: 0;
+    /* Anchor disclosures to the whole row so they open below both strips
+       when the docked panel puts tabs on a second line. */
+    position: static;
+    &>.workbench-menu {
+      left: 5px;
+      right: auto;
+      max-width: min(320px, calc(100% - 10px));
+    }
+  }
+  :root[data-window-chrome=windows-overlay]:not([data-window-fullscreen]) {
+    /* Only the pane at the right-hand window edge pays for the caption. */
+    & .host-workspace>.app-shell:not(:has(>:is(.conversation-side-panel,.conversation-workspace-rail,.conversation-details):not([hidden])))>.conversation-main>.conversation-header,
+    & .adhd-shell:not(.has-browser-dock) > .adhd-workbench > .adhd-toolbar,
+    & .adhd-shell[data-side-window=pending] > .adhd-workbench > .adhd-toolbar,
+    & .adhd-browser-header,
+    & :is(.usage-overview-topbar,.overview-board-head,.image-preview-toolbar,.file-center-header,.file-preview:not(.is-movable)>header) {
+      padding-right: calc(var(--caption-right) + 16px);
+    }
+    & .host-workspace>.app-shell>.conversation-details>header,
+    & .host-workspace>.app-shell>.conversation-workspace-rail>.workspace-rail-header {
+      padding-inline: 10px calc(var(--caption-right) + 8px);
+      gap: 4px;
+    }
+    & .workspace-rail-title>svg { display: none }
+    & .workbench-wide>.workbench-tabrow,
+    & .host-workspace>.app-shell>.conversation-side-panel:not(:has(~:is(.conversation-workspace-rail,.conversation-details):not([hidden])))>.workbench-tabrow {
+      padding-right: calc(var(--caption-right) + 16px);
+    }
+    & .host-workspace>.app-shell>.conversation-side-panel:not(:has(~:is(.conversation-workspace-rail,.conversation-details):not([hidden])))>:is(.terminal-header,.plugin-side-panel-header) {
+      padding-right: calc(var(--caption-right) + 6px);
+    }
+    /* Docked tabs share a narrow pane with both sets of window controls.
+       Give the strip its own line before the active tab or its X disappears. */
+    & .host-workspace>.app-shell>.conversation-side-panel:has(>.workbench-tabrow):not(:has(~:is(.conversation-workspace-rail,.conversation-details):not([hidden]))) {
+      container: caption-pane / inline-size;
+      @container caption-pane (max-width: 504px) {
+        &>.workbench-tabrow {
+          height: auto;
+          flex-direction: column;
+          padding-right: 0;
+          &>.workbench-tab-actions {
+            min-height: var(--caption-height);
+            padding-right: calc(var(--caption-right) + 6px);
+            flex-wrap: wrap;
+          }
+          &>.workbench-tab-strip { min-height: 38px }
+        }
+      }
+      @container caption-pane (max-width: 345px) {
+        &>.workbench-tabrow>.workbench-tab-actions>button { min-width: 0; width: 24px; padding-inline: 2px }
+        & .workbench-split-toggle>span { display: none }
+      }
+    }
+    & .terminal-header>.terminal-heading { min-width: 0 }
+    & .terminal-header .terminal-host-badge { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+    & .terminal-header-actions { flex: none }
+    & .remote-screen-panel:not(.screen-fullscreen)>.screen-chrome { padding-top: var(--caption-height) }
+  }
+}
+/* Keep scrolling Team work controls outside the caption even at scroll end. */
+:root[data-window-chrome=windows-overlay]:not([data-window-fullscreen]) .teamwork-shell>.teamwork-topbar {
+  margin-right: var(--caption-right);
+}
+:root[data-window-chrome=windows-overlay]:not([data-window-fullscreen]) .teamwork-shell::before {
+  content: ""; position: absolute; z-index: 12; top: 0; right: 0;
+  width: var(--caption-right); height: 52px; background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+@media (max-width:760px) {
+  :root[data-window-chrome=windows-overlay]:not([data-window-fullscreen]) {
+    --app-safe-top: env(titlebar-area-height, 32px);
+  }
+}

@@ -1,0 +1,72 @@
+// Private local TaroBird desktop build, never a publisher release or a signed update.
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { packager } from '@electron/packager';
+import { flipFuses, FuseVersion, FuseV1Options } from '@electron/fuses';
+import { sign } from '@electron/osx-sign';
+import { desktopMainBundleOptions } from './electron-package.mjs';
+import { ELECTRON_RIGHTS, electronSigningRole, electronSignable } from './electron-signing-policy.mjs';
+import { entitlementsPlist } from './macos-signing.mjs';
+import { verifyElectronShell } from './verify-electron-shell.mjs';
+import { isolatedRoot } from '../electron/isolation.mjs';
+const client = fileURLToPath(new URL('..', import.meta.url));
+process.chdir(client);
+const root = await isolatedRoot(process.argv[2]);
+const zips = await isolatedRoot(process.argv[3]);
+const test = process.argv[4] === 'qa';
+// After replacing the official build, use the verified publisher backup as the source.
+const base = process.env.TASKS_PUBLISHER_APP || '/Applications/TaroBird.app', orig = base + '/Contents/Resources';
+assert.ok(path.isAbsolute(base));
+const version = '1.11.6', v = '45.7.0', archive = `electron-v${v}-darwin-arm64.zip`;
+const sha = async file => createHash('sha256').update(await readFile(file)).digest('hex');
+const exec = (cmd,...args) => execFileSync(cmd,args,{encoding:'utf8'}).trim();
+const require = createRequire(import.meta.url);
+assert.equal(await sha(path.join(zips,archive)),require('../node_modules/electron/checksums.json')[archive]);
+assert.equal(require('../package.json').devDependencies.electron,v);
+const commit = exec('git','rev-parse','HEAD');
+assert.equal(commit,'ebbff023f042139819cadf45d5d021f480feeb14');
+exec('/usr/bin/codesign','--verify','--strict','--deep','-R=anchor apple generic and certificate leaf[subject.OU] = "7TP234YKWW" and identifier "com.tarobot.client"',base);
+assert.equal(await sha(orig+'/app.asar'),'888a5ec7dd79ffc4c47747a659fe7c0a6a185dc4a4370a49ab48f660659f4080');
+assert.equal(await sha(orig+'/host/dist/src/hub/server.js'),'93aaa001b154067ff192bd2f18688979caceed97d167f1722f2228fce7442262');
+const appDir=path.join(root,'application'), host=path.join(root,'host'), native=path.join(root,'native');
+await mkdir(appDir); await mkdir(path.join(appDir,'screen-capture')); await mkdir(host);
+const copy=(src,dst)=>cp(src,dst,{recursive:true,verbatimSymlinks:true});
+const app=(f)=>path.join(appDir,f);
+await build({absWorkingDir:client,...desktopMainBundleOptions,entryPoints:['electron/main.mjs'],outfile:app('main.mjs')});
+for(const name of ['preload','screen-capture-preload']) await build({absWorkingDir:client,entryPoints:[`electron/${name}.mjs`],outfile:app(name+'.cjs'),...(test && name==='preload' ? {banner:{js:`if(process.isMainFrame)document.addEventListener('DOMContentLoaded',()=>{document.documentElement.dataset.tbQa='true'},{once:true});`}} : {}),bundle:true,format:'cjs',platform:'node',target:'node24',external:['electron']});
+await build({absWorkingDir:client,entryPoints:['electron/screen-capture-page.mjs'],outfile:app('screen-capture/capture.js'),bundle:true,platform:'browser',format:'iife',target:'chrome140'});
+for (const [s,d] of [['electron/screen-capture.html','screen-capture/capture.html'],['electron/screen-indicator.html','screen-capture/indicator.html'],['electron/screen-indicator-page.js','screen-capture/indicator.js'],['src/brand/relay-mark-tray.png','tray-macos.png'],['src/brand/relay-mark.png','icon.png'],['electron/windows-unread-badges.png','windows-unread-badges.png'],['dist','dist']]) await copy(s,app(d));
+await writeFile(app('package.json'),JSON.stringify({name:'tarobot-desktop',productName:'TaroBird',author:'Local task extension',version,main:'main.mjs',type:'module'}));
+// Production profile mode preserves the existing user-data path and disables debug arguments. QA uses an isolated development profile.
+await writeFile(app('desktop.json'),JSON.stringify({format:1,mode:test?'development':'production',sourceCommit:commit,dirty:true,localBuild:'tasks-sidebar'}));
+// No vendor credential helper or self-updater in the local fork. Compile the unmodified core with Cargo --locked.
+await mkdir(native);
+const core=process.env.TASKS_CORE;
+assert.ok(core&&path.isAbsolute(core)&&!core.startsWith('/Applications/'));
+await copy(core,native+'/tarobot-desktop-core');
+await copy(orig+'/native/tarobot-desktop-native.node',native+'/tarobot-desktop-native.node');
+await writeFile(native+'/update-config.json','{}');
+await cp(orig+'/host',host,{recursive:true,verbatimSymlinks:true,filter:p=>p!==orig+'/host/client/dist'});
+await copy('dist',host+'/client/dist');
+for(const f of ['server.js','task-panel']) await copy('../dist/src/hub/'+f,host+'/dist/src/hub/'+f);
+for(const f of ['config.mjs','setup.mjs']) await copy('../task-plugin/'+f,host+'/task-plugin/'+f);
+const id=test?'com.tarobot.electron.acceptance':'local.tarobird.tasks';
+const [out]=await packager({dir:appDir,name:'TaroBird',executableName:'tarocub-client',platform:'darwin',arch:'arm64',appBundleId:id,appVersion:version,buildVersion:version,electronVersion:v,electronZipDir:zips,out:path.join(root,'packages'),overwrite:false,tmpdir:path.join(root,'packager.noindex'),icon:path.join(client,'src/brand/relay-mark.icns'),asar:true,asarIntegrityDigest:true,prune:false,extraResource:[native,host],appCategoryType:'public.app-category.productivity',darwinDarkModeSupport:true,extendInfo:{NSCameraUsageDescription:'拍照后作为消息附件发送。',NSMicrophoneUsageDescription:'录制语音消息并发送给你选择的 bot。',NSAudioCaptureUsageDescription:'在远程屏幕共享时发送本机系统声音。',LSMinimumSystemVersion:'13.0',CFBundleURLTypes:test?[]:[{CFBundleURLName:id,CFBundleURLSchemes:['tarocub']}],TaroBirdLocalBuild:'tasks-sidebar'}});
+const binary=path.join(out,'TaroBird.app'), res=binary+'/Contents/Resources';
+exec('/usr/bin/plutil','-replace','CFBundleDisplayName','-string',test?'TaroBird QA':'TaroBird',binary+'/Contents/Info.plist');
+// This build uses its own clean profile and never imports the official client’s credentials.
+await flipFuses(binary,{version:FuseVersion.V1,[FuseV1Options.RunAsNode]:false,[FuseV1Options.EnableCookieEncryption]:true,[FuseV1Options.EnableNodeOptionsEnvironmentVariable]:false,[FuseV1Options.EnableNodeCliInspectArguments]:false,[FuseV1Options.EnableEmbeddedAsarIntegrityValidation]:true,[FuseV1Options.OnlyLoadAppFromAsar]:true,[FuseV1Options.GrantFileProtocolExtraPrivileges]:false});
+for(const [role,names] of Object.entries(ELECTRON_RIGHTS)) await writeFile(path.join(root,role+'.plist'),entitlementsPlist(Object.fromEntries(names.map(n=>[n,true]))));
+// Sign only the new local shell. Do not re-sign the upstream native tools or use any personal signing certificate.
+await sign({app:binary,identity:'-',platform:'darwin',type:'distribution',identityValidation:false,preAutoEntitlements:false,ignore:[target=>target.startsWith(res+'/')||target.endsWith('/tarobot-migration-exporter')||!electronSignable(target)],optionsForFile:target=>({hardenedRuntime:false,entitlements:path.join(root,electronSigningRole(binary,target)+'.plist')})});
+exec('/usr/bin/codesign','--verify','--deep','--strict',binary);
+for(const member of ['native/tarobot-desktop-native.node','host/node']) assert.equal(await sha(res+'/'+member),await sha(orig+'/'+member));
+assert.equal(await sha(res+'/native/tarobot-desktop-core'),await sha(core));
+const receipt=await verifyElectronShell({resources:res,frontend:path.join(client,'dist'),version});
+console.log(JSON.stringify({binary,...receipt}));

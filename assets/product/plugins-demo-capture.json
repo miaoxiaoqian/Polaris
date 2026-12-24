@@ -1,0 +1,116 @@
+{
+  "clientVersion": "1.11.5",
+  "sourceRevision": "b525a1cb223bb2102dc1bcc887d391bcceb7a5cf",
+  "sourceDirty": true,
+  "clientEntry": {
+    "file": "assets/index-CuRT6J6o.js",
+    "sha256": "f32d26ceb2664fe89a4a8549d68c0cbd2f3097813f4178526ede3ef56d556bfc",
+    "indexSha256": "76493cd748df89f9c6b2704c9ec67dd614ea8d006643850b177b32bf67d92313"
+  },
+  "captured": "2026-12-18T10:52:00.369Z",
+  "source": "Built shared desktop client on one disposable loopback Host. Weather, Calculator and Drawing Board are installed from the signed official plugin catalog through the Plugin Marketplace (Verify & install) and used in the conversation side panel; only the panel is recorded and the three recordings are composed side by side. Weather shows live Open-Meteo data for the city typed; no location access and no model execution.",
+  "animations": [
+    {
+      "file": "plugins-demo-zh.gif",
+      "locale": "zh",
+      "duration": 6.5,
+      "fps": 8,
+      "size": {
+        "width": 1280,
+        "height": 860
+      },
+      "panels": [
+        "Weather",
+        "Calculator",
+        "Drawing Board"
+      ],
+      "city": "上海",
+      "viewport": {
+        "width": 1280,
+        "height": 820
+      },
+      "scale": 2,
+      "consoleErrors": 0,
+      "fixtureCapabilityProbes": {
+        "409 tasks": 2,
+        "503 speed": 2,
+        "503 steer": 2
+      },
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "bytes": 327275,
+      "sha256": "f09bf7f4bd788666782680e18feb6b103930bcadc8960338917df989e186cb6c"
+    },
+    {
+      "file": "plugins-demo-en.gif",
+      "locale": "en",
+      "duration": 8.375,
+      "fps": 8,
+      "size": {
+        "width": 1280,
+        "height": 860
+      },
+      "panels": [
+        "Weather",
+        "Calculator",
+        "Drawing Board"
+      ],
+      "city": "London",
+      "viewport": {
+        "width": 1280,
+        "height": 820
+      },
+      "scale": 2,
+      "consoleErrors": 0,
+      "fixtureCapabilityProbes": {
+        "409 tasks": 2,
+        "503 steer": 2,
+        "503 speed": 2
+      },
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "bytes": 377254,
+      "sha256": "bf28dce7696f82be2a604100e111a8d90a1c8cbf323596b20d9ced4cb0107800"
+    },
+    {
+      "file": "plugins-demo-ja.gif",
+      "locale": "ja",
+      "duration": 8.125,
+      "fps": 8,
+      "size": {
+        "width": 1280,
+        "height": 860
+      },
+      "panels": [
+        "Weather",
+        "Calculator",
+        "Drawing Board"
+      ],
+      "city": "東京",
+      "viewport": {
+        "width": 1280,
+        "height": 820
+      },
+      "scale": 2,
+      "consoleErrors": 0,
+      "fixtureCapabilityProbes": {
+        "409 tasks": 2,
+        "503 speed": 2,
+        "503 steer": 2
+      },
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "bytes": 341563,
+      "sha256": "f74add3d24ee661fa67183874a3c2b2064d6d479bf3fb77fb1d1c53a03368f0b"
+    }
+  ]
+}

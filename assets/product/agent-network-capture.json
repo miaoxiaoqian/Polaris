@@ -1,0 +1,68 @@
+{
+  "sourceRevision": "47f107fc1bbc85e1366b5879299780f7db0f8f16",
+  "sourceDirty": true,
+  "clientEntry": {
+    "file": "assets/index-BLj2BQIV.js",
+    "sha256": "17cf59c7b51a809eb6710d5f608eaf47d44896168471a281137926735890d981",
+    "indexSha256": "d48e005287c2cca05654d3881ac582efd8700a0f7b9f1b6c1ff62ef992150c23"
+  },
+  "rendered": "2026-12-06T23:59:26.088Z",
+  "kind": "authored-diagram",
+  "source": "Authored SVG illustration of the message routes (not a UI capture). Fictional Host and Bot names; mascots are the App preset avatar images assigned to the README demo Bots. No Host, network or model was used.",
+  "images": [
+    {
+      "file": "agent-network-en.png",
+      "locale": "en",
+      "size": {
+        "width": 2560,
+        "height": 1624
+      },
+      "avatars": {
+        "codex": "pastel-fox",
+        "claude": "peach-patch-cat",
+        "kimi": "cream-bunny",
+        "deepseek": "mini-octopus",
+        "gemini": "mini-matcha",
+        "agy": "mini-clownfish",
+        "studio": "mini-bluebird"
+      },
+      "sha256": "58c20411cae79f7d35863fa71f0b160ab725849e95f151236146cd26b22b2082"
+    },
+    {
+      "file": "agent-network-zh.png",
+      "locale": "zh",
+      "size": {
+        "width": 2560,
+        "height": 1624
+      },
+      "avatars": {
+        "codex": "pastel-fox",
+        "claude": "peach-patch-cat",
+        "kimi": "cream-bunny",
+        "deepseek": "mini-octopus",
+        "gemini": "mini-matcha",
+        "agy": "mini-clownfish",
+        "studio": "mini-bluebird"
+      },
+      "sha256": "ed4ca7dde32ec91e527428be077416af1df15e84f080cd42c7322e3f8c068f19"
+    },
+    {
+      "file": "agent-network-ja.png",
+      "locale": "ja",
+      "size": {
+        "width": 2560,
+        "height": 1624
+      },
+      "avatars": {
+        "codex": "pastel-fox",
+        "claude": "peach-patch-cat",
+        "kimi": "cream-bunny",
+        "deepseek": "mini-octopus",
+        "gemini": "mini-matcha",
+        "agy": "mini-clownfish",
+        "studio": "mini-bluebird"
+      },
+      "sha256": "2d56f006d5f769f40c2c391875d0db741bfd8e398e31c22c501251776d6dde32"
+    }
+  ]
+}

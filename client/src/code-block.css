@@ -1,0 +1,39 @@
+/* Reserve a quiet toolbar row without taking space from horizontal code scrolling. */
+.readable-code>.code-language{position:absolute;top:13px;left:16px;max-width:calc(100% - 148px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:500 11px/1.5 var(--font-mono,monospace);letter-spacing:.02em;color:var(--muted)}
+.readable-code>.code-extra-tools{position:absolute;top:5px;right:72px;display:inline-flex;align-items:center;gap:2px}
+.readable-code>.code-extra-tools>.code-tool-btn{display:inline-flex;align-items:center;justify-content:center;width:28px;height:30px;padding:0;border:0;border-radius:var(--radius-sm,6px);background:transparent;color:var(--muted);cursor:pointer;transition:background-color var(--t-fast,120ms) var(--ease,ease),color var(--t-fast,120ms) var(--ease,ease)}
+.readable-code>.code-extra-tools>.code-tool-btn:hover:not(:disabled){background:var(--hover);color:var(--text)}
+.readable-code>.code-extra-tools>.code-tool-btn[aria-pressed=true]{background:var(--selected-row,var(--hover));color:var(--text)}
+.readable-code>.code-copy{top:5px;right:8px;min-height:30px;min-width:58px;justify-content:center;border-radius:var(--radius-sm,6px);transition:background-color var(--t-fast,120ms) var(--ease,ease),color var(--t-fast,120ms) var(--ease,ease)}
+.readable-code.is-wrapped>pre,.readable-code.is-wrapped>pre>code{white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal}
+.readable-code.is-folded>pre{max-height:240px;overflow:hidden}
+.readable-code>.code-fold-veil{position:absolute;left:1px;right:1px;bottom:1px;display:flex;align-items:flex-end;justify-content:center;gap:5px;height:68px;padding:0 12px 10px;border:0;border-radius:0 0 6px 6px;background:linear-gradient(180deg,transparent 0%,color-mix(in srgb,var(--surface) 92%,transparent) 58%,var(--surface) 100%);color:var(--grey);font-size:12px;font-weight:500;cursor:pointer;transition:color var(--t-fast,120ms) var(--ease,ease)}
+.readable-code>.code-fold-veil:hover{color:var(--text)}
+.message.user .readable-code>.code-extra-tools>.code-tool-btn{color:var(--self-message-muted)}
+.message.user .readable-code>.code-extra-tools>.code-tool-btn:hover:not(:disabled){background:var(--self-code-inline-bg);color:var(--self-message-fg)}
+.message.user .readable-code>.code-fold-veil{background:linear-gradient(180deg,transparent 0%,color-mix(in srgb,var(--self-code-bg) 92%,transparent) 58%,var(--self-code-bg) 100%);color:var(--self-message-muted)}
+.markdown .readable-code>pre{padding-top:42px}
+.readable-code>.code-copy-error{display:block;color:var(--red);margin-top:6px;font-size:12px}
+.readable-code>.code-copy-status{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* Raw output scrolls below the fixed toolbar, never through its controls. */
+.readable-code.run-code{padding-top:42px;border:1px solid var(--border);border-radius:var(--radius-lg,10px);background:var(--surface);box-shadow:inset 0 1px 0 color-mix(in srgb,var(--raised) 50%,transparent)}
+.readable-code.run-code>pre{margin:0;max-height:360px;overflow:auto;padding:0 16px 14px;border:0;background:transparent;font:12px/1.65 var(--font-mono,monospace);tab-size:2;white-space:pre}
+.run-code>pre>code{font:inherit;white-space:pre}
+/* Preserve source whitespace (including long runs of spaces), but let prose
+   wrap to its pane. Copy still reads the untouched code textContent. */
+.readable-code.is-plain-text{min-width:0;max-width:100%}
+.is-tool-approval .markdown .readable-code>pre,
+.is-tool-approval .markdown .readable-code>pre>code,
+.readable-code.is-plain-text>pre,.readable-code.is-plain-text>pre>code{white-space:break-spaces;overflow-wrap:anywhere;word-break:normal}
+.message.user .readable-code>.code-language{color:var(--self-message-muted)}
+:root[data-palette=cli] .message .readable-code>.code-language{top:-.75em;left:2ch;padding:0 .5ch;background:var(--bg)}
+:root[data-palette=cli] .message.user .readable-code>.code-language{background:var(--self-message-bg);color:var(--self-message-muted)}
+:root[data-palette=cli] .readable-code>.code-extra-tools{display:none}
+@media(max-width:760px),(hover:none) and (pointer:coarse){
+ .readable-code>.code-copy{min-height:44px;min-width:64px}
+ .readable-code>.code-extra-tools{right:76px}
+ .readable-code>.code-extra-tools>.code-tool-btn{width:36px;height:44px}
+ .readable-code>.code-language{top:19px}
+ .markdown .readable-code>pre{padding-top:54px}
+ .readable-code.run-code{padding-top:54px}
+}

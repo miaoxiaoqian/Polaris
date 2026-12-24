@@ -1,0 +1,122 @@
+apply plugin: 'com.android.application'
+
+// `github` (default) is the GitHub Releases APK with the in-app updater.
+// `play` is the Google Play build: Play owns updates, so it has no in-app
+// updater, no updater identity and no REQUEST_INSTALL_PACKAGES.
+def distribution = providers.gradleProperty('tarobotDistribution').getOrElse('github')
+if (!(distribution in ['github', 'play'])) throw new GradleException('tarobotDistribution must be github or play')
+def inAppUpdates = distribution == 'github'
+def cloudOrigin = providers.gradleProperty('tarobirdCloudOrigin').orElse(providers.environmentVariable('TAROBIRD_CLOUD_ORIGIN')).getOrElse('')
+if (cloudOrigin && !(cloudOrigin ==~ /https:\/\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?\/?/)) {
+    throw new GradleException('TAROBIRD_CLOUD_ORIGIN must be an HTTPS origin')
+}
+
+android {
+    buildFeatures { buildConfig true }
+    namespace = "com.tarobot.client"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        // TaroBot has a new native identity. Old com.tarocub.client installs are
+        // separate apps and must pair again; never weaken updater identity checks.
+        applicationId providers.gradleProperty('tarobotApplicationId').orElse('com.tarobot.client').get()
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        // Increase the code for each installable build so Android can update
+        // the existing app without discarding its paired hosts and local data.
+        versionCode providers.gradleProperty('tarobotVersionCode').orElse('2026121311').get().toInteger()
+        versionName providers.gradleProperty('tarobotVersionName').orElse('1.11.6').get()
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        // Public OAuth application identity only. User credentials stay in AndroidKeyStore.
+        def updateRepository = inAppUpdates ? providers.gradleProperty('tarobotUpdateRepository').orElse(providers.environmentVariable('TAROBOT_GITHUB_REPOSITORY')).getOrElse('') : ''
+        def updateClientId = inAppUpdates ? providers.gradleProperty('tarobotUpdateClientId').orElse(providers.environmentVariable('TAROBOT_GITHUB_CLIENT_ID')).getOrElse('') : ''
+        if (updateRepository && !(updateRepository ==~ /[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/)) throw new GradleException('Invalid update repository')
+        if (updateClientId && !(updateClientId ==~ /[A-Za-z0-9._-]{8,128}/)) throw new GradleException('Invalid public OAuth client ID')
+        buildConfigField 'String', 'TAROBOT_UPDATE_REPOSITORY', '"' + updateRepository + '"'
+        buildConfigField 'String', 'TAROBOT_UPDATE_CLIENT_ID', '"' + updateClientId + '"'
+        buildConfigField 'boolean', 'TAROBOT_IN_APP_UPDATES', String.valueOf(inAppUpdates)
+        buildConfigField 'String', 'TAROBIRD_CLOUD_ORIGIN', '"' + cloudOrigin + '"'
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    sourceSets {
+        androidTest.assets.srcDir("../../e2e/fixtures/media")
+        main.java.srcDir "src/${distribution}/java"
+        // Build-type manifests outrank main, so this overlay's tools:node="remove"
+        // drops the install permission from every Play variant.
+        if (!inAppUpdates) { debug.manifest.srcFile 'src/play/AndroidManifest.xml'; release.manifest.srcFile 'src/play/AndroidManifest.xml' }
+    }
+    testOptions {
+        unitTests.all { systemProperty "tarobot.repoRoot", rootProject.projectDir.parentFile.parentFile.absolutePath; systemProperty "tarobot.distribution", distribution }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+tasks.matching { it.name == 'preReleaseBuild' }.configureEach {
+    doFirst {
+        if (inAppUpdates && (android.defaultConfig.buildConfigFields['TAROBOT_UPDATE_REPOSITORY'].value == '""' || android.defaultConfig.buildConfigFields['TAROBOT_UPDATE_CLIENT_ID'].value == '""')) {
+            throw new GradleException('Android releases require TAROBOT_GITHUB_REPOSITORY and TAROBOT_GITHUB_CLIENT_ID (public OAuth client ID)')
+        }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    constraints {
+        implementation('com.google.android.material:material:1.14.0') {
+            because 'the biometric plugin brings in Material, whose older sheets call legacy bar-color APIs on API 35+'
+        }
+    }
+    implementation "com.squareup.okhttp3:okhttp:5.5.1"
+    implementation "org.java-websocket:Java-WebSocket:1.6.0"
+    implementation "org.slf4j:slf4j-api:2.0.20"
+    runtimeOnly "org.slf4j:slf4j-nop:2.0.16"
+    implementation "org.bouncycastle:bcprov-jdk15to18:1.86"
+    implementation("org.unifiedpush.android:connector:3.3.5") {
+        // Play shares the Android Tink artifact with RevenueCat. Keep the
+        // connector's Tink version without bundling a duplicate JVM artifact.
+        if (distribution == 'play') exclude group: 'com.google.crypto.tink', module: 'tink'
+    }
+    implementation "com.google.firebase:firebase-messaging:26.0.1"
+    if (distribution == 'play') {
+        implementation "com.revenuecat.purchases:purchases:10.15.1"
+        runtimeOnly "com.google.crypto.tink:tink-android:1.23.0"
+    }
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.activity:activity:$androidxActivityVersion"
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    testImplementation "org.json:json:20240303"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    androidTestImplementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+def updaterAcceptance = providers.gradleProperty('tarobotUpdaterAcceptance').getOrElse('false') == 'true'
+if (updaterAcceptance && android.defaultConfig.applicationId != 'com.tarobot.client.updatetest') throw new GradleException('Updater acceptance requires its isolated application ID')
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text && !updaterAcceptance) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

@@ -1,0 +1,323 @@
+{
+  "clientVersion": "1.11.5",
+  "sourceRevision": "b525a1cb223bb2102dc1bcc887d391bcceb7a5cf",
+  "sourceDirty": true,
+  "clientEntry": {
+    "file": "assets/index-CuRT6J6o.js",
+    "sha256": "f32d26ceb2664fe89a4a8549d68c0cbd2f3097813f4178526ede3ef56d556bfc",
+    "indexSha256": "76493cd748df89f9c6b2704c9ec67dd614ea8d006643850b177b32bf67d92313"
+  },
+  "captured": "2026-12-18T10:36:32.129Z",
+  "source": "Built shared client in two browser contexts (desktop and phone) paired with an isolated loopback Hub. Conversations are synthetic; the phone message is typed in the real composer and the single Bot reply comes from a scripted gateway bridge. No model call, approval, repository operation or native-device acceptance.",
+  "animations": [
+    {
+      "file": "inbox-demo-en.gif",
+      "locale": "en",
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": {
+        "desktopChats": [
+          "cream-bunny",
+          "mini-bluebird",
+          "mini-clownfish",
+          "mini-matcha",
+          "mini-octopus",
+          "pastel-fox",
+          "peach-patch-cat"
+        ],
+        "desktopBots": [
+          "cream-bunny",
+          "mini-bluebird",
+          "mini-clownfish",
+          "mini-matcha",
+          "mini-octopus",
+          "pastel-fox",
+          "peach-patch-cat"
+        ],
+        "phone": [
+          "cream-bunny",
+          "mini-bluebird",
+          "mini-clownfish",
+          "mini-matcha",
+          "mini-octopus",
+          "pastel-fox",
+          "peach-patch-cat"
+        ]
+      },
+      "duration": 12.85,
+      "fps": 10,
+      "size": {
+        "width": 1280,
+        "height": 650
+      },
+      "labelBand": 60,
+      "desktopRect": {
+        "x": 28,
+        "y": 60,
+        "w": 928,
+        "h": 557
+      },
+      "phoneRect": {
+        "x": 992,
+        "y": 60,
+        "w": 257,
+        "h": 557
+      },
+      "desktopViewport": {
+        "width": 1200,
+        "height": 720
+      },
+      "phoneViewport": {
+        "width": 390,
+        "height": 844
+      },
+      "scenes": [
+        {
+          "at": 0,
+          "action": "Both devices show the conversation list (desktop Chats, phone Message)"
+        },
+        {
+          "at": 2.2,
+          "action": "Desktop: Bots"
+        },
+        {
+          "at": 4.64,
+          "action": "Desktop: Chats"
+        },
+        {
+          "at": 5.97,
+          "action": "Phone: open Launch plan"
+        },
+        {
+          "at": 7.33,
+          "action": "Phone: type and send a continuation"
+        },
+        {
+          "at": 8.91,
+          "action": "Desktop: the phone message arrives in the open conversation"
+        },
+        {
+          "at": 10.25,
+          "action": "Scripted Bot reply shown on both devices"
+        }
+      ],
+      "consoleErrors": 0,
+      "fixtureCapabilityProbes": {
+        "409 tasks": 2,
+        "503 steer": 2,
+        "503 speed": 2
+      },
+      "bytes": 1492089,
+      "sha256": "86826b46b2d108d07a95d02c463056fb6b6de05d4af20c00296c488aa3eda937"
+    },
+    {
+      "file": "inbox-demo-ja.gif",
+      "locale": "ja",
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": {
+        "desktopChats": [
+          "cream-bunny",
+          "mini-bluebird",
+          "mini-clownfish",
+          "mini-matcha",
+          "mini-octopus",
+          "pastel-fox",
+          "peach-patch-cat"
+        ],
+        "desktopBots": [
+          "cream-bunny",
+          "mini-bluebird",
+          "mini-clownfish",
+          "mini-matcha",
+          "mini-octopus",
+          "pastel-fox",
+          "peach-patch-cat"
+        ],
+        "phone": [
+          "cream-bunny",
+          "mini-bluebird",
+          "mini-clownfish",
+          "mini-matcha",
+          "mini-octopus",
+          "pastel-fox",
+          "peach-patch-cat"
+        ]
+      },
+      "duration": 12.84,
+      "fps": 10,
+      "size": {
+        "width": 1280,
+        "height": 650
+      },
+      "labelBand": 60,
+      "desktopRect": {
+        "x": 28,
+        "y": 60,
+        "w": 928,
+        "h": 557
+      },
+      "phoneRect": {
+        "x": 992,
+        "y": 60,
+        "w": 257,
+        "h": 557
+      },
+      "desktopViewport": {
+        "width": 1200,
+        "height": 720
+      },
+      "phoneViewport": {
+        "width": 390,
+        "height": 844
+      },
+      "scenes": [
+        {
+          "at": 0,
+          "action": "Both devices show the conversation list (desktop Chats, phone Message)"
+        },
+        {
+          "at": 2.2,
+          "action": "Desktop: Bot 別"
+        },
+        {
+          "at": 4.63,
+          "action": "Desktop: チャット別"
+        },
+        {
+          "at": 5.97,
+          "action": "Phone: open リリース計画"
+        },
+        {
+          "at": 7.36,
+          "action": "Phone: type and send a continuation"
+        },
+        {
+          "at": 8.91,
+          "action": "Desktop: the phone message arrives in the open conversation"
+        },
+        {
+          "at": 10.24,
+          "action": "Scripted Bot reply shown on both devices"
+        }
+      ],
+      "consoleErrors": 0,
+      "fixtureCapabilityProbes": {
+        "409 tasks": 2,
+        "503 steer": 2,
+        "503 speed": 3
+      },
+      "bytes": 1597357,
+      "sha256": "5f427876ef5c9eccf33536cb181bbc5d14552afe71df848fc03a5a096ea63cec"
+    },
+    {
+      "file": "inbox-demo-zh.gif",
+      "locale": "zh",
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": {
+        "desktopChats": [
+          "cream-bunny",
+          "mini-bluebird",
+          "mini-clownfish",
+          "mini-matcha",
+          "mini-octopus",
+          "pastel-fox",
+          "peach-patch-cat"
+        ],
+        "desktopBots": [
+          "cream-bunny",
+          "mini-bluebird",
+          "mini-clownfish",
+          "mini-matcha",
+          "mini-octopus",
+          "pastel-fox",
+          "peach-patch-cat"
+        ],
+        "phone": [
+          "cream-bunny",
+          "mini-bluebird",
+          "mini-clownfish",
+          "mini-matcha",
+          "mini-octopus",
+          "pastel-fox",
+          "peach-patch-cat"
+        ]
+      },
+      "duration": 13,
+      "fps": 10,
+      "size": {
+        "width": 1280,
+        "height": 650
+      },
+      "labelBand": 60,
+      "desktopRect": {
+        "x": 28,
+        "y": 60,
+        "w": 928,
+        "h": 557
+      },
+      "phoneRect": {
+        "x": 992,
+        "y": 60,
+        "w": 257,
+        "h": 557
+      },
+      "desktopViewport": {
+        "width": 1200,
+        "height": 720
+      },
+      "phoneViewport": {
+        "width": 390,
+        "height": 844
+      },
+      "scenes": [
+        {
+          "at": 0,
+          "action": "Both devices show the conversation list (desktop Chats, phone Message)"
+        },
+        {
+          "at": 2.2,
+          "action": "Desktop: 按 Bot"
+        },
+        {
+          "at": 4.63,
+          "action": "Desktop: 按对话"
+        },
+        {
+          "at": 5.97,
+          "action": "Phone: open 发布计划"
+        },
+        {
+          "at": 7.41,
+          "action": "Phone: type and send a continuation"
+        },
+        {
+          "at": 8.55,
+          "action": "Desktop: the phone message arrives in the open conversation"
+        },
+        {
+          "at": 10.4,
+          "action": "Scripted Bot reply shown on both devices"
+        }
+      ],
+      "consoleErrors": 0,
+      "fixtureCapabilityProbes": {
+        "409 tasks": 1,
+        "503 steer": 1,
+        "503 speed": 1
+      },
+      "bytes": 1293196,
+      "sha256": "cc463f4400979d8aa0d3f2e42f0697346f3bef4005d3d3c33c70340021f42ef1"
+    }
+  ]
+}

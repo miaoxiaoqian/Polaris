@@ -1,0 +1,473 @@
+{
+  "clientVersion": "1.11.5",
+  "sourceRevision": "b525a1cb223bb2102dc1bcc887d391bcceb7a5cf",
+  "sourceDirty": true,
+  "clientEntry": {
+    "file": "assets/index-CuRT6J6o.js",
+    "sha256": "f32d26ceb2664fe89a4a8549d68c0cbd2f3097813f4178526ede3ef56d556bfc",
+    "indexSha256": "76493cd748df89f9c6b2704c9ec67dd614ea8d006643850b177b32bf67d92313"
+  },
+  "captured": "2026-12-18T10:32:59.520Z",
+  "source": "Built shared client; disposable Hub; synthetic conversations, report, recorded-diff HTTP responses and ASR readiness. Actual group settings and temporary voice policy. No model or cloud call. Not native-device acceptance.",
+  "images": [
+    {
+      "file": "feature-groups-zh.png",
+      "locale": "zh",
+      "viewport": {
+        "width": 1240,
+        "height": 740
+      },
+      "scale": 2,
+      "crop": ".conversation-main",
+      "bounds": {
+        "x": 332,
+        "y": 8,
+        "width": 900,
+        "height": 724
+      },
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": [
+        "pastel-fox",
+        "peach-patch-cat",
+        "cream-bunny"
+      ],
+      "firstBotAvatar": {
+        "botId": "demo-codex",
+        "avatar": "pastel-fox"
+      },
+      "sha256": "2f720a6a2f3a99e23831528f9817314615d17110a7d997617b6d1e2893856909"
+    },
+    {
+      "file": "feature-group-modes-zh.png",
+      "locale": "zh",
+      "viewport": {
+        "width": 1240,
+        "height": 1400
+      },
+      "scale": 2,
+      "crop": ".group-discussion-options",
+      "bounds": {
+        "x": 374.75445556640625,
+        "y": 385.60797119140625,
+        "width": 490.4910888671875,
+        "height": 423.75885009765625
+      },
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": [
+        "pastel-fox",
+        "peach-patch-cat",
+        "cream-bunny"
+      ],
+      "firstBotAvatar": {
+        "botId": "demo-codex",
+        "avatar": "pastel-fox"
+      },
+      "sha256": "431b8ce7d7badb9e94aaf00187fc597f8bd962106d844aea0a87b1e26ecf74eb"
+    },
+    {
+      "file": "feature-visual-zh.png",
+      "locale": "zh",
+      "viewport": {
+        "width": 1240,
+        "height": 740
+      },
+      "scale": 2,
+      "crop": ".inline-widget",
+      "bounds": {
+        "x": 401,
+        "y": 37,
+        "width": 720,
+        "height": 519
+      },
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": [
+        "pastel-fox",
+        "peach-patch-cat",
+        "cream-bunny"
+      ],
+      "firstBotAvatar": {
+        "botId": "demo-codex",
+        "avatar": "pastel-fox"
+      },
+      "sha256": "5e9c2813cfa9f3860aa406d6120f887370c0099d17f33bd4a5c908d4f60e4a2d"
+    },
+    {
+      "file": "feature-changes-zh.png",
+      "locale": "zh",
+      "viewport": {
+        "width": 1240,
+        "height": 700
+      },
+      "scale": 2,
+      "crop": ".diff-viewer",
+      "bounds": {
+        "x": 24.796875,
+        "y": 42,
+        "width": 1190.390625,
+        "height": 616
+      },
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": [
+        "pastel-fox",
+        "peach-patch-cat",
+        "cream-bunny"
+      ],
+      "firstBotAvatar": {
+        "botId": "demo-codex",
+        "avatar": "pastel-fox"
+      },
+      "sha256": "8a59a54afab42a8114abe9552f28f46b6ff296ef7d91ab4db25e3cd58313760d"
+    },
+    {
+      "file": "feature-voice-zh.png",
+      "locale": "zh",
+      "viewport": {
+        "width": 740,
+        "height": 1040
+      },
+      "scale": 2,
+      "crop": ".voice-cloud",
+      "bounds": {
+        "x": 16,
+        "y": 141.046875,
+        "width": 708,
+        "height": 613.5625
+      },
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": [
+        "pastel-fox"
+      ],
+      "firstBotAvatar": {
+        "botId": "demo-codex",
+        "avatar": "pastel-fox"
+      },
+      "sha256": "3937a31a2793ed211a7408ce2e48a88a2ef07d6d5015f0779b37a6550d35f466"
+    },
+    {
+      "file": "feature-groups-en.png",
+      "locale": "en",
+      "viewport": {
+        "width": 1240,
+        "height": 740
+      },
+      "scale": 2,
+      "crop": ".conversation-main",
+      "bounds": {
+        "x": 332,
+        "y": 8,
+        "width": 900,
+        "height": 724
+      },
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": [
+        "pastel-fox",
+        "peach-patch-cat",
+        "cream-bunny"
+      ],
+      "firstBotAvatar": {
+        "botId": "demo-codex",
+        "avatar": "pastel-fox"
+      },
+      "sha256": "c0961debfca5f3f85ab35bba0ef671045253449c44dc3be4d2e2a94bdbc17bb9"
+    },
+    {
+      "file": "feature-group-modes-en.png",
+      "locale": "en",
+      "viewport": {
+        "width": 1240,
+        "height": 1400
+      },
+      "scale": 2,
+      "crop": ".group-discussion-options",
+      "bounds": {
+        "x": 376.2149658203125,
+        "y": 385.7013854980469,
+        "width": 487.570068359375,
+        "height": 462.2067565917969
+      },
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": [
+        "pastel-fox",
+        "peach-patch-cat",
+        "cream-bunny"
+      ],
+      "firstBotAvatar": {
+        "botId": "demo-codex",
+        "avatar": "pastel-fox"
+      },
+      "sha256": "28f3d87c214adc938f37a5fddfb408680196ae6d45ecaea761a21c4fad67b767"
+    },
+    {
+      "file": "feature-visual-en.png",
+      "locale": "en",
+      "viewport": {
+        "width": 1240,
+        "height": 740
+      },
+      "scale": 2,
+      "crop": ".inline-widget",
+      "bounds": {
+        "x": 401,
+        "y": 41,
+        "width": 720,
+        "height": 517
+      },
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": [
+        "pastel-fox",
+        "peach-patch-cat",
+        "cream-bunny"
+      ],
+      "firstBotAvatar": {
+        "botId": "demo-codex",
+        "avatar": "pastel-fox"
+      },
+      "sha256": "9e6773f8b3e47af7c2121e8ac662d5e68ec03314f2a3826c0516b186a81892d9"
+    },
+    {
+      "file": "feature-changes-en.png",
+      "locale": "en",
+      "viewport": {
+        "width": 1240,
+        "height": 700
+      },
+      "scale": 2,
+      "crop": ".diff-viewer",
+      "bounds": {
+        "x": 24.796875,
+        "y": 42,
+        "width": 1190.390625,
+        "height": 616
+      },
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": [
+        "pastel-fox",
+        "peach-patch-cat",
+        "cream-bunny"
+      ],
+      "firstBotAvatar": {
+        "botId": "demo-codex",
+        "avatar": "pastel-fox"
+      },
+      "sha256": "614bc53cf73af912a7167f4fa89bb7ff1749b1463cc69df40bc009f6e9c2cd38"
+    },
+    {
+      "file": "feature-voice-en.png",
+      "locale": "en",
+      "viewport": {
+        "width": 740,
+        "height": 1040
+      },
+      "scale": 2,
+      "crop": ".voice-cloud",
+      "bounds": {
+        "x": 16,
+        "y": 141.046875,
+        "width": 708,
+        "height": 620.75
+      },
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": [
+        "pastel-fox"
+      ],
+      "firstBotAvatar": {
+        "botId": "demo-codex",
+        "avatar": "pastel-fox"
+      },
+      "sha256": "c0e13263bbdd341d0373965b3e1caae5a1385701cde7e1e7eecc82c964ec166e"
+    },
+    {
+      "file": "feature-groups-ja.png",
+      "locale": "ja",
+      "viewport": {
+        "width": 1240,
+        "height": 740
+      },
+      "scale": 2,
+      "crop": ".conversation-main",
+      "bounds": {
+        "x": 332,
+        "y": 8,
+        "width": 900,
+        "height": 724
+      },
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": [
+        "pastel-fox",
+        "peach-patch-cat",
+        "cream-bunny"
+      ],
+      "firstBotAvatar": {
+        "botId": "demo-codex",
+        "avatar": "pastel-fox"
+      },
+      "sha256": "0c3613a191e8ef6111fd0da8e68bdbdc60c11b50752fd9f3152218e38b2ea20d"
+    },
+    {
+      "file": "feature-group-modes-ja.png",
+      "locale": "ja",
+      "viewport": {
+        "width": 1240,
+        "height": 1400
+      },
+      "scale": 2,
+      "crop": ".group-discussion-options",
+      "bounds": {
+        "x": 375.2897644042969,
+        "y": 390.4424743652344,
+        "width": 489.4204406738281,
+        "height": 491.3167419433594
+      },
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": [
+        "pastel-fox",
+        "peach-patch-cat",
+        "cream-bunny"
+      ],
+      "firstBotAvatar": {
+        "botId": "demo-codex",
+        "avatar": "pastel-fox"
+      },
+      "sha256": "5defd209b941622430e41cfa21dc2b3119a30afca4925b2375724020b69a4389"
+    },
+    {
+      "file": "feature-visual-ja.png",
+      "locale": "ja",
+      "viewport": {
+        "width": 1240,
+        "height": 740
+      },
+      "scale": 2,
+      "crop": ".inline-widget",
+      "bounds": {
+        "x": 401,
+        "y": 35,
+        "width": 720,
+        "height": 520
+      },
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": [
+        "pastel-fox",
+        "peach-patch-cat",
+        "cream-bunny"
+      ],
+      "firstBotAvatar": {
+        "botId": "demo-codex",
+        "avatar": "pastel-fox"
+      },
+      "sha256": "345d53fd008def3b4427f78d69f9c24055763f9d39f8bd5f8829b1a7a32e5897"
+    },
+    {
+      "file": "feature-changes-ja.png",
+      "locale": "ja",
+      "viewport": {
+        "width": 1240,
+        "height": 700
+      },
+      "scale": 2,
+      "crop": ".diff-viewer",
+      "bounds": {
+        "x": 24.796875,
+        "y": 42,
+        "width": 1190.390625,
+        "height": 616
+      },
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": [
+        "pastel-fox",
+        "peach-patch-cat",
+        "cream-bunny"
+      ],
+      "firstBotAvatar": {
+        "botId": "demo-codex",
+        "avatar": "pastel-fox"
+      },
+      "sha256": "12de8a4458179f8c652e35821f91bcd7d34c930f8079681ad51715365b3c95fb"
+    },
+    {
+      "file": "feature-voice-ja.png",
+      "locale": "ja",
+      "viewport": {
+        "width": 740,
+        "height": 1040
+      },
+      "scale": 2,
+      "crop": ".voice-cloud",
+      "bounds": {
+        "x": 16,
+        "y": 161.84375,
+        "width": 708,
+        "height": 625.9375
+      },
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": [
+        "pastel-fox"
+      ],
+      "firstBotAvatar": {
+        "botId": "demo-codex",
+        "avatar": "pastel-fox"
+      },
+      "sha256": "fd221bcb04b2ecb44e20550eceeb6e282eae6fc4652e73c74bb9a4cfe485ec3c"
+    }
+  ]
+}

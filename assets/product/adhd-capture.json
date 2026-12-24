@@ -1,0 +1,313 @@
+{
+  "clientVersion": "1.11.5",
+  "sourceRevision": "b525a1cb223bb2102dc1bcc887d391bcceb7a5cf",
+  "sourceDirty": true,
+  "clientEntry": {
+    "file": "assets/index-CuRT6J6o.js",
+    "sha256": "f32d26ceb2664fe89a4a8549d68c0cbd2f3097813f4178526ede3ef56d556bfc",
+    "indexSha256": "76493cd748df89f9c6b2704c9ec67dd614ea8d006643850b177b32bf67d92313"
+  },
+  "captured": "2026-12-18T10:36:24.154Z",
+  "source": "Built shared desktop client; isolated loopback Hub; synthetic Bots, replies, streaming state and draft. No model invoked, no native-device acceptance.",
+  "images": [
+    {
+      "file": "adhd-zh.png",
+      "locale": "zh",
+      "viewport": {
+        "width": 1920,
+        "height": 900
+      },
+      "scale": 2,
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": [
+        "mini-bluebird",
+        "mini-matcha",
+        "mini-clownfish",
+        "mini-octopus",
+        "cream-bunny",
+        "peach-patch-cat",
+        "pastel-fox"
+      ],
+      "firstBotAvatar": {
+        "botId": "demo-adhd-codex-0",
+        "avatar": "pastel-fox"
+      },
+      "availableBots": 7,
+      "selectedConversations": 4,
+      "panes": 4,
+      "columns": 4,
+      "rows": 1,
+      "fontSize": 13,
+      "paneBounds": [
+        {
+          "x": 349,
+          "y": 50,
+          "width": 382.75,
+          "height": 840
+        },
+        {
+          "x": 741.75,
+          "y": 50,
+          "width": 382.75,
+          "height": 840
+        },
+        {
+          "x": 1134.5,
+          "y": 50,
+          "width": 382.75,
+          "height": 840
+        },
+        {
+          "x": 1527.25,
+          "y": 50,
+          "width": 382.75,
+          "height": 840
+        }
+      ],
+      "sha256": "732c567f52a8e7dda6f59e8b13bed9d4dd6d68c0ba618d85d3a10e7de2dd36a4"
+    },
+    {
+      "file": "adhd-en.png",
+      "locale": "en",
+      "viewport": {
+        "width": 1920,
+        "height": 900
+      },
+      "scale": 2,
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": [
+        "mini-bluebird",
+        "mini-matcha",
+        "mini-clownfish",
+        "mini-octopus",
+        "cream-bunny",
+        "peach-patch-cat",
+        "pastel-fox"
+      ],
+      "firstBotAvatar": {
+        "botId": "demo-adhd-codex-0",
+        "avatar": "pastel-fox"
+      },
+      "availableBots": 7,
+      "selectedConversations": 4,
+      "panes": 4,
+      "columns": 4,
+      "rows": 1,
+      "fontSize": 13,
+      "paneBounds": [
+        {
+          "x": 349,
+          "y": 50,
+          "width": 382.75,
+          "height": 840
+        },
+        {
+          "x": 741.75,
+          "y": 50,
+          "width": 382.75,
+          "height": 840
+        },
+        {
+          "x": 1134.5,
+          "y": 50,
+          "width": 382.75,
+          "height": 840
+        },
+        {
+          "x": 1527.25,
+          "y": 50,
+          "width": 382.75,
+          "height": 840
+        }
+      ],
+      "sha256": "2e9fd0fa8d5c866afd58160871d932f1c137eb18f13ce39997bc648cfd25e0b2"
+    },
+    {
+      "file": "adhd-ja.png",
+      "locale": "ja",
+      "viewport": {
+        "width": 1920,
+        "height": 900
+      },
+      "scale": 2,
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": [
+        "mini-bluebird",
+        "mini-matcha",
+        "mini-clownfish",
+        "mini-octopus",
+        "cream-bunny",
+        "peach-patch-cat",
+        "pastel-fox"
+      ],
+      "firstBotAvatar": {
+        "botId": "demo-adhd-codex-0",
+        "avatar": "pastel-fox"
+      },
+      "availableBots": 7,
+      "selectedConversations": 4,
+      "panes": 4,
+      "columns": 4,
+      "rows": 1,
+      "fontSize": 13,
+      "paneBounds": [
+        {
+          "x": 349,
+          "y": 50,
+          "width": 382.75,
+          "height": 840
+        },
+        {
+          "x": 741.75,
+          "y": 50,
+          "width": 382.75,
+          "height": 840
+        },
+        {
+          "x": 1134.5,
+          "y": 50,
+          "width": 382.75,
+          "height": 840
+        },
+        {
+          "x": 1527.25,
+          "y": 50,
+          "width": 382.75,
+          "height": 840
+        }
+      ],
+      "sha256": "46b8c61193e5dfb653767da87fa99096bc13192d000ef6ea98c45c4c958ff0e9"
+    }
+  ],
+  "animationClientVersion": "1.11.5",
+  "animationProvenance": {
+    "sourceRevision": "b525a1cb223bb2102dc1bcc887d391bcceb7a5cf",
+    "sourceDirty": true,
+    "clientEntry": {
+      "file": "assets/index-CuRT6J6o.js",
+      "sha256": "f32d26ceb2664fe89a4a8549d68c0cbd2f3097813f4178526ede3ef56d556bfc",
+      "indexSha256": "76493cd748df89f9c6b2704c9ec67dd614ea8d006643850b177b32bf67d92313"
+    }
+  },
+  "animationsCaptured": "2026-12-18T10:36:24.154Z",
+  "animationSource": "Real built shared desktop client driven by Playwright clicks in the conversation list and pane header; isolated loopback Hub; synthetic Bots and replies. No model invoked; not native-device acceptance.",
+  "animations": [
+    {
+      "file": "adhd-demo-zh.gif",
+      "frames": 37,
+      "duration": 8.865,
+      "bytes": 438140,
+      "sha256": "56e11a961ac5d98af55bdfe12db6be0db848d7afeb7f385714a807586e151e83",
+      "locale": "zh",
+      "viewport": {
+        "width": 1600,
+        "height": 900
+      },
+      "scale": 1.5,
+      "listMode": "conversations",
+      "startPanes": 2,
+      "endPanes": 4,
+      "columns": 4,
+      "fontSize": 13,
+      "consoleErrors": 0,
+      "fixtureCapabilityProbes": {
+        "409 tasks": 25,
+        "503 speed": 4,
+        "503 steer": 24
+      },
+      "actions": [
+        "Check pane 3 in the conversation list",
+        "Check pane 4 in the conversation list",
+        "放大此面板 (发布计划)",
+        "回到面板总览"
+      ],
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": []
+    },
+    {
+      "file": "adhd-demo-en.gif",
+      "frames": 39,
+      "duration": 8.86,
+      "bytes": 471213,
+      "sha256": "e8a48791f96cdb815318f80abe09fe6538054d8718409f9955ce52e4ccf4c449",
+      "locale": "en",
+      "viewport": {
+        "width": 1600,
+        "height": 900
+      },
+      "scale": 1.5,
+      "listMode": "conversations",
+      "startPanes": 2,
+      "endPanes": 4,
+      "columns": 4,
+      "fontSize": 13,
+      "consoleErrors": 0,
+      "fixtureCapabilityProbes": {
+        "409 tasks": 23,
+        "503 steer": 20,
+        "503 speed": 1
+      },
+      "actions": [
+        "Check pane 3 in the conversation list",
+        "Check pane 4 in the conversation list",
+        "Expand this pane (Launch plan)",
+        "Return to board overview"
+      ],
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": []
+    },
+    {
+      "file": "adhd-demo-ja.gif",
+      "frames": 37,
+      "duration": 8.905,
+      "bytes": 521789,
+      "sha256": "4edbda72e1a1f0f1afbd8f7b3ecd5f147312129942705892bda7f6dde1652bdd",
+      "locale": "ja",
+      "viewport": {
+        "width": 1600,
+        "height": 900
+      },
+      "scale": 1.5,
+      "listMode": "conversations",
+      "startPanes": 2,
+      "endPanes": 4,
+      "columns": 4,
+      "fontSize": 13,
+      "consoleErrors": 0,
+      "fixtureCapabilityProbes": {
+        "409 tasks": 25,
+        "503 steer": 23,
+        "503 speed": 4
+      },
+      "actions": [
+        "Check pane 3 in the conversation list",
+        "Check pane 4 in the conversation list",
+        "このペインを拡大 (リリース計画)",
+        "ボード概要に戻る"
+      ],
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": []
+    }
+  ]
+}

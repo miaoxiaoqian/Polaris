@@ -1,0 +1,144 @@
+import { createHash, randomUUID } from "node:crypto";
+import { open, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { modelErrorSchema, modelPatchSchema, modelValueSchema, type ModelSettings } from "../client-protocol/model.js";
+import { ConfigFileSchema, type ConfigFile } from "../state/config-file-schema.js";
+import { withFileMutex } from "../state/file-mutex.js";
+import { normalizeModelCommandInput, type InstanceEngine } from "../state/instance-config.js";
+import { readModelCatalog, modelEffortChoices } from "./model-catalog.js";
+import { decodePiModel } from "../codex/pi-models.js";
+import { isValidOpenCodeModelId } from "./opencode-model-discovery.js";
+import type { CodexPickerCatalogRead } from "./codex-picker-catalog.js";
+import type { PreparedDeepSeekCatalog } from "./deepseek-settings-catalog.js";
+import { findDeepSeekModel } from "../codex/deepseek-models.js";
+
+async function readConfig(file: string): Promise<ConfigFile> {
+  try { return ConfigFileSchema.parse(JSON.parse(await readFile(file, "utf8"))); }
+  catch { throw new Error("model_config_unreadable"); }
+}
+function snapshot(config: ConfigFile, engine: InstanceEngine, activeTurns: number, choices: ModelSettings["choices"], catalogRevision?: string): ModelSettings {
+  if ((config.engine ?? "codex") !== engine) throw new Error("model_engine_changed");
+  const model = config.model?.trim() ?? "";
+  const revision = createHash("sha256").update(JSON.stringify([engine, model, config.effort ?? null, config._clientEffortRevision ?? null, ...(catalogRevision ? [catalogRevision] : [])])).digest("hex");
+  const visible = catalogRevision || choices.some(choice => choice.id === model) ? choices : [...choices, { id: model, efforts: modelEffortChoices(engine, model, choices) }];
+  return { scope: "bot", revision, engine, model, effort: config.effort ?? "", choices: visible, customEfforts: modelEffortChoices(engine, ""), activeTurns };
+}
+/** Same config/mutex as /model. Persist model and its compatible effort together;
+ * leave sessions and active workers intact for the next native task boundary. */
+type SettingsCancellation = { signal?: AbortSignal; deadlineAt?: number; onCommitStart?: () => () => void };
+
+export async function modelSettings(
+  stateDir: string,
+  engine: InstanceEngine,
+  activeTurns: number | (() => number),
+  patch?: unknown,
+  cancelOrRefresh?: boolean | CodexPickerCatalogRead | SettingsCancellation,
+  refresh = false,
+  writeCancellation?: SettingsCancellation,
+  prepared?: PreparedDeepSeekCatalog | null,
+) {
+  const verifiedCatalog = typeof cancelOrRefresh === "object" && "current" in cancelOrRefresh ? cancelOrRefresh : undefined;
+  const cancel = writeCancellation ?? (typeof cancelOrRefresh === "object" && !("current" in cancelOrRefresh) ? cancelOrRefresh : undefined);
+  if (typeof cancelOrRefresh === "boolean") refresh = cancelOrRefresh;
+  const activeCount = () => typeof activeTurns === "function" ? activeTurns() : activeTurns;
+  const assertNotCancelled = () => {
+    if (cancel?.signal?.aborted) throw (cancel.signal.reason instanceof Error ? cancel.signal.reason : new Error("gateway_call_timeout"));
+    if (cancel?.deadlineAt !== undefined && Date.now() >= cancel.deadlineAt) throw new Error("gateway_call_timeout");
+  };
+  try {
+    assertNotCancelled();
+    const file = path.join(stateDir, "config.json");
+    const initial = engine === "pi" || engine === "omp" || engine === "opencode" || engine === "deepseek" ? await readConfig(file) : undefined;
+    const workspace = initial?.workspacePath ?? initial?.resume?.workspacePath ?? path.join(stateDir, "workspace");
+    const update = patch === undefined ? undefined : modelPatchSchema.parse(patch);
+    // An unchanged DeepSeek save can use the passive catalog. Changed settings
+    // still require a native read, including when the picker showed a ready list.
+    const currentModel = initial?.model?.trim() ?? "", currentEffort = initial?.effort ?? "";
+    const unchangedDeepSeek = engine === "deepseek" && update !== undefined
+      && normalizeModelCommandInput(engine, update.model) === currentModel
+      && (update.effort ?? currentEffort) === currentEffort;
+    const fresh = (engine === "deepseek" && refresh) || (update !== undefined && !unchangedDeepSeek);
+    const catalog = verifiedCatalog
+      ? {
+        // The empty ID follows the configured model. Keep its Bot-wide effort policy
+        // even when a saved catalog only carries a placeholder for this choice.
+        choices: verifiedCatalog.choices.map(choice => choice.id === ""
+          ? { ...choice, efforts: modelEffortChoices("codex", "") }
+          : choice),
+        status: "ready" as const,
+      }
+      : prepared?.catalog ?? await readModelCatalog(engine, process.env, workspace, fresh, {
+        deepseekConfigSource: initial?.deepseekConfigSource,
+        interactiveDeepSeek: engine === "deepseek" && prepared !== null,
+        reread: engine === "antigravity" && refresh,
+      });
+    const choices = catalog.choices;
+    assertNotCancelled();
+    const settings = await withFileMutex(file, async () => {
+      assertNotCancelled();
+      const config = await readConfig(file);
+      if (engine === "deepseek" && (config.deepseekConfigSource ?? "web") !== (initial?.deepseekConfigSource ?? "web")) throw new Error("model_conflict");
+      if (prepared && !await prepared.current(workspace, config.deepseekConfigSource)) throw new Error("model_conflict");
+      const before = snapshot(config, engine, activeCount(), choices, verifiedCatalog?.revision);
+      if (verifiedCatalog && !await verifiedCatalog.current()) throw new Error("model_conflict");
+      if ((engine === "pi" || engine === "omp" || engine === "opencode" || engine === "deepseek") && (config.workspacePath ?? config.resume?.workspacePath ?? path.join(stateDir, "workspace")) !== workspace) throw new Error("model_conflict");
+      if (catalog.status) before.catalogStatus = catalog.status;
+      if (verifiedCatalog?.needsRefresh) before.catalogNeedsRefresh = true;
+      if (!update) return before;
+      if (engine !== "pi" && engine !== "omp" && engine !== "opencode" && engine !== "deepseek") modelValueSchema.max(128).parse(update.model);
+      if (update.revision !== before.revision) throw new Error("model_conflict");
+      let model = normalizeModelCommandInput(engine, update.model);
+      const effort = update.effort ?? before.effort;
+      if (verifiedCatalog && !choices.some(choice => choice.id === model)) throw new Error("model_unavailable");
+      if (engine === "deepseek" && model === before.model && effort === before.effort) return before;
+      if (engine === "deepseek") {
+        if (catalog.status === "unavailable") throw new Error("model_catalog_unavailable");
+        const selected = findDeepSeekModel(choices, model);
+        if (!selected?.provider || !selected.modelId) throw new Error("model_unavailable");
+        if (model) model = selected.id;
+      }
+      if ((engine === "pi" || engine === "omp") && model && !decodePiModel(model)) throw new Error("model_id_invalid");
+      if (engine === "opencode" && model && !isValidOpenCodeModelId(model)) throw new Error("model_id_invalid");
+      // A Pi/OMP/OpenCode/Codex model an answered complete catalog does not list is the problem, whatever effort it was asked with
+      // (an unlisted model's only effort is the native default, so "" alone would let it through).
+      // The saved model is shown even when no longer listed; keeping it is not choosing it.
+      if ((engine === "pi" || engine === "omp" || engine === "opencode" || engine === "codex") && model && model !== before.model && catalog.status === "ready" && !choices.some(choice => choice.id === model)) throw new Error("model_unavailable");
+      const efforts = choices.find(choice => choice.id === model)?.efforts ?? modelEffortChoices(engine, model, choices);
+      if (!efforts.includes(effort)) throw new Error("model_effort_incompatible");
+      if (model === before.model && effort === before.effort) return before;
+      if (model) config.model = model; else delete config.model;
+      if (effort) config.effort = effort; else delete config.effort;
+      // Shared revision nonce also invalidates an already-open effort picker.
+      config._clientEffortRevision = randomUUID();
+      assertNotCancelled();
+      const temporary = `${file}.${randomUUID()}.tmp`;
+      try {
+        await writeFile(temporary, JSON.stringify(config, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+        assertNotCancelled();
+        const handle = await open(temporary, "r+");
+        try {
+          assertNotCancelled();
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
+        assertNotCancelled();
+        if (prepared && !await prepared.current(workspace, config.deepseekConfigSource)) throw new Error("model_conflict");
+        if (verifiedCatalog && !await verifiedCatalog.current()) throw new Error("model_conflict");
+        assertNotCancelled();
+        const endCommit = cancel?.onCommitStart?.();
+        try {
+          await rename(temporary, file);
+        } finally {
+          endCommit?.();
+        }
+      } finally { await unlink(temporary).catch(() => undefined); }
+      return { ...snapshot(await readConfig(file), engine, activeCount(), choices, verifiedCatalog?.revision), ...(catalog.status ? { catalogStatus: catalog.status } : {}) };
+    }, cancel?.signal ? { signal: cancel.signal } : undefined);
+    return { ok: true as const, settings };
+  } catch (error) {
+    const code = modelErrorSchema.safeParse(error instanceof Error ? error.message : "");
+    if (!code.success) throw error;
+    return { ok: false as const, error: code.data };
+  }
+}

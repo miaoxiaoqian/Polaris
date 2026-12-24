@@ -1,0 +1,1469 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { attachGateway } from "../src/gateway/service.js";
+import { createCoreServiceRuntime } from "../src/core/runtime.js";
+import { TEAMWORK_PEER_STOP_PATH } from "../src/client-protocol/teamwork-stop.js";
+import { deferred } from "./helpers/deferred.js";
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign, verify } from "node:crypto";
+import { EventEmitter, once } from "node:events";
+import { request as httpRequest } from "node:http";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { HubServer } from "../src/hub/server.js";
+import { BotMessages, messageHostId } from "../src/hub/bot-messages.js";
+import { deviceProof, hashSecret, parsePublicKey } from "../src/hub/auth.js";
+import WebSocket from "ws";
+import { nodeFrameReader } from "../src/client-protocol/fragments-node.js";
+import { CONVERSATION_SYNC_CAPABILITY } from "../src/client-protocol/snapshot.js";
+import { bootstrapTrusted } from "./helpers/pairing-invite.js";
+import { networkId } from "../src/hub/private-network.js";
+import { networkCanonical, networkManifestSchema } from "../src/client-protocol/private-network.js";
+import { botReplyProof, parseBotDestination, resolveBotTarget, type BotLocalRequest, type BotPassport } from "../src/client-protocol/bot-messages.js";
+import { HubPromptQueue } from "../src/hub/prompt-queue.js";
+import { HubMaintenance } from "../src/hub/maintenance.js";
+import { RUN_FINAL_ANSWER_ELEMENT } from "../src/client-protocol/run.js";
+import type { TeamworkRun } from "../src/client-protocol/teamwork.js";
+import { HubTeamworkRunner } from "../src/hub/teamwork-runner.js";
+
+let root: string, a: HubServer, b: HubServer, source: BotMessages;
+const guard = async () => undefined;
+beforeEach(async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), "bot-messages-"));
+  a = await HubServer.start({ stateDir: path.join(root, "a") }); b = await HubServer.start({ stateDir: path.join(root, "b") });
+  await a.profile.update({ name: "Mac", revision: 0 }); await b.profile.update({ name: "Windows", revision: 0 });
+  for (const hub of [a, b]) for (const [id, name] of [["source", "Source"], ["target", "Target"]]) await hub.store.db.run("INSERT INTO bots(id,name,secret_hash,engine) VALUES(?,?,?,'codex')", [id!, name!, hashSecret("test-".repeat(10))]);
+  const nonce = randomBytes(32).toString("base64url");
+  const manifest = networkManifestSchema.parse({ v: 2, id: networkId(a.auth.publicKey, nonce), name: "Test", authorityKey: a.auth.publicKey, genesisNonce: nonce, revision: 1,
+    hosts: [a, b].map((hub, index) => ({ publicKey: hub.auth.publicKey, name: index ? "Windows" : "Mac", routes: [], protocol: 2, state: "active", revoked: false })), devices: [], revokedMembers: [], blockedBindings: [] });
+  const membership = { manifest, signature: a.auth.signNetworkManifest(manifest) };
+  for (const hub of [a, b]) await hub.store.db.run("INSERT INTO meta(key,value) VALUES('private-network:v1',?)", [JSON.stringify({ v: 1, routes: [], membership, imported: {}, revokedMembers: [], revokedHosts: [], retiredNetworks: [], admissions: [], peers: [], proofs: [], intents: {}, lastSyncedAt: Date.now(), waiting: false })]);
+  // Transport is in-process here; TLS/no-resend is exercised separately.
+  source = new BotMessages(a.store, a.auth, a.network, a.attachments, async (_host, signed, body) => b.botMessages.receive(signed, signed.passport.method, signed.passport.path, body));
+  await b.botMessages.grant({ sourceHost: "Mac", sourceBot: "source", targetBot: "target" }, guard);
+});
+afterEach(async () => { vi.restoreAllMocks(); await a.close(); await b.close(); await rm(root, { recursive: true, force: true }); });
+const input = (operation: BotLocalRequest["operation"], data: Record<string, unknown> = {}, conversation?: string, requestId = randomUUID()): BotLocalRequest => ({ operation, host: "Windows", bot: "target", requestId, data, ...(conversation ? { conversation } : {}) });
+const call = (request: BotLocalRequest) => source.local(request, "source", guard, true) as Promise<any>;
+const target = async () => call(input("resolve"));
+const send = async (conversation: string, text = "Task", requestId = randomUUID(), attachments: string[] = []) => call(input("send", { text, attachments }, conversation, requestId));
+
+it("rejects invalid passports before reading bodies and isolates their rate bucket from network sync", async () => {
+  const malformed = await fetch(`${b.url}/api/bot-messages/send`, { method: "POST", headers: { "x-tarobot-message-passport": "invalid" }, body: "{}" });
+  expect(malformed.status).toBe(403);
+  const body = Buffer.from("{}"), passport: BotPassport = { v: 1, sourceKey: a.auth.publicKey, targetKey: b.auth.publicKey,
+    source: { hostId: messageHostId(a.auth.publicKey), hostName: "Mac", botId: "source", botName: "Source", hops: 1, requestId: "headers" },
+    targetBot: "target", method: "POST", path: "/api/bot-messages/send", digest: createHash("sha256").update(body).digest("hex"), expiresAt: Date.now() + 30000, nonce: "nonce" };
+  const header = Buffer.from(JSON.stringify({ passport, signature: b.auth.signBotPassport(passport) })).toString("base64url");
+  let finishedBody = false;
+  const status = await new Promise<number>((resolve, reject) => {
+    const req = httpRequest(`${b.url}${passport.path}`, { method: "POST", headers: { "x-tarobot-message-passport": header, "content-length": "2" } }, res => {
+      clearTimeout(timer); res.resume(); resolve(res.statusCode!); req.destroy();
+    });
+    req.on("error", reject); req.write("{");
+    const timer = setTimeout(() => { finishedBody = true; req.end("}"); }, 400);
+  });
+  expect(status).toBe(403); expect(finishedBody).toBe(false);
+  for (let i = 0; i < 70; i++) await fetch(`${b.url}/api/bot-messages/send`, { method: "POST", headers: { "x-tarobot-message-passport": "invalid" }, body: "{}" });
+  // An invalid network peer body is a 400, never a consumed Bot-message 429.
+  const peer = await fetch(`${b.url}/api/network/peer`, { method: "POST", body: "{}" });
+  expect(peer.status).toBe(400);
+});
+
+it("retains the full allowed text size even when JSON escaping expands its wire body", async () => {
+  const chat = await target();
+  vi.spyOn(source, "exchange").mockImplementation(async (_host, signed, body) => {
+    expect(body.length).toBeGreaterThan(1024 * 1024);
+    const response = await fetch(b.url + signed.passport.path, { method: signed.passport.method, headers: { "x-tarobot-message-passport": Buffer.from(JSON.stringify(signed)).toString("base64url") }, body });
+    expect(response.status).toBe(200);
+    return (await response.json() as any).result;
+  });
+  const text = "\u0000".repeat(200 * 1024);
+  const receipt = await send(chat.conversationId, text);
+  expect((await b.store.messageForUser("owner", receipt.messageId)).blocks).toEqual([{ type: "text", text }]);
+});
+
+it("resolves exact unique names and stable IDs, reports missing/ambiguous candidates, and parses escaped slashes", () => {
+  const candidates = [{ id: "one", name: "Same" }, { id: "two", name: "Same" }, { id: "three", name: "Unique" }];
+  expect(resolveBotTarget("Unique", candidates, "bot").id).toBe("three");
+  expect(resolveBotTarget("one", candidates, "bot").id).toBe("one");
+  expect(() => resolveBotTarget("Same", candidates, "bot")).toThrow('"target_ambiguous"');
+  expect(() => resolveBotTarget("missing", candidates, "bot")).toThrow('"candidates"');
+  candidates[0]!.name = "Renamed"; expect(resolveBotTarget("one", candidates, "bot").name).toBe("Renamed");
+  expect(parseBotDestination("Mac/Bot/Design%2FReview")).toEqual({ host: "Mac", bot: "Bot", conversation: "Design/Review" });
+});
+
+it("isolates default collaboration chats by caller, preserves renamed IDs and lists activity", async () => {
+  const user = await b.store.createConversation("owner", ["target"], "User chat", "user");
+  const first = await target(), second = await target(); expect(first.conversationId).toBe(second.conversationId); expect(first.conversationId).not.toBe(user.id);
+  await b.botMessages.grant({ sourceHost: "Mac", sourceBot: "target", targetBot: "target" }, guard);
+  const other: any = await source.local(input("resolve"), "target", guard, true); expect(other.conversationId).not.toBe(first.conversationId);
+  await b.store.db.run("UPDATE conversations SET title='Renamed' WHERE id=?", [first.conversationId]);
+  expect((await send(first.conversationId)).conversationId).toBe(first.conversationId);
+  const list = await call(input("list")); expect(list.conversations.find((c: any) => c.id === first.conversationId)).toMatchObject({ name: "Renamed", lastActivityAt: expect.any(Number) });
+  await b.store.createConversation("owner", ["target"], "Renamed", "duplicate");
+  await expect(call(input("resolve", {}, "Renamed"))).rejects.toThrow("target_ambiguous");
+  await expect(call(input("resolve", {}, "absent"))).rejects.toThrow("target_not_found");
+});
+
+it("never enumerates or resolves another user's private conversations through a Bot grant", async () => {
+  await b.store.db.run("INSERT INTO users VALUES('member','Member','member')");
+  await b.store.db.run("INSERT INTO bot_grants VALUES('member','target')");
+  const privateChat = await b.store.createConversation("member", ["target"], "Private member chat", "member-chat");
+  expect((await call(input("list"))).conversations.some((c: any) => c.id === privateChat.id)).toBe(false);
+  await expect(call(input("resolve", {}, privateChat.id))).rejects.toThrow("target_not_found");
+  await expect(send(privateChat.id)).rejects.toThrow("target_not_found");
+});
+
+it("keeps accepted results and files readable by exact ID after the owner archives the collaboration chat, without accepting new input there", async () => {
+  const chat = await target(), bytes = Buffer.from("Archived reply"), sha256 = createHash("sha256").update(bytes).digest("hex");
+  const upload = await call(input("upload", { name: "reply.txt", mime: "text/plain", size: bytes.length, sha256 }, chat.conversationId));
+  await call(input("chunk", { uploadId: upload.id, index: 0, bytes: bytes.toString("base64") }, chat.conversationId));
+  await call(input("complete", { uploadId: upload.id }, chat.conversationId));
+  const request = { ...input("send", { text: "Long task", attachments: [upload.id] }, chat.conversationId), requestId: "archived_request" };
+  const receipt = await call(request);
+  await b.store.publishBotMessage("target", { conversationId: chat.conversationId, replyTo: receipt.messageId, blocks: [{ type: "text", text: "Answer" }, { type: "file", attachmentId: upload.id, name: "reply.txt", mime: "text/plain", size: bytes.length }] });
+  await b.store.acknowledgeDelivery("target", receipt.messageId);
+  await b.store.updateConversation("owner", chat.conversationId, { archived: true });
+  const conversations = await b.store.db.all("SELECT * FROM conversations ORDER BY id");
+  // Exact-ID readback of an accepted request survives archiving.
+  expect(await call(input("resolve", {}, chat.conversationId))).toMatchObject({ conversationId: chat.conversationId });
+  expect(await call(input("wait", { messageId: receipt.messageId }, chat.conversationId))).toMatchObject({ status: "completed", text: expect.stringContaining("Answer"), files: [{ id: upload.id, sha256 }] });
+  const file = await call(input("download", { messageId: receipt.messageId, attachmentId: upload.id, offset: 0 }, chat.conversationId));
+  expect(Buffer.from(file.bytes, "base64")).toEqual(bytes);
+  // Reconciling the same request returns its original receipt and never queues it again.
+  expect(await call(request)).toMatchObject({ messageId: receipt.messageId, duplicate: true });
+  // New input and uploads are refused explicitly; names and the list still skip the archived chat.
+  await expect(send(chat.conversationId, "New task")).rejects.toThrow("conversation_archived");
+  await expect(call(input("upload", { name: "new.txt", mime: "text/plain", size: bytes.length, sha256 }, chat.conversationId))).rejects.toThrow("conversation_archived");
+  await expect(call(input("resolve", {}, chat.conversationName))).rejects.toThrow("target_not_found");
+  expect((await call(input("list"))).conversations.some((c: any) => c.id === chat.conversationId)).toBe(false);
+  // The owner's archived default chat is neither rotated nor unarchived.
+  await expect(target()).rejects.toThrow("bot_message_collaboration_archived");
+  expect(await b.store.db.all("SELECT * FROM conversations ORDER BY id")).toEqual(conversations);
+  expect(await b.store.db.all("SELECT message_id,status FROM deliveries")).toEqual([{ message_id: receipt.messageId, status: "accepted" }]);
+});
+
+it("replays an archived per-request chat for reconciliation only", async () => {
+  const resolve = { ...input("resolve", { newConversation: "Per task" }), requestId: "per_task" };
+  const chat = await call(resolve);
+  const request = { ...input("send", { text: "Task", attachments: [] }, chat.conversationId), requestId: "per_task" };
+  const receipt = await call(request);
+  await b.store.updateConversation("owner", chat.conversationId, { archived: true });
+  expect(await call(resolve)).toMatchObject({ conversationId: chat.conversationId });
+  expect(await call(resolve)).not.toHaveProperty("archived");
+  expect(await call({ ...resolve, data: { ...resolve.data, includeArchiveState: true } }))
+    .toMatchObject({ conversationId: chat.conversationId, archived: true });
+  expect(await call(request)).toMatchObject({ messageId: receipt.messageId, duplicate: true });
+  await expect(send(chat.conversationId)).rejects.toThrow("conversation_archived");
+  expect(await b.store.db.all("SELECT message_id FROM deliveries")).toEqual([{ message_id: receipt.messageId }]);
+  expect(await b.store.db.get("SELECT archived FROM conversations WHERE id=?", [chat.conversationId])).toEqual({ archived: 1 });
+});
+
+it("resolves an archived exact ID before another active conversation with that name", async () => {
+  const chat = await target();
+  const receipt = await send(chat.conversationId);
+  await b.store.acknowledgeDelivery("target", receipt.messageId);
+  await b.store.updateConversation("owner", chat.conversationId, { archived: true });
+  const collision = await b.store.createConversation("owner", ["target"], chat.conversationId, "name-collision");
+  expect(collision.id).not.toBe(chat.conversationId);
+  expect(await call(input("resolve", {}, chat.conversationId))).toMatchObject({ conversationId: chat.conversationId });
+  expect(await call(input("wait", { messageId: receipt.messageId }, chat.conversationId))).toMatchObject({ status: "completed" });
+  await expect(send(chat.conversationId, "Must not reach the name collision")).rejects.toThrow("conversation_archived");
+  expect(await b.store.db.all("SELECT id FROM messages WHERE conversation_id=?", [collision.id])).toHaveLength(0);
+});
+
+it("refuses upload admission when the owner archives the resolved chat during preparation", async () => {
+  const chat = await target(), create = b.attachments.create.bind(b.attachments);
+  vi.spyOn(b.attachments, "create").mockImplementationOnce(async (...args) => {
+    await b.store.updateConversation("owner", chat.conversationId, { archived: true });
+    return create(...args);
+  });
+  await expect(call(input("upload", { name: "late.txt", mime: "text/plain", size: 1, sha256: createHash("sha256").update("x").digest("hex") }, chat.conversationId))).rejects.toThrow("conversation_archived");
+  expect(await b.store.db.all("SELECT id FROM attachments WHERE conversation_id=?", [chat.conversationId])).toHaveLength(0);
+});
+
+it("keeps cancellation, revocation and other users' privacy authoritative for archived chats", async () => {
+  const chat = await target(), request = { ...input("send", { text: "Cancel me", attachments: [] }, chat.conversationId), requestId: "cancelled_request" };
+  const receipt = await call(request);
+  await b.store.db.run("UPDATE deliveries SET status='cancelled' WHERE message_id=? AND dispatched=0", [receipt.messageId]);
+  await b.store.updateConversation("owner", chat.conversationId, { archived: true });
+  // An owner cancellation is final: the same request ID replays the cancelled receipt.
+  expect(await call(request)).toMatchObject({ messageId: receipt.messageId, duplicate: true });
+  expect(await b.store.db.all("SELECT status FROM deliveries")).toEqual([{ status: "cancelled" }]);
+  expect(await call(input("wait", { messageId: receipt.messageId }, chat.conversationId))).toMatchObject({ status: "cancelled" });
+  // Another user's archived private chat stays unreachable by exact ID.
+  await b.store.db.run("INSERT INTO users VALUES('member','Member','member')");
+  await b.store.db.run("INSERT INTO bot_grants VALUES('member','target')");
+  const privateChat = await b.store.createConversation("member", ["target"], "Private member chat", "member-chat");
+  await b.store.db.run("UPDATE conversations SET archived=1 WHERE id=?", [privateChat.id]);
+  await expect(call(input("resolve", {}, privateChat.id))).rejects.toThrow("target_not_found");
+  await expect(call(input("wait", { messageId: receipt.messageId }, privateChat.id))).rejects.toThrow("target_not_found");
+  // Revocation still precedes archived readback.
+  await b.botMessages.grant({ sourceHost: "Mac", sourceBot: "source", targetBot: "target", revoke: true }, guard);
+  await expect(call(input("wait", { messageId: receipt.messageId }, chat.conversationId))).rejects.toThrow("authorized_or_revoked");
+  await expect(call(input("resolve", {}, chat.conversationId))).rejects.toThrow("authorized_or_revoked");
+});
+
+it("bounds new collaboration conversation creation without blocking idempotent replay", async () => {
+  const request = input("resolve", { newConversation: "New chat" });
+  const first = await call(request);
+  for (let i = 1; i < 10; i++) await call(input("resolve", { newConversation: `Chat ${i}` }));
+  await expect(call(input("resolve", { newConversation: "One too many" }))).rejects.toThrow("bot_message_rate_limit");
+  expect(await call(request)).toMatchObject({ conversationId: first.conversationId });
+  expect(await b.store.db.all("SELECT id FROM conversations")).toHaveLength(10);
+});
+
+it.each([{ hostId: "../escape" }, { hostId: "hub_another_host" }, { botId: "../escape" }, { conversationId: "../escape" }])("rejects peer resolution metadata that redirects the resolved identity: %j", async invalid => {
+  const chat = await target();
+  vi.spyOn(source, "exchange").mockResolvedValue({ ...chat, ...invalid });
+  await expect(target()).rejects.toThrow();
+});
+
+it("appends to the existing durable queue and never overtakes a running task", async () => {
+  const chat = await target(), queue = new HubPromptQueue(b.store); await queue.registerWorker("target", true);
+  const first = await b.store.sendMessage("owner", { conversationId: chat.conversationId, clientMsgId: "user", text: "Running", attachments: [] });
+  expect((await queue.claim("target", true, false)).map(m => m.id)).toEqual([first.message.id]);
+  const message = await send(chat.conversationId);
+  expect(await queue.claim("target", true, false)).toEqual([]);
+  await b.store.acknowledgeDelivery("target", first.message.id);
+  const claimed = await queue.claim("target", true, false); expect(claimed.map(m => m.id)).toEqual([message.messageId]);
+  expect(claimed[0]!.botSource).toMatchObject({ hostId: messageHostId(a.auth.publicKey), hostName: "Mac", botId: "source", hops: 1 });
+});
+
+it("fails unsupported Bot-origin inputs without blocking later owner messages", async () => {
+  const chat = await target(), queue = new HubPromptQueue(b.store);
+  const remote = await send(chat.conversationId);
+  const own = await b.store.sendMessage("owner", { conversationId: chat.conversationId, clientMsgId: "owner-next", text: "Owner task", attachments: [] });
+  expect((await queue.claim("target", true, false, () => true, false)).map(m => m.id)).toEqual([own.message.id]);
+  expect(await b.store.db.get("SELECT status FROM deliveries WHERE message_id=?", [remote.messageId])).toEqual({ status: "failed" });
+  expect(await call(input("wait", { messageId: remote.messageId }, chat.conversationId))).toMatchObject({ status: "failed" });
+  expect(await b.store.db.all("SELECT * FROM audit_log WHERE kind='bot-message.worker-unsupported'")).toHaveLength(1);
+});
+
+it("refuses fresh sends to connected old workers before admission but preserves an accepted receipt", async () => {
+  const chat = await target(), request = input("send", { text: "Once", attachments: [] }, chat.conversationId);
+  const accepted = await call(request);
+  const receiver = new BotMessages(b.store, b.auth, b.network, b.attachments, undefined, () => false);
+  vi.spyOn(source, "exchange").mockImplementation(async (_host, signed, body) => receiver.receive(signed, signed.passport.method, signed.passport.path, body));
+  await expect(send(chat.conversationId)).rejects.toThrow("bot_message_worker_update_required");
+  expect(await call(request)).toMatchObject({ messageId: accepted.messageId, duplicate: true });
+  expect(await b.store.db.all("SELECT * FROM deliveries")).toHaveLength(1);
+});
+
+it.each(["/stop", "  /approve yes", "/ask Bot task", "/q new", "/reset", "/verify task"])("rejects control input %s before queue admission", async text => {
+  const chat = await target(); await expect(send(chat.conversationId, text)).rejects.toThrow("bot_message_control_forbidden");
+  expect(await b.store.db.all("SELECT * FROM deliveries")).toHaveLength(0);
+});
+
+it("deduplicates identical requests, rejects changed content, and never retries a lost delivery response", async () => {
+  const chat = await target(), request = input("send", { text: "Once", attachments: [] }, chat.conversationId, "same_request");
+  const exchange = vi.fn(async (_host, signed, body) => { await b.botMessages.receive(signed, signed.passport.method, signed.passport.path, body); throw new Error("disconnected"); });
+  const uncertain = new BotMessages(a.store, a.auth, a.network, a.attachments, exchange);
+  await expect(uncertain.local(request, "source", guard, true)).rejects.toThrow("disconnected"); expect(exchange).toHaveBeenCalledTimes(1);
+  const receipt = await call(request); expect(receipt.duplicate).toBe(true);
+  await expect(call({ ...request, data: { text: "Changed", attachments: [] } })).rejects.toThrow("bot_message_request_conflict");
+  expect(await b.store.db.all("SELECT * FROM deliveries")).toHaveLength(1);
+  const kinds = await b.store.db.all<{ kind: string }>("SELECT kind FROM audit_log"); expect(kinds.filter(k => k.kind === "bot-message.send")).toHaveLength(2);
+});
+
+it("uploads through the shared upload API, returns only correlated reply text/files, and enforces grant revocation", async () => {
+  const chat = await target(), bytes = Buffer.from("file content"), sha256 = createHash("sha256").update(bytes).digest("hex");
+  const upload = await call(input("upload", { name: "data.txt", mime: "text/plain", size: bytes.length, sha256 }, chat.conversationId));
+  await call(input("chunk", { uploadId: upload.id, index: 0, bytes: bytes.toString("base64") }, chat.conversationId));
+  await call(input("complete", { uploadId: upload.id }, chat.conversationId));
+  const receipt = await send(chat.conversationId, "Read attachment", randomUUID(), [upload.id]);
+  expect((await b.store.messageForBot("target", receipt.messageId)).blocks[1]).toMatchObject({ type: "file", attachmentId: upload.id });
+  await b.store.publishBotMessage("target", { conversationId: chat.conversationId, blocks: [{ type: "text", text: "Unrelated" }] });
+  await b.store.publishBotMessage("target", { conversationId: chat.conversationId, replyTo: receipt.messageId, blocks: [{ type: "text", text: "Answer" }, { type: "file", attachmentId: upload.id, name: "data.txt", mime: "text/plain", size: bytes.length }] });
+  expect((await call(input("wait", { messageId: receipt.messageId }, chat.conversationId))).status).toBe("pending");
+  await b.store.acknowledgeDelivery("target", receipt.messageId);
+  const reply = await call(input("wait", { messageId: receipt.messageId }, chat.conversationId)); expect(reply).toMatchObject({ status: "completed", text: expect.stringContaining("Answer"), files: [{ id: upload.id, sha256 }] }); expect(reply.text).not.toContain("Unrelated");
+  const file = await call(input("download", { messageId: receipt.messageId, attachmentId: upload.id, offset: 0 }, chat.conversationId)); expect(Buffer.from(file.bytes, "base64")).toEqual(bytes);
+  await b.botMessages.grant({ sourceHost: "Mac", sourceBot: "source", targetBot: "target", revoke: true }, guard);
+  await expect(send(chat.conversationId)).rejects.toThrow("authorized_or_revoked");
+  await expect(call(input("wait", { messageId: receipt.messageId }, chat.conversationId))).rejects.toThrow("authorized_or_revoked");
+  expect(await b.store.db.all("SELECT * FROM audit_log WHERE kind='bot-message.wait'")).toHaveLength(2);
+});
+
+it("keeps waiting while the target's bound background work still replies to the same input", async () => {
+  const chat = await target(), receipt = await send(chat.conversationId, "Analyse in the background");
+  const run = (phase: string) => ({ version: 1, id: "run_background", revision: phase === "working" ? 1 : 2, phase, startedAt: 1, updatedAt: 2, count: 1, completed: phase === "working" ? 0 : 1, failed: 0, truncated: false });
+  // Background process cards always carry a complete envelope; only the run phase is live.
+  const card = (phase: string, text: string) => [{ type: "card" as const, elements: [{ type: "markdown" as const, text }], extra: { scopedRun: run(phase) } }];
+  const wait = () => call(input("wait", { messageId: receipt.messageId }, chat.conversationId));
+  await b.store.publishBotMessage("target", { conversationId: chat.conversationId, replyTo: receipt.messageId, blocks: [{ type: "text", text: "Started a background agent" }] });
+  const background = await b.store.publishBotMessage("target", { conversationId: chat.conversationId, replyTo: receipt.messageId, status: "complete", blocks: card("working", "Background task running") });
+  await b.store.acknowledgeDelivery("target", receipt.messageId);
+  expect(await wait()).toMatchObject({ status: "pending", activeReplies: 1, text: expect.stringContaining("Started a background agent") });
+  await b.store.publishBotMessage("target", { id: background.id, conversationId: chat.conversationId, status: "complete", blocks: card("done", "Final background report") });
+  const done = await wait();
+  expect(done).toMatchObject({ status: "completed", text: expect.stringContaining("Final background report") });
+  expect(done).not.toHaveProperty("activeReplies");
+
+  // A failed reply waits for still-running work before reporting failure.
+  const second = await send(chat.conversationId, "Second task");
+  await b.store.publishBotMessage("target", { conversationId: chat.conversationId, replyTo: second.messageId, status: "error", blocks: [{ type: "text", text: "Foreground failed" }] });
+  const running = await b.store.publishBotMessage("target", { conversationId: chat.conversationId, replyTo: second.messageId, status: "streaming", blocks: [{ type: "text", text: "Still delivering" }] });
+  await b.store.acknowledgeDelivery("target", second.messageId);
+  const waitSecond = () => call(input("wait", { messageId: second.messageId }, chat.conversationId));
+  expect(await waitSecond()).toMatchObject({ status: "pending", activeReplies: 1 });
+  await b.store.publishBotMessage("target", { id: running.id, conversationId: chat.conversationId, status: "complete", blocks: [{ type: "text", text: "Delivered" }] });
+  expect(await waitSecond()).toMatchObject({ status: "failed", text: expect.stringContaining("Foreground failed") });
+});
+
+it("reclaims only explicitly unused upload permits after physical attachment GC", async () => {
+  const chat = await target(), bytes = Buffer.from("abandoned upload"), sha256 = createHash("sha256").update(bytes).digest("hex");
+  const upload = await call(input("upload", { name: "abandoned.txt", mime: "text/plain", size: bytes.length, sha256 }, chat.conversationId));
+  const permits = () => b.store.db.all<{ key: string; value: string }>("SELECT key,value FROM meta WHERE key>='bot-messages:upload:' AND key<'bot-messages:upload;'");
+  expect(await permits()).toHaveLength(1);
+  await b.store.db.run("UPDATE attachments SET created_at=0 WHERE id=?", [upload.id]);
+  expect(await new HubMaintenance(b.store, path.join(root, "b")).collectOrphans()).toBe(1);
+  expect(await permits()).toHaveLength(0);
+  await expect(call(input("chunk", { uploadId: upload.id, index: 0, bytes: bytes.toString("base64") }, chat.conversationId))).rejects.toThrow("bot_message_upload_forbidden");
+});
+
+it.each(["current BotMessages", "schema19-compatible direct writer"])("keeps original receipts through re-upload, personal deletion, shared tombstones and physical GC with %s", async (writer) => {
+  const chat = await target(), bytes = Buffer.from("used upload"), sha256 = createHash("sha256").update(bytes).digest("hex");
+  const file = { name: "used.txt", mime: "text/plain", size: bytes.length, sha256 };
+  const uploaded = await call(input("upload", file, chat.conversationId));
+  await call(input("chunk", { uploadId: uploaded.id, index: 0, bytes: bytes.toString("base64") }, chat.conversationId));
+  await call(input("complete", { uploadId: uploaded.id }, chat.conversationId));
+  const request = input("send", { text: "File task", attachments: [uploaded.id] }, chat.conversationId);
+  if (writer === "schema19-compatible direct writer") {
+    await b.close(); b = await HubServer.start({ stateDir: path.join(root, "b") });
+    expect(await b.store.db.get("SELECT value FROM meta WHERE key='schema_version'")).toEqual({ value: "29" });
+    // Simulate an older receiver that writes only the original meta receipt
+    // and ordinary message tables. It knows nothing about permit tracking and
+    // consumes the existing upload directly, without another upload-init.
+    vi.spyOn(source, "exchange").mockImplementationOnce(async (_host, signed) => {
+      const p = signed.passport;
+      await b.botMessages.authorizePassport(signed, p.method, p.path);
+      const key = `bot-messages:incoming:${hashSecret(JSON.stringify([p.sourceKey, p.source.botId, p.source.requestId]))}`;
+      const data = { text: "File task", attachments: [uploaded.id] };
+      const content = hashSecret(networkCanonical({ bot: "target", conversation: chat.conversationId, ...data }));
+      const result = await b.store.sendMessage("owner", { ...data, conversationId: chat.conversationId, clientMsgId: `bm_${hashSecret(key)}`,
+        mentions: ["target"], botSource: p.source, previewUrl: null }, async () => {
+        await b.store.db.run("INSERT INTO meta(key,value) VALUES(?,?)", [key, JSON.stringify({ content, at: Date.now() })]);
+      });
+      return { ...chat, messageId: result.message.id, requestId: p.source.requestId, duplicate: result.duplicate, status: "queued" };
+    });
+  }
+  const original = await call(request);
+  if (writer === "schema19-compatible direct writer") vi.restoreAllMocks();
+  const permits = () => b.store.db.all<{ key: string; value: string }>("SELECT key,value FROM meta WHERE key>='bot-messages:upload:' AND key<'bot-messages:upload;'");
+  expect(Object.keys(JSON.parse((await permits())[0]!.value))).toEqual(["requestId"]);
+  expect(await b.store.db.get("SELECT used FROM bot_message_upload_permits WHERE attachment_id=?", [uploaded.id])).toEqual({ used: 1 });
+  expect((await call(input("upload", file, chat.conversationId))).id).toBe(uploaded.id);
+  expect(await b.store.db.get("SELECT used FROM bot_message_upload_permits WHERE attachment_id=?", [uploaded.id])).toEqual({ used: 1 });
+  await b.store.deleteMessages("owner", chat.conversationId, { messageIds: [original.messageId] });
+  expect(await call(request)).toMatchObject({ messageId: original.messageId, duplicate: true });
+  // Compatible/imported shared tombstones can outlive their attachment. The
+  // existing duplicate path returns that old message before attachment lookup.
+  await b.store.db.transaction(async () => {
+    const old = await b.store.queuedMessageInTransaction(original.messageId);
+    await b.store.updateQueuedMessageInTransaction({ ...old, status: "deleted", blocks: [], version: old.version + 1 });
+    await b.store.db.run("UPDATE attachments SET created_at=0 WHERE id=?", [uploaded.id]);
+  });
+  expect(await new HubMaintenance(b.store, path.join(root, "b")).collectOrphans()).toBe(1);
+  expect(await permits()).toHaveLength(1);
+  expect(await b.store.db.get("SELECT used FROM bot_message_upload_permits WHERE attachment_id=?", [uploaded.id])).toEqual({ used: 1 });
+  expect(await call(request)).toMatchObject({ messageId: original.messageId, duplicate: true });
+  await expect(call({ ...request, data: { text: "Changed request", attachments: [uploaded.id] } })).rejects.toThrow("bot_message_request_conflict");
+  expect(await b.store.db.all("SELECT id FROM messages WHERE client_msg_id IS NOT NULL")).toHaveLength(1);
+  expect(await b.store.db.all("SELECT key FROM meta WHERE key>='bot-messages:incoming:' AND key<'bot-messages:incoming;'" )).toHaveLength(1);
+  expect(await a.store.db.all("SELECT key FROM meta WHERE key>='bot-messages:outgoing:' AND key<'bot-messages:outgoing;'" )).toHaveLength(1);
+});
+
+it("rolls back used tracking on failed admission and retains unknown legacy permits", async () => {
+  const chat = await target(), bytes = Buffer.from("not yet complete"), sha256 = createHash("sha256").update(bytes).digest("hex");
+  const file = { name: "unfinished.txt", mime: "text/plain", size: bytes.length, sha256 };
+  const uploaded = await call(input("upload", file, chat.conversationId));
+  const rows = () => b.store.db.all<{ key: string; value: string }>("SELECT key,value FROM meta WHERE key>='bot-messages:upload:' AND key<'bot-messages:upload;'");
+  await expect(send(chat.conversationId, "Cannot send incomplete", randomUUID(), [uploaded.id])).rejects.toThrow("attachment_not_found");
+  expect(await b.store.db.get("SELECT used FROM bot_message_upload_permits WHERE attachment_id=?", [uploaded.id])).toEqual({ used: 0 });
+  expect(await b.store.db.all("SELECT key FROM meta WHERE key>='bot-messages:incoming:' AND key<'bot-messages:incoming;'" )).toHaveLength(0);
+  // Force failure after attachment references have been inserted and their
+  // trigger ran, not merely at an earlier incomplete-upload guard.
+  await call(input("chunk", { uploadId: uploaded.id, index: 0, bytes: bytes.toString("base64") }, chat.conversationId));
+  await call(input("complete", { uploadId: uploaded.id }, chat.conversationId));
+  await b.store.db.exec("CREATE TRIGGER fail_message_event BEFORE INSERT ON events WHEN NEW.kind='message.created' BEGIN SELECT RAISE(ABORT,'failed_after_attachment'); END;");
+  await expect(send(chat.conversationId, "Fails after reference", randomUUID(), [uploaded.id])).rejects.toThrow("failed_after_attachment");
+  await b.store.db.exec("DROP TRIGGER fail_message_event");
+  expect(await b.store.db.get("SELECT used FROM bot_message_upload_permits WHERE attachment_id=?", [uploaded.id])).toEqual({ used: 0 });
+  expect(await b.store.db.all("SELECT * FROM message_attachments")).toHaveLength(0);
+  expect(await b.store.db.all("SELECT key FROM meta WHERE key>='bot-messages:incoming:' AND key<'bot-messages:incoming;'" )).toHaveLength(0);
+  const legacy = (await rows())[0]!;
+  await b.store.db.run("DELETE FROM bot_message_upload_permits WHERE permit_key=?", [legacy.key]);
+  await b.store.db.run("UPDATE meta SET value=? WHERE key=?", [JSON.stringify({ requestId: "legacy-permit" }), legacy.key]);
+  expect((await call(input("upload", file, chat.conversationId))).id).toBe(uploaded.id);
+  expect(await b.store.db.all("SELECT * FROM bot_message_upload_permits")).toHaveLength(0);
+  await b.store.db.run("UPDATE attachments SET created_at=0 WHERE id=?", [uploaded.id]);
+  await new HubMaintenance(b.store, path.join(root, "b")).collectOrphans();
+  expect(await rows()).toHaveLength(1);
+  expect(Object.keys(JSON.parse((await rows())[0]!.value))).toEqual(["requestId"]);
+});
+
+it("preserves source authorization and retains permits for referenced or only retired bytes", async () => {
+  const chat = await target(), bytes = Buffer.from("source scoped"), sha256 = createHash("sha256").update(bytes).digest("hex");
+  const file = { name: "shared.txt", mime: "text/plain", size: bytes.length, sha256 };
+  const uploaded = await call(input("upload", file, chat.conversationId));
+  await b.botMessages.grant({ sourceHost: "Mac", sourceBot: "target", targetBot: "target" }, guard);
+  const other = (request: BotLocalRequest) => source.local(request, "target", guard, true) as Promise<any>;
+  await expect(other(input("chunk", { uploadId: uploaded.id, index: 0, bytes: bytes.toString("base64") }, chat.conversationId))).rejects.toThrow("bot_message_upload_forbidden");
+  const second = await other(input("upload", file, chat.conversationId)); expect(second.id).toBe(uploaded.id);
+  await call(input("chunk", { uploadId: uploaded.id, index: 0, bytes: bytes.toString("base64") }, chat.conversationId));
+  await call(input("complete", { uploadId: uploaded.id }, chat.conversationId));
+  await send(chat.conversationId, "one source uses the shared file", randomUUID(), [uploaded.id]);
+  const rows = await b.store.db.all<{ used: number }>("SELECT used FROM bot_message_upload_permits WHERE attachment_id=?", [uploaded.id]);
+  expect(rows.map(row => row.used)).toEqual([1, 1]);
+  // Remove only the test tracking row to emulate a permit created after a
+  // reference already exists. Re-init must classify the new permit as used.
+  const otherKey = `bot-messages:upload:${hashSecret(JSON.stringify([a.auth.publicKey, "target", "target", chat.conversationId, uploaded.id]))}`;
+  await b.store.db.run("DELETE FROM meta WHERE key=?", [otherKey]);
+  expect(await b.store.db.all("SELECT * FROM bot_message_upload_permits WHERE permit_key=?", [otherKey])).toHaveLength(0);
+  expect((await other(input("upload", file, chat.conversationId))).id).toBe(uploaded.id);
+  expect(await b.store.db.get("SELECT used FROM bot_message_upload_permits WHERE permit_key=?", [otherKey])).toEqual({ used: 1 });
+  // Recently retired bytes stay owned on disk; marking them does not itself
+  // authorize the permit collector to change any upload/retry state.
+  const orphan = await call(input("upload", { ...file, name: "retired.txt" }, chat.conversationId));
+  await b.store.db.run("INSERT INTO retired_attachments VALUES(?)", [orphan.id]);
+  await new HubMaintenance(b.store, path.join(root, "b")).collectOrphans(0);
+  expect(await b.store.db.all("SELECT key FROM meta WHERE key>='bot-messages:upload:' AND key<'bot-messages:upload;'")).toHaveLength(3);
+});
+
+it("rejects ungranted callers, tampered/expired passports and removed network hosts", async () => {
+  await expect(source.local(input("list"), "target", guard, true)).rejects.toThrow("authorized_or_revoked");
+  const body = Buffer.from("{}"), passport: BotPassport = { v: 1, sourceKey: a.auth.publicKey, targetKey: b.auth.publicKey, source: { hostId: messageHostId(a.auth.publicKey), hostName: "Mac", botId: "source", botName: "Source", hops: 1, requestId: "test" }, targetBot: "target", method: "POST", path: "/api/bot-messages/conversations", digest: createHash("sha256").update(body).digest("hex"), expiresAt: Date.now() - 31_000, nonce: "nonce" };
+  await expect(b.botMessages.receive({ passport, signature: a.auth.signBotPassport(passport) }, "POST", passport.path, body)).rejects.toThrow("passport_expired");
+  // The physical Windows host is ~20 seconds ahead of the Mac. Accept that
+  // bounded skew in either direction, but not arbitrarily long-lived tokens.
+  passport.expiresAt = Date.now() + 80_000;
+  await expect(b.botMessages.receive({ passport, signature: a.auth.signBotPassport(passport) }, "POST", passport.path, body)).resolves.toMatchObject({ botId: "target" });
+  passport.expiresAt = Date.now() - 20_000;
+  await expect(b.botMessages.receive({ passport, signature: a.auth.signBotPassport(passport) }, "POST", passport.path, body)).resolves.toMatchObject({ botId: "target" });
+  passport.expiresAt = Date.now() + 91_000;
+  await expect(b.botMessages.receive({ passport, signature: a.auth.signBotPassport(passport) }, "POST", passport.path, body)).rejects.toThrow("passport_expired");
+  passport.expiresAt = Date.now() + 30_000;
+  await expect(b.botMessages.receive({ passport, signature: b.auth.signBotPassport(passport) }, "POST", passport.path, body)).rejects.toThrow("signature_invalid");
+  const row = await b.store.db.get<{ value: string }>("SELECT value FROM meta WHERE key='private-network:v1'"); const state = JSON.parse(row!.value); state.revokedHosts.push(`${state.membership.manifest.id}:${a.auth.publicKey}`); await b.store.db.run("UPDATE meta SET value=? WHERE key='private-network:v1'", [JSON.stringify(state)]);
+  await expect(call(input("list"))).rejects.toThrow("peer_revoked");
+});
+
+it("rechecks the source turn before admitting a local send after an awaited handoff", async () => {
+  await a.botMessages.grant({ sourceHost: "Mac", sourceBot: "source", targetBot: "target" }, guard);
+  const destination: any = await a.botMessages.local({ ...input("resolve"), host: "Mac" }, "source", guard, true);
+  const origin = await a.store.createConversation("owner", ["source"], "Origin", "source-admission");
+  const context = await a.store.sendMessage("owner", { conversationId: origin.id, clientMsgId: "active", text: "Delegate", attachments: [] });
+  await a.store.db.run("UPDATE deliveries SET dispatched=1 WHERE message_id=?", [context.message.id]);
+  const original = a.store.sendMessage.bind(a.store);
+  vi.spyOn(a.store, "sendMessage").mockImplementationOnce(async (...args) => {
+    // The source was active at API entry, but finishes before target admission.
+    await a.store.acknowledgeDelivery("source", context.message.id);
+    return original(...args);
+  });
+  await expect(a.botMessages.local({ ...input("send", { text: "Late report", attachments: [] }, destination.conversationId), host: "Mac", contextMessage: context.message.id }, "source", guard)).rejects.toThrow("bot_message_context_not_active");
+  expect(await a.store.pendingForBot("target")).toHaveLength(0);
+  expect(await a.store.db.all("SELECT id FROM messages WHERE conversation_id=?", [destination.conversationId])).toHaveLength(0);
+});
+
+it("rechecks the source turn at the final outbound boundary without exchanging or retrying", async () => {
+  const destination = await target();
+  const origin = await a.store.createConversation("owner", ["source"], "Origin", "outbound-admission");
+  const context = await a.store.sendMessage("owner", { conversationId: origin.id, clientMsgId: "active", text: "Delegate", attachments: [] });
+  await a.store.db.run("UPDATE deliveries SET dispatched=1 WHERE message_id=?", [context.message.id]);
+  let prepared = false;
+  const sign = a.auth.signBotPassport.bind(a.auth);
+  vi.spyOn(a.auth, "signBotPassport").mockImplementation(passport => { prepared = true; return sign(passport); });
+  const exchange = vi.spyOn(source, "exchange");
+  const finishAfterPreparation = async () => {
+    if (prepared) await a.store.db.run("UPDATE deliveries SET status='accepted' WHERE message_id=?", [context.message.id]);
+  };
+  await expect(source.local({ ...input("send", { text: "Late report", attachments: [] }, destination.conversationId), contextMessage: context.message.id }, "source", finishAfterPreparation)).rejects.toThrow("bot_message_context_not_active");
+  expect(exchange).not.toHaveBeenCalled();
+  expect(await b.store.pendingForBot("target")).toHaveLength(0);
+});
+
+it.each([false, true])("preserves an accepted send receipt when the source ends after admission (remote=%s)", async remote => {
+  await a.botMessages.grant({ sourceHost: "Mac", sourceBot: "source", targetBot: "target" }, guard);
+  const endpoint = remote ? source : a.botMessages, receiver = remote ? b : a;
+  const host = remote ? "Windows" : "Mac";
+  const destination: any = await endpoint.local({ ...input("resolve"), host }, "source", guard, true);
+  const origin = await a.store.createConversation("owner", ["source"], "Origin", "accepted-admission");
+  const context = await a.store.sendMessage("owner", { conversationId: origin.id, clientMsgId: "active", text: "Delegate", attachments: [] });
+  await a.store.db.run("UPDATE deliveries SET dispatched=1 WHERE message_id=?", [context.message.id]);
+  const receive = receiver.botMessages.receive.bind(receiver.botMessages);
+  vi.spyOn(receiver.botMessages, "receive").mockImplementationOnce(async (...args) => {
+    const result = await receive(...args);
+    await a.store.acknowledgeDelivery("source", context.message.id);
+    return result;
+  });
+  const receipt: any = await endpoint.local({ ...input("send", { text: "Accepted task", attachments: [] }, destination.conversationId), host, contextMessage: context.message.id }, "source", guard);
+  expect(receipt).toMatchObject({ status: "queued", duplicate: false });
+  expect(await receiver.store.pendingForBot("target")).toHaveLength(1);
+  // Result reads need no live source turn; finishing the caller cannot hide it.
+  await receiver.store.publishBotMessage("target", { conversationId: destination.conversationId, replyTo: receipt.messageId, blocks: [{ type: "text", text: "Done" }] });
+  await receiver.store.acknowledgeDelivery("target", receipt.messageId);
+  expect(await endpoint.local({ ...input("wait", { messageId: receipt.messageId }, destination.conversationId), host }, "source", guard)).toMatchObject({ status: "completed" });
+});
+
+it("does not create a local collaboration conversation after the source ends during resolve", async () => {
+  await a.botMessages.grant({ sourceHost: "Mac", sourceBot: "source", targetBot: "target" }, guard);
+  const origin = await a.store.createConversation("owner", ["source"], "Origin", "resolve-admission");
+  const context = await a.store.sendMessage("owner", { conversationId: origin.id, clientMsgId: "active", text: "Delegate", attachments: [] });
+  await a.store.db.run("UPDATE deliveries SET dispatched=1 WHERE message_id=?", [context.message.id]);
+  const create = a.store.createConversation.bind(a.store);
+  vi.spyOn(a.store, "createConversation").mockImplementationOnce(async (...args) => {
+    await a.store.acknowledgeDelivery("source", context.message.id);
+    return create(...args);
+  });
+  await expect(a.botMessages.local({ ...input("resolve"), host: "Mac", contextMessage: context.message.id }, "source", guard)).rejects.toThrow("bot_message_context_not_active");
+  expect(await a.store.db.all("SELECT id FROM conversations WHERE client_action_id LIKE 'bm_%'")).toHaveLength(0);
+});
+
+it.each(["chunk", "complete"] as const)("preserves an accepted %s receipt if the source ends or the chat archives after the write", async operation => {
+  await a.botMessages.grant({ sourceHost: "Mac", sourceBot: "source", targetBot: "target" }, guard);
+  const destination: any = await a.botMessages.local({ ...input("resolve"), host: "Mac" }, "source", guard, true);
+  const origin = await a.store.createConversation("owner", ["source"], "Origin", "upload-receipt");
+  const context = await a.store.sendMessage("owner", { conversationId: origin.id, clientMsgId: "active", text: "Delegate", attachments: [] });
+  await a.store.db.run("UPDATE deliveries SET dispatched=1 WHERE message_id=?", [context.message.id]);
+  const op = (kind: BotLocalRequest["operation"], data: Record<string, unknown>) => a.botMessages.local({ ...input(kind, data, destination.conversationId), host: "Mac", contextMessage: context.message.id }, "source", guard) as Promise<any>;
+  const bytes = Buffer.from("Receipt");
+  const upload = await op("upload", { name: "receipt.txt", mime: "text/plain", size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") });
+  const chunk = { uploadId: upload.id, index: 0, bytes: bytes.toString("base64") };
+  const finish = async () => { await a.store.acknowledgeDelivery("source", context.message.id); await a.store.updateConversation("owner", destination.conversationId, { archived: true }); };
+  if (operation === "complete") {
+    await op("chunk", chunk);
+    const original = a.attachments.complete.bind(a.attachments);
+    vi.spyOn(a.attachments, "complete").mockImplementationOnce(async (...args) => { const result = await original(...args); await finish(); return result; });
+    expect(await op("complete", { uploadId: upload.id })).toMatchObject({ id: upload.id });
+    expect(await a.store.db.get("SELECT complete FROM attachments WHERE id=?", [upload.id])).toEqual({ complete: 1 });
+  } else {
+    const original = a.attachments.putChunk.bind(a.attachments);
+    vi.spyOn(a.attachments, "putChunk").mockImplementationOnce(async (...args) => { await original(...args); await finish(); });
+    expect(await op("chunk", chunk)).toMatchObject({ ok: true });
+    expect(await a.store.db.all("SELECT chunk_index FROM upload_chunks WHERE attachment_id=?", [upload.id])).toEqual([{ chunk_index: 0 }]);
+  }
+  await expect(op("send", { text: "Late task", attachments: [upload.id] })).rejects.toThrow("bot_message_context_not_active");
+  expect(await a.store.pendingForBot("target")).toHaveLength(0);
+});
+
+it("derives hops from the active source message, rejects missing context, and persists rate limits", async () => {
+  const chat = await target();
+  await expect(source.local(input("send", { text: "Task", attachments: [] }, chat.conversationId), "source", guard)).rejects.toThrow("context_required");
+  const own = await a.store.createConversation("owner", ["source"], "Source", "source_context");
+  const incoming = await a.store.sendMessage("owner", { conversationId: own.id, clientMsgId: "hop3", text: "Third hop", attachments: [], botSource: { hostId: messageHostId(b.auth.publicKey), hostName: "Windows", botId: "target", botName: "Target", hops: 3, requestId: "hop3" } });
+  await a.store.db.run("UPDATE deliveries SET dispatched=1 WHERE message_id=?", [incoming.message.id]);
+  await expect(source.local({ ...input("send", { text: "Loop", attachments: [] }, chat.conversationId), contextMessage: incoming.message.id }, "source", guard)).rejects.toThrow("hop_limit");
+  for (let i = 0; i < 10; i++) await send(chat.conversationId, `Task ${i}`);
+  await expect(send(chat.conversationId)).rejects.toThrow("rate_limit");
+  expect(await b.store.db.all("SELECT * FROM deliveries")).toHaveLength(10);
+});
+
+it("supports two Bots on one standalone host using the same queue and passport validation", async () => {
+  await a.store.db.run("DELETE FROM meta WHERE key='private-network:v1'");
+  await a.botMessages.grant({ sourceHost: "Mac", sourceBot: "source", targetBot: "target" }, guard);
+  const request = { ...input("resolve"), host: "Mac" };
+  const chat: any = await a.botMessages.local(request, "source", guard, true);
+  const receipt: any = await a.botMessages.local({ ...input("send", { text: "Local", attachments: [] }, chat.conversationId), host: "Mac" }, "source", guard, true);
+  expect(receipt.hostId).toBe(messageHostId(a.auth.publicKey)); expect(await a.store.pendingForBot("target")).toHaveLength(1);
+});
+
+it.each(["local", "cross-host"])("cancels attributed %s delegation and rejects late sends from the stopped source input", async mode => {
+  const remote = mode === "cross-host";
+  const destination = remote ? b : a;
+  let peerReachable = true;
+  const deliveredAfterStop = deferred<void>();
+  const resumeNetwork = deferred<void>();
+  if (remote) vi.spyOn(a.botMessages, "exchange").mockImplementation(async (_host, signed, body) => {
+    if (signed.passport.path === TEAMWORK_PEER_STOP_PATH && !peerReachable) throw new Error("fixture_peer_offline");
+    if (signed.passport.source.requestId === "racing_send") {
+      deliveredAfterStop.resolve();
+      await resumeNetwork.promise;
+    }
+    return b.botMessages.receive(signed, signed.passport.method, signed.passport.path, body);
+  });
+  if (!remote) await a.botMessages.grant({ sourceHost: "Mac", sourceBot: "source", targetBot: "target" }, guard);
+  const workflow = await a.teamworks.create("owner", { config: { name: "Delegation stop fixture", nodes: [{ id: "source_node", kind: "bot", hostId: "fixture_host", hostPublicKey: a.auth.publicKey, hostName: "Fixture", botId: "source", botName: "Source", x: 0, y: 0 }], edges: [] } });
+  const { run } = await a.teamworks.admitRun("owner", workflow.id, { requestId: "fixture_run" });
+  const sourceChat = await a.store.createConversation("owner", ["source"], "Source", "fixture_source");
+  const targetChat = await destination.store.createConversation("owner", ["target"], "Shared target", "fixture_shared");
+  const origin = await a.store.sendMessage("owner", { conversationId: sourceChat.id, clientMsgId: "fixture_input",
+    text: "Source fixture", attachments: [], mentions: ["source"], teamworkWork: { scopeId: run.id, sourceKey: a.auth.publicKey } });
+  await a.store.db.run("UPDATE deliveries SET dispatched=1 WHERE message_id=?", [origin.message.id]);
+
+  const stateDir = path.join(root, "target-worker");
+  await mkdir(stateDir);
+  await writeFile(path.join(stateDir, "config.json"), JSON.stringify({ engine: "codex", locale: "en" }));
+  const active = deferred<AbortSignal>();
+  const worker = await attachGateway({ botId: "target", secret: "test-".repeat(10), stateDir, engine: "codex",
+    url: destination.instanceUrl.replace("http", "ws") + "/instance", runtime: createCoreServiceRuntime(),
+    bridge: {
+      listTasks: async () => ({ supported: true, tasks: [] }),
+      handleAuthorizedMessage: async ({ abortSignal, text }) => {
+        if (!text.includes("Delegated fixture")) return { text: "Independent result" };
+        const signal = abortSignal!;
+        active.resolve(signal);
+        await new Promise<void>(resolve => {
+          if (signal.aborted) resolve();
+          else signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+        signal.throwIfAborted();
+        throw new Error("expected abort");
+      },
+    },
+  });
+  try {
+    const delegate = (requestId: string) => a.botMessages.local({
+      operation: "send", host: remote ? "Windows" : "Mac", bot: "target", requestId,
+      conversation: targetChat.id, contextMessage: origin.message.id, data: { text: "Delegated fixture" },
+    }, "source", guard) as Promise<{ messageId: string }>;
+    const accepted = await delegate("before_stop");
+    const signal = await active.promise;
+    const independent = await destination.store.sendMessage("owner", {
+      conversationId: targetChat.id, clientMsgId: "independent_target_input", text: "Independent input", attachments: [],
+    });
+    const stop = () => a.teamworkRunner.stop("owner", workflow.id, run.id, { cancellationReceipt: true });
+
+    const racing = remote ? delegate("racing_send") : undefined;
+    void racing?.catch(() => undefined);
+    if (racing) await deliveredAfterStop.promise;
+    if (remote) {
+      peerReachable = false;
+      await expect(stop()).resolves.toMatchObject({ status: "stopped", cancellation: { pending: 3 } });
+      expect(signal.aborted).toBe(false);
+      peerReachable = true;
+    }
+    await expect(stop()).resolves.toMatchObject({ status: "stopped", cancellation: { cancelled: 1 } });
+    await expect(delegate("after_stop")).rejects.toThrow("teamwork_stopped");
+    if (racing) {
+      resumeNetwork.resolve();
+      await expect(racing).rejects.toThrow("teamwork_stopped");
+    }
+    expect(signal.aborted).toBe(true);
+    expect(await destination.store.db.get("SELECT outcome_json FROM deliveries WHERE message_id=?", [accepted.messageId]))
+      .toMatchObject({ outcome_json: JSON.stringify({ outcome: "cancelled" }) });
+    await vi.waitFor(async () => {
+      const view = await destination.store.snapshot("owner", targetChat.id);
+      expect(view.messages.filter(message => message.authorType === "user").map(message => message.id))
+        .toEqual([accepted.messageId, independent.message.id]);
+      expect(view.messages.some(message => message.replyTo === independent.message.id && message.status === "complete")).toBe(true);
+    }, { timeout: 5_000 });
+  } finally {
+    resumeNetwork.resolve();
+    await worker.disconnect();
+  }
+}, 20_000);
+
+it("announces a conversation created by an incoming Bot message to App sockets already connected", async () => {
+  const existing = await b.store.createConversation("owner", ["target"], "Existing", "existing");
+  const keys = generateKeyPairSync("ed25519");
+  await bootstrapTrusted(b.auth, { deviceId: "device", name: "App", platform: "web", publicKey: keys.publicKey.export({ type: "spki", format: "der" }).toString("base64") });
+  const ws = new WebSocket(b.url.replace("http", "ws") + "/ws"), frames: any[] = [], reader = nodeFrameReader();
+  try {
+    ws.on("message", (raw: Buffer) => { const frame = reader.read(raw.toString()); if (frame) frames.push(frame); });
+    await new Promise((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
+    const next = async (type: string) => { let frame: any; await vi.waitFor(() => { const index = frames.findIndex(f => f.type === type); expect(index).toBeGreaterThanOrEqual(0); frame = frames.splice(index, 1)[0]; }); return frame; };
+    const clientNonce = randomBytes(32).toString("base64url");
+    ws.send(JSON.stringify({ v: 1, type: "hello", deviceId: "device", nonce: clientNonce, protocolVersions: [1], capabilities: ["cards.v1", CONVERSATION_SYNC_CAPABILITY], cursors: {} }));
+    const challenge = await next("challenge");
+    ws.send(JSON.stringify({ v: 1, type: "auth", signature: sign(null, deviceProof("device", challenge.nonce, clientNonce), keys.privateKey).toString("base64") }));
+    expect((await next("ready")).conversations.map((c: { id: string }) => c.id)).toEqual([existing.id]);
+    await next("sync.complete"); frames.length = 0;
+    const created = await call(input("resolve", { newConversation: "Review" }));
+    const sent = await send(created.conversationId, "Please review");
+    await vi.waitFor(() => {
+      expect(frames.some(f => f.type === "conversation.updated" && f.conversation.id === created.conversationId)).toBe(true);
+      expect(frames.some(f => f.type === "event" && f.conversationId === created.conversationId && f.payload?.id === sent.messageId)).toBe(true);
+    });
+  } finally { ws.terminate(); }
+});
+
+
+describe("cross-Bot input and active group discussions", () => {
+  // The Hub is the only scheduler of a running discussion: a delegated input
+  // must not reach a participant mid-run (in the independent first round its
+  // reply would not be sealed), exactly like a human mention.
+  const group = async (mode: "independent" | "sequential", title = "Review group") => {
+    await b.store.db.run("INSERT OR IGNORE INTO bots(id,name,secret_hash,engine) VALUES('peer','Peer',?,'codex')", [hashSecret("test-".repeat(10))]);
+    const conversation = await b.store.createConversation("owner", ["target", "peer"], title, `group-${title}`, { type: "group" });
+    const settings = await b.store.groupSettings("owner", conversation.id);
+    await b.store.updateGroup("owner", conversation.id, { title: settings.group.title, botIds: settings.group.botIds, expectedTitle: settings.group.title, expectedBotIds: settings.group.botIds,
+      policy: { mode, botOrder: settings.policy.botOrder, maxRounds: 2 }, expectedRevision: settings.revision });
+    return conversation;
+  };
+  const start = async (conversationId: string) => (await b.groupDiscussions.start("owner", conversationId, { requestId: randomUUID(), revision: (await b.store.groupSettings("owner", conversationId)).revision, text: "Pick a database" })).run;
+  const delegated = async (conversationId: string) => (await b.store.db.all("SELECT id FROM messages WHERE conversation_id=? AND bot_source_json IS NOT NULL", [conversationId])).length;
+
+  it.each(["independent", "sequential"] as const)("rejects delegated input into a %s discussion and records nothing", async mode => {
+    const chat = await group(mode), run = await start(chat.id);
+    if (mode === "independent") expect(run.stage).toBe("blind");
+    await expect(send(chat.id, "What did you answer?")).rejects.toThrow("group_discussion_active");
+    expect(await delegated(chat.id)).toBe(0);
+    expect(await b.store.db.all("SELECT 1 FROM audit_log WHERE kind='bot-message.send'")).toHaveLength(0);
+  });
+
+  it("keeps rejecting while the discussion is paused, and accepts the same request once it has ended", async () => {
+    const chat = await group("independent"), run = await start(chat.id), requestId = randomUUID();
+    const view = await b.groupDiscussions.control("owner", chat.id, run.id, { requestId: randomUUID(), revision: `r${(await b.store.db.get<{ revision: number }>("SELECT revision FROM group_discussions WHERE id=?", [run.id]))!.revision}`, action: "pause" });
+    expect(["pausing", "paused"]).toContain(view.run?.status);
+    await expect(send(chat.id, "Status?", requestId)).rejects.toThrow("group_discussion_active");
+    // A rejection rolls back the request memo: after the run is over the same
+    // request is a new, ordinary delivery rather than a conflict.
+    await b.store.db.run("UPDATE group_discussions SET status='ended' WHERE id=?", [run.id]);
+    const accepted = await send(chat.id, "Status?", requestId);
+    expect(accepted).toMatchObject({ duplicate: false, status: "queued" });
+    expect(await delegated(chat.id)).toBe(1);
+  });
+
+  it("still delivers into ordinary groups and replays an accepted request after a discussion starts", async () => {
+    const chat = await group("independent", "Ordinary"), requestId = randomUUID();
+    const first = await send(chat.id, "Before the discussion", requestId);
+    expect(first.duplicate).toBe(false);
+    await start(chat.id);
+    const replay = await send(chat.id, "Before the discussion", requestId);
+    expect(replay).toMatchObject({ duplicate: true, messageId: first.messageId });
+    const direct = await target();
+    expect((await send(direct.conversationId, "Direct task")).status).toBe("queued");
+  });
+});
+
+it.each([
+  ["local", "active"], ["remote", "active"],
+  ["local", "archived"], ["remote", "archived"], ["remote", "legacy archived"],
+  ["local", "manual archived"], ["remote", "manual archived"],
+] as const)("preserves conversation identity on %s Teamwork retries (%s original)", async (destination, original) => {
+  const hub = destination === "local" ? a : b;
+  const entry = destination === "remote"
+    ? await a.store.createConversation("owner", ["source"], "Existing entry", "existing_entry")
+    : undefined;
+  const manual = original === "manual archived"
+    ? await hub.store.createConversation("owner", ["target"], "Owner linked chat", "manual_link")
+    : undefined;
+  const targetNode = {
+    id: "target", kind: manual ? "conversation" : "bot", hostId: destination, hostName: "Host", hostPublicKey: hub.auth.publicKey,
+    botId: "target", botName: "Target", x: 0, y: 0,
+    ...(manual ? { conversationId: manual.id, conversationTitle: manual.title } : {}),
+  };
+  const { id } = await a.teamworks.create("owner", { config: {
+    name: "Saved review",
+    nodes: entry ? [
+      { ...targetNode, id: "entry", kind: "conversation", hostId: "local", hostPublicKey: a.auth.publicKey,
+        botId: "source", botName: "Source", conversationId: entry.id },
+      targetNode,
+    ] : [targetNode],
+    edges: entry ? [{ id: "review", fromNodeId: "entry", toNodeId: "target" }] : [],
+  } });
+  const create = hub.store.createConversation.bind(hub.store);
+  const lost = new Set<string>();
+  const archiveOriginal = original !== "active";
+  vi.spyOn(hub.store, "createConversation").mockImplementation(async (...args) => {
+    const conversation = await create(...args);
+    if (!conversation.archived && !lost.has(conversation.id) && lost.size < (archiveOriginal ? 2 : 1)) {
+      lost.add(conversation.id);
+      throw new Error("fixture_lost_create_receipt");
+    }
+    return conversation;
+  });
+  if (original === "legacy archived") {
+    const exchange = source.exchange.bind(source);
+    vi.spyOn(source, "exchange").mockImplementation(async (...args) => {
+      const response = await exchange(...args);
+      if (response && typeof response === "object" && "archived" in response) {
+        const { archived: _archiveState, ...legacy } = response;
+        return legacy;
+      }
+      return response;
+    });
+  }
+  let activeTask: Promise<void> | undefined;
+  const runner = new HubTeamworkRunner(a.store, a.teamworks, {
+    localPublicKey: a.auth.publicKey, pollMs: 10, botMessages: source,
+    onConversationsCreated: () => {}, onBotDispatchNeeded: () => {},
+    trackRun: task => { activeTask = task; },
+  });
+  const read = () => a.teamworks.detail("owner", id);
+  const chats = () => hub.store.db.all<{ id: string; title: string; archived: number }>("SELECT id,title,archived FROM conversations ORDER BY rowid");
+  const answered = new Set<string>();
+  async function replyTo(hub: HubServer, conversationId: string, botId: string) {
+    const find = async () => (await hub.store.db.all<{ id: string }>(
+      "SELECT m.id FROM messages m JOIN deliveries d ON d.message_id=m.id WHERE m.conversation_id=? ORDER BY m.rowid",
+      [conversationId],
+    )).find(input => !answered.has(input.id));
+    await expect.poll(find).toBeDefined();
+    const input = (await find())!;
+    answered.add(input.id);
+    await hub.store.publishBotMessage(botId, { conversationId, replyTo: input.id, blocks: [{ type: "text", text: "Reviewed" }] });
+    await hub.store.acknowledgeDelivery(botId, input.id);
+  }
+  async function start(goal: string) {
+    const run = await runner.start("owner", id, { goal });
+    if (entry) await replyTo(a, entry.id, "source");
+    return run.id;
+  }
+  try {
+    if (manual) {
+      const history = await hub.store.publishBotMessage("target", { conversationId: manual.id, blocks: [{ type: "text", text: "Linked chat history" }] });
+      await hub.store.updateConversation("owner", manual.id, { archived: true });
+      for (const goal of ["First try", "Retry"]) {
+        const runId = await start(goal);
+        await activeTask;
+        const detail = await read();
+        expect(detail.runs.find(run => run.id === runId)?.nodeStates.target).toMatchObject({ status: "failed", error: "conversation_archived" });
+        expect(detail.workflow.nodes.at(-1)?.conversationId).toBe(manual.id);
+      }
+      expect(lost.size).toBe(0);
+      expect(await chats()).toEqual([{ id: manual.id, title: manual.title, archived: 1 }]);
+      expect((await hub.store.messageForUser("owner", history.id)).blocks).toEqual(history.blocks);
+      return;
+    }
+    const first = await start("First try");
+    await activeTask;
+    expect((await read()).runs.find(run => run.id === first)?.nodeStates.target?.status).toBe("failed");
+    const [chat] = await chats();
+    expect(chat?.title).toBe("Saved review · Target");
+    const history = await hub.store.publishBotMessage("target", { conversationId: chat!.id, blocks: [{ type: "text", text: "Original history" }] });
+    await hub.store.updateConversation("owner", chat!.id, { title: "Owner rename", ...(archiveOriginal ? { archived: true } : {}) });
+    const { workflow } = await read();
+    await a.teamworks.update("owner", id, { revision: workflow.revision, config: {
+      name: "Renamed workflow", nodes: workflow.nodes, edges: workflow.edges,
+    } });
+
+    let expected = { id: chat!.id, title: "Owner rename", archived: 0 };
+    const archived: typeof expected[] = [];
+    if (archiveOriginal) {
+      const second = await start("Replacement response lost");
+      await activeTask;
+      const after = await read();
+      expect(after.runs.find(run => run.id === second)?.nodeStates.target?.status).toBe("failed");
+      expect(after.workflow.nodes.at(-1)?.conversationId).toBeUndefined();
+      const [old, replacement] = await chats();
+      expect(old).toEqual({ id: chat!.id, title: "Owner rename", archived: 1 });
+      expect(replacement).toMatchObject({ title: "Renamed workflow · Target", archived: 0 });
+      expect(lost.has(replacement!.id)).toBe(true);
+      expected = replacement!;
+      archived.push(old!);
+      if (original === "legacy archived") {
+        await hub.store.updateConversation("owner", replacement!.id, { archived: true });
+        archived.push({ ...replacement!, archived: 1 });
+      }
+    }
+    const retry = await start("Retry");
+    await expect.poll(async () => (await read()).workflow.nodes.at(-1)?.conversationId).toBeDefined();
+    if (original === "legacy archived") {
+      const [, , active] = await chats();
+      expect(active).toMatchObject({ title: "Renamed workflow · Target", archived: 0 });
+      expected = active!;
+    }
+    await replyTo(hub, expected.id, "target");
+    await activeTask;
+    const result = await read();
+    expect(result.runs.find(run => run.id === retry)?.status).toBe("completed");
+    expect(result.workflow.nodes.at(-1)).toMatchObject({ conversationId: expected.id, conversationTitle: expected.title });
+    const again = await start("Repeat after binding");
+    await replyTo(hub, expected.id, "target");
+    await activeTask;
+    expect((await read()).runs.find(run => run.id === again)?.status).toBe("completed");
+    expect(await chats()).toEqual([...archived, expected]);
+    expect((await hub.store.messageForUser("owner", history.id)).blocks).toEqual(history.blocks);
+    if (destination === "remote" && original === "archived") {
+      const usedChat = expected;
+      await hub.store.updateConversation("owner", usedChat.id, { archived: true });
+      const replaced = await start("Archive a bound automatic chat");
+      await expect.poll(async () => (await read()).workflow.nodes.at(-1)?.conversationId).not.toBe(usedChat.id);
+      const latest = (await chats()).at(-1)!;
+      expect(latest).toMatchObject({ title: usedChat.title, archived: 0 });
+      expect(latest.id).not.toBe(usedChat.id);
+      await replyTo(hub, latest.id, "target");
+      await activeTask;
+      expect((await read()).runs.find(run => run.id === replaced)?.status).toBe("completed");
+      expect(await chats()).toEqual([...archived, { ...usedChat, archived: 1 }, latest]);
+    }
+  } finally {
+    runner.close();
+    await activeTask;
+  }
+});
+
+it("runs a signed Teamwork handoff through approval and downloads the remote reply file", async () => {
+  const remoteChat = await target();
+  const localEntry = await a.store.createConversation("owner", ["source"], "Entry", "entry");
+  const localReview = await a.store.createConversation("owner", ["target"], "Review", "review");
+  const common = { kind: "conversation", hostName: "Host", botName: "Bot", x: 0, y: 0 };
+  const workflow = await a.teamworks.create("owner", {
+    config: {
+      name: "Signed Teamwork",
+      questionPolicy: "pause_branch",
+      nodes: [
+        { ...common, id: "entry", hostId: "local", hostPublicKey: a.auth.publicKey, botId: "source", conversationId: localEntry.id },
+        { ...common, id: "remote", hostId: "remote", hostPublicKey: b.auth.publicKey, botId: "target", conversationId: remoteChat.conversationId },
+        { ...common, id: "review", hostId: "local", hostPublicKey: a.auth.publicKey, botId: "target", conversationId: localReview.id },
+      ],
+      edges: [
+        { id: "out", fromNodeId: "entry", toNodeId: "remote", relation: "handoff" },
+        { id: "back", fromNodeId: "remote", toNodeId: "review", relation: "handoff" },
+      ],
+    },
+  });
+  const runner = new HubTeamworkRunner(a.store, a.teamworks, {
+    localPublicKey: a.auth.publicKey, pollMs: 15, botMessages: source, attachments: a.attachments,
+    onConversationsCreated: () => {}, onBotDispatchNeeded: () => {},
+  });
+  const findInput = (hub: HubServer, conversationId: string) => hub.store.db.get<{ id: string }>(
+    "SELECT m.id FROM messages m JOIN deliveries d ON d.message_id=m.id WHERE m.conversation_id=?",
+    [conversationId],
+  );
+  try {
+    const active = await runner.start("owner", workflow.id, {});
+    const current = async () => (await a.teamworks.detail("owner", workflow.id)).runs.find(run => run.id === active.id);
+    await expect.poll(() => findInput(a, localEntry.id)).toBeDefined();
+    const entry = (await findInput(a, localEntry.id))!;
+    await a.store.publishBotMessage("source", { conversationId: localEntry.id, replyTo: entry.id, blocks: [{ type: "text", text: "Entry answer" }] });
+    await a.store.acknowledgeDelivery("source", entry.id);
+
+    await expect.poll(() => findInput(b, remoteChat.conversationId)).toBeDefined();
+    const remote = (await findInput(b, remoteChat.conversationId))!;
+    const card = await b.store.publishBotMessage("target", {
+      conversationId: remoteChat.conversationId, replyTo: remote.id,
+      blocks: [{
+        type: "card", title: "Approval needed", elements: [{
+          type: "button", text: "Allow", actionId: "allow", value: { cctb_lark: "approval", requestId: "approval", decision: "allow_once" },
+        }],
+      }],
+    });
+    await expect.poll(async () => (await current())?.nodeStates.remote).toMatchObject({
+      status: "blocked",
+      lastInputMessageId: remote.id,
+      lastInputClientMsgId: (await b.store.messageForUser("owner", remote.id)).clientMsgId,
+      pendingApproval: { messageId: card.id, title: "Approval needed" },
+    });
+    expect(await findInput(a, localReview.id)).toBeUndefined();
+
+    const bytes = Buffer.from("Verified remote attachment");
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const file = await b.attachments.create("owner", { conversationId: remoteChat.conversationId, name: "remote.txt", mime: "text/plain", size: bytes.length, sha256 });
+    await b.attachments.putChunk("owner", file.id, 0, bytes);
+    await b.attachments.complete("owner", file.id);
+    await b.store.publishBotMessage("target", { id: card.id, conversationId: remoteChat.conversationId, blocks: [{ type: "card", elements: [] }] });
+    await b.store.publishBotMessage("target", {
+      conversationId: remoteChat.conversationId, replyTo: remote.id,
+      blocks: [{ type: "text", text: "**Team work Auto-Resolved** internal audit" }],
+    });
+    await b.store.publishBotMessage("target", {
+      conversationId: remoteChat.conversationId, replyTo: remote.id,
+      blocks: [
+        { type: "card", title: "Native run", elements: [
+          { type: "markdown", text: "Progress log should stay on the remote Host" },
+          { type: "markdown", name: RUN_FINAL_ANSWER_ELEMENT, text: "Remote answer" },
+        ], extra: { nativeRun: { version: 1, id: "remote_native_run", revision: 2, phase: "done",
+          startedAt: 1, updatedAt: 2, count: 1, completed: 1, failed: 0, truncated: false } } },
+        { type: "file", attachmentId: file.id, name: "remote.txt", mime: "text/plain", size: bytes.length },
+      ],
+    });
+    await b.store.acknowledgeDelivery("target", remote.id);
+
+    await expect.poll(() => findInput(a, localReview.id)).toBeDefined();
+    const review = (await findInput(a, localReview.id))!;
+    const delivery = await a.store.messageForUser("owner", review.id);
+    expect(delivery.blocks).toEqual(expect.arrayContaining([expect.objectContaining({ type: "text", text: expect.stringContaining("Remote answer") })]));
+    expect(JSON.stringify(delivery.blocks)).not.toContain("internal audit");
+    expect(JSON.stringify(delivery.blocks)).not.toContain("Progress log");
+    const deliveredFile = delivery.blocks.find(block => block.type === "file");
+    expect(deliveredFile).toMatchObject({ name: "remote.txt", size: bytes.length });
+    const readback = await a.attachments.download({ userId: "owner" }, deliveredFile!.attachmentId);
+    expect(await readFile(readback.path)).toEqual(bytes);
+    const remoteState = (await current())?.nodeStates.remote;
+    expect(remoteState?.status).toBe("completed");
+    expect(remoteState?.pendingApproval).toBeUndefined();
+
+    await a.store.publishBotMessage("target", { conversationId: localReview.id, replyTo: review.id, blocks: [{ type: "text", text: "Reviewed" }] });
+    await a.store.acknowledgeDelivery("target", review.id);
+    await expect.poll(async () => (await current())?.status).toBe("completed");
+  } finally {
+    runner.close();
+  }
+});
+
+describe("required attachments in headless Teamwork", () => {
+  const commonNode = { kind: "conversation", hostName: "Host", botName: "Bot", x: 0, y: 0 } as const;
+  const localNode = (id: string, botId: string, conversationId: string) =>
+    ({ ...commonNode, id, hostId: "local", hostPublicKey: a.auth.publicKey, botId, conversationId });
+  const remoteNode = (id: string, hub: HubServer, botId: string, conversationId: string) =>
+    ({ ...commonNode, id, hostId: messageHostId(hub.auth.publicKey), hostPublicKey: hub.auth.publicKey, botId, conversationId });
+
+  const findInput = (hub: HubServer, conversationId: string) => hub.store.db.get<{ id: string }>(
+    "SELECT m.id FROM messages m JOIN deliveries d ON d.message_id=m.id WHERE m.conversation_id=?",
+    [conversationId],
+  );
+
+  async function reply(hub: HubServer, conversationId: string, botId: string, count: number, loseLastBlob = false) {
+    await expect.poll(() => findInput(hub, conversationId)).toBeDefined();
+    const input = (await findInput(hub, conversationId))!;
+    const files: Array<{ type: "file"; attachmentId: string; name: string; size: number; mime: string }> = [];
+    for (let i = 0; i < count; i++) {
+      const name = `fixture-${i}.txt`;
+      const mime = "text/plain";
+      const bytes = Buffer.from(`attachment content ${i}`);
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      const { id } = await hub.attachments.create("owner", { conversationId, name, mime, size: bytes.length, sha256 });
+      await hub.attachments.putChunk("owner", id, 0, bytes);
+      await hub.attachments.complete("owner", id);
+      files.push({ type: "file", attachmentId: id, name, size: bytes.length, mime });
+    }
+    await hub.store.publishBotMessage(botId, {
+      conversationId, replyTo: input.id, blocks: [{ type: "text", text: "Review these results" }, ...files],
+    });
+    if (loseLastBlob) {
+      const missing = await hub.attachments.download({ userId: "owner" }, files.at(-1)!.attachmentId);
+      await rm(missing.path);
+    }
+    await hub.store.acknowledgeDelivery(botId, input.id);
+    return files;
+  }
+
+  async function runWith(
+    nodes: ReturnType<typeof localNode>[],
+    check: (current: () => Promise<TeamworkRun | undefined>) => Promise<void>,
+    canImport = true,
+  ) {
+    const workflow = await a.teamworks.create("owner", { config: {
+      name: "Required files",
+      nodes,
+      edges: nodes.slice(1).map((node, i) => ({ id: `edge_${i}`, fromNodeId: nodes[i]!.id, toNodeId: node.id, relation: "handoff" })),
+    } });
+    let work: Promise<void> | undefined;
+    const runner = new HubTeamworkRunner(a.store, a.teamworks, {
+      localPublicKey: a.auth.publicKey, pollMs: 10, botMessages: source,
+      attachments: canImport ? a.attachments : { download: a.attachments.download.bind(a.attachments) },
+      copyAttachment: a.attachments.copyToConversation.bind(a.attachments),
+      onConversationsCreated: () => {}, onBotDispatchNeeded: () => {}, trackRun: task => { work = task; },
+    });
+    try {
+      const run = await runner.start("owner", workflow.id, {});
+      await check(async () => (await a.teamworks.detail("owner", workflow.id)).runs.find(item => item.id === run.id));
+    } finally {
+      runner.close();
+      await work;
+    }
+  }
+
+  it.each([
+    ["local", 16],
+    ["local", 64],
+    ["remote", 9],
+    ["remote", 50],
+  ] as const)("delivers all files to a %s recipient with %i required attachments", async (destination, count) => {
+    if (destination === "remote" && count === 9) {
+      // Exercise the actual signed HTTP handler and validate its reply signature.
+      vi.spyOn(source, "exchange").mockImplementation(async (host, signed, body) => {
+        const response = await fetch(b.url + signed.passport.path, {
+          method: signed.passport.method,
+          headers: { "x-tarobot-message-passport": Buffer.from(JSON.stringify(signed)).toString("base64") },
+          body: new Uint8Array(body),
+        });
+        expect(response.status).toBe(200);
+        const { result, signature } = await response.json() as { result: unknown; signature: string };
+        expect(verify(null, Buffer.from(botReplyProof(signed.passport.nonce, result)),
+          parsePublicKey(host.publicKey), Buffer.from(signature, "base64"))).toBe(true);
+        return result;
+      });
+    }
+    const entry = await a.store.createConversation("owner", ["source"], "Entry", "required_entry");
+    const recipient = destination === "local"
+      ? { hub: a, id: (await a.store.createConversation("owner", ["target"], "Review", "required_review")).id }
+      : { hub: b, id: (await target()).conversationId as string };
+    const node = destination === "local" ? localNode : (id: string, botId: string, conversationId: string) => remoteNode(id, b, botId, conversationId);
+    await runWith([localNode("entry", "source", entry.id), node("review", "target", recipient.id)], async current => {
+      const deliveryEvents = new EventEmitter();
+      const unsubscribe = recipient.hub.store.subscribe(event => {
+        if (event.conversationId === recipient.id && event.kind === "message.created") {
+          deliveryEvents.emit("message.created");
+        }
+      });
+      const [, sent] = await Promise.all([
+        once(deliveryEvents, "message.created", { signal: AbortSignal.timeout(8_000) }),
+        reply(a, entry.id, "source", count),
+      ]).finally(unsubscribe);
+      const input = await findInput(recipient.hub, recipient.id);
+      expect(input).toBeDefined();
+      const blocks = (await recipient.hub.store.messageForUser("owner", input!.id)).blocks.filter(block => block.type === "file");
+      expect(blocks.map(block => block.name)).toEqual(sent.map(file => file.name));
+      for (const [index, block] of blocks.entries()) {
+        const file = await recipient.hub.attachments.download({ botId: "target" }, block.attachmentId);
+        expect(await readFile(file.path, "utf8")).toBe(`attachment content ${index}`);
+      }
+      await reply(recipient.hub, recipient.id, "target", 0);
+      await expect.poll(async () => (await current())?.status).toBe("completed");
+    });
+  }, 15_000);
+
+  it.each([
+    ["local limit", "teamwork_attachment_limit_exceeded"],
+    ["signed limit", "teamwork_attachment_limit_exceeded"],
+    ["missing local blob", "teamwork_attachment_download_failed"],
+    ["signed upload rejects a chunk", "teamwork_attachment_upload_failed"],
+    ["remote reply exceeds local limit", "teamwork_attachment_limit_exceeded"],
+    ["remote reply import is unavailable", "teamwork_reply_download_unavailable"],
+  ] as const)("fails a headless handoff before incomplete input reaches the recipient: %s", async (scenario, error) => {
+    const entry = await a.store.createConversation("owner", ["source"], "Entry", "failure_entry");
+    const hasRemoteReply = scenario.startsWith("remote reply");
+    const recipientOnRemote = scenario === "signed limit" || scenario === "missing local blob" || scenario === "signed upload rejects a chunk";
+    const recipient = recipientOnRemote
+      ? { hub: b, id: (await target()).conversationId as string }
+      : { hub: a, id: (await a.store.createConversation("owner", ["target"], "Review", "failure_review")).id };
+    const remoteReply = hasRemoteReply ? (await target()).conversationId as string : undefined;
+    const reviewNode = recipientOnRemote ? remoteNode("review", b, "target", recipient.id) : localNode("review", "target", recipient.id);
+    const nodes = [localNode("entry", "source", entry.id),
+      ...(remoteReply ? [remoteNode("remote", b, "target", remoteReply)] : []), reviewNode];
+    if (scenario === "signed upload rejects a chunk") {
+      vi.spyOn(b.attachments, "putChunk").mockRejectedValueOnce(new Error("fixture chunk rejected"));
+    }
+    await runWith(nodes, async current => {
+      const inputCount = scenario === "local limit" ? 65 : scenario === "signed limit" ? 51 : hasRemoteReply ? 0 : 2;
+      await reply(a, entry.id, "source", inputCount, scenario === "missing local blob");
+      if (remoteReply) await reply(b, remoteReply, "target", scenario === "remote reply exceeds local limit" ? 65 : 1);
+      await expect.poll(async () =>
+        !!await findInput(recipient.hub, recipient.id) || (await current())?.nodeStates.review?.status === "failed",
+      ).toBe(true);
+      expect(await findInput(recipient.hub, recipient.id)).toBeUndefined();
+      await expect.poll(async () => (await current())?.nodeStates.review).toMatchObject({ status: "failed", error });
+    }, scenario !== "remote reply import is unavailable");
+  }, 15_000);
+
+  it("fails an unsupported remote-to-remote attachment handoff without borrowing a local grant", async () => {
+    const third = await HubServer.start({ stateDir: path.join(root, "third") });
+    try {
+      await third.profile.update({ name: "Third", revision: 0 });
+      await third.store.db.run("INSERT INTO bots(id,name,secret_hash,engine) VALUES(?,?,?,'codex')", ["target", "Target", hashSecret("fixture-".repeat(6))]);
+      const nonce = randomBytes(32).toString("base64url");
+      const manifest = networkManifestSchema.parse({
+        v: 2, id: networkId(a.auth.publicKey, nonce), name: "Test", authorityKey: a.auth.publicKey, genesisNonce: nonce, revision: 1,
+        hosts: [a, b, third].map((hub, index) => ({ publicKey: hub.auth.publicKey, name: ["Mac", "Windows", "Third"][index]!,
+          routes: [], protocol: 2, state: "active", revoked: false })), devices: [], revokedMembers: [], blockedBindings: [],
+      });
+      const membership = { manifest, signature: a.auth.signNetworkManifest(manifest) };
+      const networkState = JSON.stringify({
+        v: 1, routes: [], membership, imported: {}, revokedMembers: [], revokedHosts: [], retiredNetworks: [], admissions: [], peers: [], proofs: [], intents: {}, lastSyncedAt: Date.now(), waiting: false,
+      });
+      for (const hub of [a, b, third]) {
+        await hub.store.db.run("INSERT INTO meta(key,value) VALUES('private-network:v1',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [networkState]);
+      }
+      await third.botMessages.grant({ sourceHost: "Mac", sourceBot: "source", targetBot: "target" }, guard);
+      const exchange = vi.spyOn(source, "exchange").mockImplementation((_host, signed, body) => {
+        const recipient = signed.passport.targetKey === third.auth.publicKey ? third : b;
+        return recipient.botMessages.receive(signed, signed.passport.method, signed.passport.path, body);
+      });
+      const entry = await a.store.createConversation("owner", ["source"], "Entry", "chain_entry");
+      const first = (await target()).conversationId as string;
+      const last = await third.store.createConversation("owner", ["target"], "Review", "chain_review");
+      await runWith([localNode("entry", "source", entry.id), remoteNode("first", b, "target", first),
+        remoteNode("review", third, "target", last.id)], async current => {
+        await reply(a, entry.id, "source", 0);
+        await reply(b, first, "target", 1);
+        await expect.poll(async () => (await current())?.nodeStates.review?.status).toBe("failed");
+        expect(await findInput(third, last.id)).toBeUndefined();
+        expect(exchange.mock.calls.some(([, signed]) => signed.passport.targetKey === third.auth.publicKey)).toBe(false);
+        expect((await current())?.nodeStates.review?.error).toBe("teamwork_remote_attachment_forwarding_unsupported");
+      });
+    } finally {
+      await third.close();
+    }
+  }, 15_000);
+});
+
+it.each([
+  ["final between polls", true, "completed"],
+  ["unchanged progress at cutoff", true, "failed"],
+  ["final behind an in-flight pending response", false, "completed"],
+  ["no progress behind an in-flight pending response", false, "failed"],
+  ["matching input still running", false, "completed"],
+  ["different input still running", true, "failed"],
+  ["temporarily unreachable queued input", false, "completed"],
+] as const)("handles a signed Teamwork reply at the inactivity cutoff: %s", async (scenario, tail, expected) => {
+  const remote = await target();
+  const local = await a.store.createConversation("owner", ["source"], "Entry", "entry");
+  const common = { kind: "conversation", hostName: "Host", botName: "Bot", x: 0, y: 0 };
+  const workflow = await a.teamworks.create("owner", {
+    config: {
+      name: "Signed inactivity",
+      nodes: [
+        { ...common, id: "entry", hostId: "local", hostPublicKey: a.auth.publicKey, botId: "source", conversationId: local.id },
+        { ...common, id: "remote", hostId: "remote", hostPublicKey: b.auth.publicKey, botId: "target", conversationId: remote.conversationId },
+      ],
+      edges: [{ id: "out", fromNodeId: "entry", toNodeId: "remote", relation: "handoff" }],
+    },
+  });
+  let work: Promise<void> | undefined;
+  const runner = new HubTeamworkRunner(a.store, a.teamworks, {
+    localPublicKey: a.auth.publicKey, pollMs: 30, botMessages: source,
+    onConversationsCreated: () => {}, onBotDispatchNeeded: () => {},
+    trackRun: task => { work = task; },
+  });
+  const findInput = (hub: HubServer, conversation: string) => hub.store.db.get<{ id: string }>(
+    "SELECT m.id FROM messages m JOIN deliveries d ON d.message_id=m.id WHERE m.conversation_id=?",
+    [conversation],
+  );
+  let now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  const realLocal = source.local.bind(source);
+  let afterPoll: ((result: unknown) => void | Promise<void>) | undefined;
+  let interruptNextRead = false;
+  const signed = vi.spyOn(source, "local").mockImplementation(async (...args) => {
+    if (interruptNextRead && (args[0] as BotLocalRequest).operation === "wait") {
+      interruptNextRead = false;
+      throw Object.assign(new Error("connection reset"), { code: "ECONNRESET" });
+    }
+    const result = await realLocal(...args);
+    if ((args[0] as BotLocalRequest).operation === "wait" && afterPoll) {
+      const action = afterPoll;
+      afterPoll = undefined;
+      await action(result);
+    }
+    return result;
+  });
+  const polls = () => signed.mock.calls.filter(([request]) => (request as BotLocalRequest).operation === "wait").length;
+  const observe = async () => {
+    const before = polls();
+    await expect.poll(polls, { interval: 10 }).toBeGreaterThan(before + 1);
+  };
+
+  const advanceAfterPoll = async (elapsed: number) => {
+    const advanced = Promise.withResolvers<void>();
+    afterPoll = () => {
+      now += elapsed;
+      advanced.resolve();
+    };
+    await advanced.promise;
+  };
+
+  let write: Promise<void> | undefined;
+  try {
+    const run = await runner.start("owner", workflow.id, {});
+    const current = async () => (await a.teamworks.detail("owner", workflow.id)).runs.find(item => item.id === run.id);
+    await expect.poll(() => findInput(a, local.id), { interval: 10 }).toBeDefined();
+    const localInput = (await findInput(a, local.id))!;
+    await a.store.publishBotMessage("source", {
+      conversationId: local.id, replyTo: localInput.id, blocks: [{ type: "text", text: "Entry answer" }],
+    });
+    await a.store.acknowledgeDelivery("source", localInput.id);
+
+    await expect.poll(() => findInput(b, remote.conversationId), { interval: 10 }).toBeDefined();
+    const remoteInput = (await findInput(b, remote.conversationId))!;
+    // The fixture drives the remote engine manually. Unchanged cards belong
+    // to an inactive turn, not an undispatched item in the real Hub queue.
+    const inputStatus = vi.spyOn(b.botMessages, "readTeamworkInputStatus").mockResolvedValue("inactive");
+    await observe();
+    for (let index = 0; tail && index < 201; index++) {
+      await b.store.publishBotMessage("target", {
+        conversationId: remote.conversationId, replyTo: remoteInput.id, blocks: [{ type: "text", text: "Earlier answer segment" }],
+      });
+    }
+
+    const publish = (text: string, status: "streaming" | "complete" = "streaming") => b.store.publishBotMessage("target", {
+      id: "stream", conversationId: remote.conversationId, replyTo: remoteInput.id,
+      blocks: [{ type: "text", text }], status,
+    });
+    for (let step = 1; step <= 4; step++) {
+      await advanceAfterPoll(4 * 60_000);
+      await publish(`Progress ${step}`);
+      await observe();
+    }
+    expect((await current())?.nodeStates.remote?.status).toBe("running");
+
+    const request = { messageId: remoteInput.id, teamworkReply: true };
+    const legacy = await call(input("wait", request, remote.conversationId));
+    expect(legacy).not.toHaveProperty("teamworkProgress");
+    if (tail) expect(legacy.text).not.toContain("Progress 4");
+    const progress = await call(input("wait", { ...request, teamworkProgress: true }, remote.conversationId));
+    expect(progress.teamworkProgress).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "stream", digest: expect.stringMatching(/^[a-f0-9]{64}$/) }),
+    ]));
+
+    if (scenario === "temporarily unreachable queued input") {
+      inputStatus.mockResolvedValueOnce("unknown").mockResolvedValue("queued");
+      interruptNextRead = true;
+      await advanceAfterPoll(15 * 60_000);
+      await expect.poll(() => inputStatus.mock.calls.length).toBe(1);
+      await advanceAfterPoll(16_000);
+      await expect.poll(() => inputStatus.mock.calls.length).toBe(2);
+      await publish("Final answer after reconnection", "complete");
+      await b.store.acknowledgeDelivery("target", remoteInput.id);
+      await expect.poll(async () => (await current())?.status).toBe("completed");
+      expect(signed.mock.calls.filter(([request]) => (request as BotLocalRequest).operation === "send")).toHaveLength(1);
+      return;
+    }
+
+    if (scenario === "matching input still running" || scenario === "different input still running") {
+      const activeMessageId = scenario === "matching input still running" ? remoteInput.id : "another_input";
+      const isRunning = inputStatus.mockImplementation(
+        async (botId, conversationId, messageId) => botId === "target" && conversationId === remote.conversationId && messageId === activeMessageId ? "running" : "inactive",
+      );
+      expect(isRunning).not.toHaveBeenCalled();
+      await advanceAfterPoll(15 * 60_000);
+      await expect.poll(() => isRunning.mock.calls.length).toBe(1);
+      expect(isRunning).toHaveBeenLastCalledWith("target", remote.conversationId, remoteInput.id);
+      if (scenario === "matching input still running") {
+        await observe();
+        for (let i = 2; i <= 10; i++) {
+          await advanceAfterPoll(15 * 60_000);
+          await expect.poll(() => isRunning.mock.calls.length).toBe(i);
+          await observe();
+        }
+        expect((await current())?.status).toBe("running");
+        await publish("Final answer after hours of silence", "complete");
+        await b.store.acknowledgeDelivery("target", remoteInput.id);
+      }
+      await expect.poll(async () => (await current())?.status).toBe(expected);
+      expect((await current())?.nodeStates.remote).toMatchObject(expected === "completed"
+        ? { fullOutput: expect.stringContaining("Final answer after hours of silence") }
+        : { error: "cross_host_reply_timeout" });
+      return;
+    }
+
+    await advanceAfterPoll(14 * 60_000);
+    await publish("Progress 4");
+    await observe();
+    if (scenario === "unchanged progress at cutoff") {
+      await advanceAfterPoll(60_000 - 1);
+      await observe();
+      expect((await current())?.status).toBe("running");
+      await advanceAfterPoll(1);
+    } else if (scenario === "final between polls") {
+      // Return one last pending read, then publish before its sleep ends.
+      // The simulated deadline advances after the reply has committed.
+      afterPoll = () => {
+        now += 60_000 - 75;
+        write = new Promise<void>(resolve => setTimeout(resolve, 5)).then(async () => {
+          await publish("Final answer", "complete");
+          await b.store.acknowledgeDelivery("target", remoteInput.id);
+          now += 75;
+        });
+      };
+    }
+    let pollsAtCutoff: number | undefined;
+    if (!tail) {
+      await advanceAfterPoll(60_000 - 1);
+      afterPoll = async result => {
+        expect(result).toMatchObject({ status: "pending" });
+        pollsAtCutoff = polls();
+        if (expected === "completed") {
+          await publish("Final answer", "complete");
+          await b.store.acknowledgeDelivery("target", remoteInput.id);
+        }
+        now++;
+      };
+    }
+    await expect.poll(async () => (await current())?.status, { interval: 10 }).toBe(expected);
+    if (expected === "failed") expect((await current())?.nodeStates.remote?.error).toBe("cross_host_reply_timeout");
+    if (!tail) {
+      expect(pollsAtCutoff).toBeDefined();
+      expect(polls()).toBe(pollsAtCutoff! + 1);
+      expect(signed.mock.calls.at(-1)?.[0]).toMatchObject({ operation: "wait", data: { waitMs: 0 } });
+      if (expected === "completed") expect((await current())?.nodeStates.remote?.fullOutput).toBe("Final answer");
+    }
+    expect(signed.mock.calls.filter(([request]) => (request as BotLocalRequest).operation === "send")).toHaveLength(1);
+  } finally {
+    runner.close();
+    await write;
+    await work;
+    clock.mockRestore();
+  }
+});
+
+it("does not borrow a granted source Bot when a Teamwork entry is remote", async () => {
+  const remoteChat = await target();
+  const workflow = await a.teamworks.create("owner", {
+    config: {
+      name: "Remote entry",
+      nodes: [{
+        kind: "conversation", id: "remote", hostId: "remote", hostPublicKey: b.auth.publicKey, hostName: "Windows",
+        botId: "target", botName: "Target", conversationId: remoteChat.conversationId, x: 0, y: 0,
+      }],
+      edges: [],
+    },
+  });
+  const runner = new HubTeamworkRunner(a.store, a.teamworks, {
+    localPublicKey: a.auth.publicKey, botMessages: source,
+    onConversationsCreated: () => {}, onBotDispatchNeeded: () => {},
+  });
+  try {
+    await runner.start("owner", workflow.id, {});
+    await expect.poll(async () => (await a.teamworks.detail("owner", workflow.id)).runs[0]).toMatchObject({
+      status: "failed", nodeStates: { remote: { status: "failed", error: "cross_host_source_bot_required" } },
+    });
+    expect(await b.store.db.all("SELECT message_id FROM deliveries")).toEqual([]);
+  } finally {
+    runner.close();
+  }
+});
+
+it("refuses to sign a remote Teamwork merge containing output from different local Bots", async () => {
+  const remoteChat = await target();
+  await b.botMessages.grant({ sourceHost: "Mac", sourceBot: "target", targetBot: "target" }, guard);
+  const local = await Promise.all(["source", "target"].map(bot => a.store.createConversation("owner", [bot], bot, `merge_${bot}`)));
+  const common = { kind: "conversation", hostName: "Host", botName: "Bot", x: 0, y: 0 };
+  const workflow = await a.teamworks.create("owner", {
+    config: {
+      name: "Mixed source merge",
+      nodes: [
+        ...local.map((conversation, index) => ({
+          ...common, id: `branch_${index}`, hostId: "a", hostPublicKey: a.auth.publicKey,
+          botId: index === 0 ? "source" : "target", conversationId: conversation.id,
+        })),
+        { ...common, id: "remote", hostId: "b", hostPublicKey: b.auth.publicKey, botId: "target", conversationId: remoteChat.conversationId },
+      ],
+      edges: local.map((_conversation, index) => ({ id: `merge_${index}`, fromNodeId: `branch_${index}`, toNodeId: "remote", relation: "merge" })),
+    },
+  });
+  const runner = new HubTeamworkRunner(a.store, a.teamworks, {
+    localPublicKey: a.auth.publicKey, pollMs: 15, botMessages: source,
+    onConversationsCreated: () => {}, onBotDispatchNeeded: () => {},
+  });
+  try {
+    await runner.start("owner", workflow.id, {});
+    const sent = () => a.store.db.all<{ messageId: string; botId: string; conversationId: string }>(
+      "SELECT d.message_id AS messageId,d.bot_id AS botId,m.conversation_id AS conversationId FROM deliveries d JOIN messages m ON m.id=d.message_id",
+    );
+    await expect.poll(async () => (await sent()).length).toBe(2);
+    for (const item of await sent()) {
+      await a.store.publishBotMessage(item.botId, {
+        conversationId: item.conversationId, replyTo: item.messageId, blocks: [{ type: "text", text: `Reply from ${item.botId}` }],
+      });
+      await a.store.acknowledgeDelivery(item.botId, item.messageId);
+    }
+    await expect.poll(async () => (await a.teamworks.detail("owner", workflow.id)).runs[0]).toMatchObject({
+      status: "failed", nodeStates: { remote: { status: "failed", error: "cross_host_source_bot_required" } },
+    });
+    expect(await b.store.db.all("SELECT message_id FROM deliveries")).toEqual([]);
+  } finally {
+    runner.close();
+  }
+});
+
+it("preserves the delegated turn outcome when Teamwork asks for a reply", async () => {
+  const chat = await target();
+  const sent = await send(chat.conversationId);
+  await b.store.publishBotMessage("target", {
+    conversationId: chat.conversationId, replyTo: sent.messageId,
+    blocks: [{ type: "text", text: "Draft before timeout" }],
+  });
+  await b.store.acknowledgeDelivery("target", sent.messageId, { outcome: "runtime_limit", limitMinutes: 1 });
+  const request = { messageId: sent.messageId };
+  const legacy = await call(input("wait", request, chat.conversationId));
+  const teamwork = await call(input("wait", { ...request, teamworkReply: true }, chat.conversationId));
+  expect(legacy).toMatchObject({ status: "completed", turnOutcome: "runtime_limit", limitMinutes: 1, replyReceived: true });
+  expect(teamwork).toEqual({ ...legacy, teamworkFailed: true });
+});
+
+it("long-polls signed Bot replies without blocking publication or multiplying audit rows", async () => {
+  const chat = await target();
+  const sent = await send(chat.conversationId);
+  const wait = call(input("wait", { messageId: sent.messageId, waitMs: 1_000 }, chat.conversationId));
+  await new Promise(resolve => setTimeout(resolve, 100));
+  await b.store.publishBotMessage("target", {
+    conversationId: chat.conversationId, replyTo: sent.messageId, blocks: [{ type: "text", text: "Finished during wait" }],
+  });
+  await b.store.acknowledgeDelivery("target", sent.messageId);
+  await expect(wait).resolves.toMatchObject({ status: "completed", text: "Finished during wait" });
+  expect(await b.store.db.all("SELECT 1 FROM audit_log WHERE kind='bot-message.wait'")).toHaveLength(1);
+});

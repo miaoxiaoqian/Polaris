@@ -1,0 +1,338 @@
+import { describe, expect, it, vi } from "vitest";
+import { createElectronUpdateBackend, ELECTRON_UPDATE_EVENT } from "./electron-update-backend.js";
+import { UpdateController, type UpdateEvent } from "./update-controller.js";
+
+function fakeBridge() {
+  const calls: [string, Record<string, unknown> | undefined][] = [];
+  const listeners = new Map<string, Set<(payload: unknown) => void>>();
+  let installed!: () => void;
+  const bridge = {
+    calls, listeners,
+    emit(payload: unknown) { for (const listener of listeners.get(ELECTRON_UPDATE_EVENT) ?? []) listener(payload); },
+    finishInstall: () => installed(),
+    invoke: async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
+      calls.push([command, args]);
+      if (command === "github_update_info") return { configured: true, version: "1.2.3", provider: "github", authenticated: true, login: "lab-user" } as T;
+      if (command === "github_update_check") return { offerId: "offer-1", version: "1.2.4", body: "Notes" } as T;
+      if (command === "github_update_install") return new Promise<T>(resolve => { installed = () => resolve(null as T); });
+      return null as T;
+    },
+    on(event: string, receive: (payload: unknown) => void) {
+      const set = listeners.get(event) ?? new Set(); set.add(receive); listeners.set(event, set);
+      return () => { set.delete(receive); };
+    },
+  };
+  return bridge;
+}
+
+describe("Electron update backend", () => {
+  it("drives the shared controller with opaque offers and only this offer's progress", async () => {
+    const bridge = fakeBridge();
+    const controller = new UpdateController(createElectronUpdateBackend(() => bridge as never));
+    await controller.check();
+    expect(controller.state).toMatchObject({ phase: "available", provider: "github", nextVersion: "1.2.4", notes: "Notes" });
+    const install = controller.install();
+    await Promise.resolve(); await Promise.resolve();
+    const send = (event: UpdateEvent, offerId = "offer-1") => bridge.emit({ offerId, event });
+    send({ event: "Started", data: { contentLength: 100 } });
+    send({ event: "Progress", data: { chunkLength: 40 } });
+    send({ event: "Progress", data: { chunkLength: 99 } }, "offer-2");
+    bridge.emit({ offerId: "offer-1", event: { event: "Unknown" } });
+    expect(controller.state).toMatchObject({ phase: "installing", installStage: "downloading", bytes: 40, total: 100 });
+    send({ event: "WaitingForHost" });
+    expect(controller.state.installStage).toBe("waiting");
+    send({ event: "Installing" }); send({ event: "RestartingHost" }); send({ event: "Finished" });
+    bridge.finishInstall();
+    await install;
+    expect(controller.state.phase).toBe("installed");
+    expect(bridge.listeners.get(ELECTRON_UPDATE_EVENT)?.size).toBe(0);
+    expect(bridge.calls.map(([command]) => command)).toEqual(["github_update_info", "github_update_check", "github_update_install", "github_update_close"]);
+    expect(bridge.calls[2][1]).toEqual({ offerId: "offer-1" });
+    await controller.restart();
+    expect(bridge.calls.at(-1)?.[0]).toBe("restart_client");
+  });
+
+  it("unsubscribes when the native install fails", async () => {
+    const bridge = fakeBridge();
+    bridge.invoke = (async (command: string) => {
+      if (command === "github_update_check") return { offerId: "offer-1", version: "1.2.4" };
+      if (command === "github_update_install") throw new Error("github_update_signature");
+      return { configured: true, version: "1.2.3", provider: "github", authenticated: true };
+    }) as typeof bridge.invoke;
+    const controller = new UpdateController(createElectronUpdateBackend(() => bridge as never));
+    await controller.check();
+    await controller.install();
+    expect(controller.state).toMatchObject({ phase: "error", error: "github_update_signature" });
+    expect(bridge.listeners.get(ELECTRON_UPDATE_EVENT)?.size).toBe(0);
+  });
+
+  it("downloads in the background to ready, supports Later, preserves staged update across expired login and installs on confirmation", async () => {
+    const calls: [string, Record<string, unknown> | undefined][] = [];
+    const listeners = new Map<string, Set<(payload: unknown) => void>>();
+    let finishDownload!: () => void;
+    let finishInstall!: () => void;
+    let authenticated = true;
+    let staged = false;
+    const bridge = {
+      emit(payload: unknown) { for (const listener of listeners.get(ELECTRON_UPDATE_EVENT) ?? []) listener(payload); },
+      invoke: async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
+        calls.push([command, args]);
+        if (command === "github_update_info") {
+          return {
+            configured: true, version: "1.2.3", provider: "github", authenticated, login: authenticated ? "lab-user" : undefined,
+            ...(staged ? { staged: { offerId: "offer-1", version: "1.2.4", body: "Notes", staged: true } } : {}),
+          } as T;
+        }
+        if (command === "github_update_check") return { offerId: "offer-1", version: "1.2.4", body: "Notes", ...(staged ? { staged: true } : {}) } as T;
+        if (command === "github_update_download") return new Promise<T>(resolve => { finishDownload = () => { staged = true; resolve({ offerId: "offer-1", version: "1.2.4", staged: true } as T); }; });
+        if (command === "github_update_install") return new Promise<T>(resolve => { finishInstall = () => resolve(null as T); });
+        return null as T;
+      },
+      on(event: string, receive: (payload: unknown) => void) {
+        const set = listeners.get(event) ?? new Set(); set.add(receive); listeners.set(event, set);
+        return () => { set.delete(receive); };
+      },
+    };
+    const controller = new UpdateController(createElectronUpdateBackend(() => bridge as never));
+    await controller.check();
+    expect(controller.state).toMatchObject({ phase: "available", canBackgroundDownload: true, nextVersion: "1.2.4" });
+
+    const dl = controller.download();
+    await Promise.resolve(); await Promise.resolve();
+    bridge.emit({ offerId: "offer-1", event: { event: "Started", data: { contentLength: 200 } } });
+    bridge.emit({ offerId: "offer-1", event: { event: "Progress", data: { chunkLength: 100 } } });
+    expect(controller.state).toMatchObject({ phase: "downloading", bytes: 100, total: 200 });
+    finishDownload();
+    await dl;
+    expect(controller.state).toMatchObject({ phase: "ready", nextVersion: "1.2.4", readyPromptVisible: true });
+    expect(listeners.get(ELECTRON_UPDATE_EVENT)?.size).toBe(0);
+
+    // "Later" hides the prompt while keeping the update ready in Settings.
+    controller.dismissReadyPrompt();
+    expect(controller.state).toMatchObject({ phase: "ready", readyPromptVisible: false });
+
+    // Private GitHub login expires; checking again keeps the verified staged update ready without re-downloading.
+    authenticated = false;
+    await controller.check();
+    expect(controller.state).toMatchObject({ phase: "ready", authenticated: false, nextVersion: "1.2.4", readyPromptVisible: false });
+
+    // Explicit "Restart to update now" triggers github_update_install.
+    const install = controller.install();
+    await Promise.resolve(); await Promise.resolve();
+    bridge.emit({ offerId: "offer-1", event: { event: "WaitingForHost" } });
+    expect(controller.state).toMatchObject({ phase: "installing", installStage: "waiting" });
+    finishInstall();
+    await install;
+    expect(controller.state.phase).toBe("installed");
+    expect(calls.map(([command]) => command)).toEqual([
+      "github_update_info", "github_update_check", "github_update_download",
+      "github_update_info", "github_update_install", "github_update_close",
+    ]);
+  });
+
+  it("cancelling WaitingForHost on a staged install keeps the update ready to retry without re-downloading", async () => {
+    let rejectInstall!: (error: Error) => void;
+    let closeCalls = 0;
+    const bridge = {
+      invoke: async <T,>(command: string): Promise<T> => {
+        if (command === "github_update_info") return { configured: true, version: "1.2.3", provider: "github", authenticated: true, staged: { offerId: "offer-1", version: "1.2.4", staged: true } } as T;
+        if (command === "github_update_check") return { offerId: "offer-1", version: "1.2.4", staged: true } as T;
+        if (command === "github_update_install") return new Promise<T>((_resolve, reject) => { rejectInstall = reject; });
+        if (command === "github_update_close") { closeCalls++; rejectInstall?.(new Error("github_update_cancelled")); return null as T; }
+        return null as T;
+      },
+      on: () => () => undefined,
+    };
+    const controller = new UpdateController(createElectronUpdateBackend(() => bridge as never));
+    await controller.check();
+    expect(controller.state).toMatchObject({ phase: "ready", readyPromptVisible: false });
+    const pending = controller.install();
+    await Promise.resolve(); await Promise.resolve();
+    await controller.cancelInstall();
+    await pending;
+    expect(closeCalls).toBe(1);
+    expect(controller.state).toMatchObject({ phase: "ready", error: "github_update_cancelled", nextVersion: "1.2.4" });
+    expect(controller.state.actionErrorId).toBeUndefined();
+  });
+
+  it("increments actionErrorId on immediate staged install failures (design_not_saved -> retryable, redownload_required -> error)", async () => {
+    let installError = "design_not_saved";
+    const bridge = {
+      invoke: async <T,>(command: string): Promise<T> => {
+        if (command === "github_update_info") return { configured: true, version: "1.2.3", provider: "github", authenticated: true, staged: { offerId: "offer-1", version: "1.2.4", staged: true } } as T;
+        if (command === "github_update_check") return { offerId: "offer-1", version: "1.2.4", staged: true } as T;
+        if (command === "github_update_install") throw new Error(installError);
+        return null as T;
+      },
+      on: () => () => undefined,
+    };
+    const controller = new UpdateController(createElectronUpdateBackend(() => bridge as never));
+    await controller.check();
+    await controller.install();
+    expect(controller.state).toMatchObject({ phase: "ready", error: "design_not_saved", actionErrorId: 1 });
+    installError = "github_update_redownload_required";
+    await controller.install();
+    expect(controller.state).toMatchObject({ phase: "error", error: "github_update_redownload_required", actionErrorId: 2 });
+  });
+
+  it("handles Linux notice-only updates with a release link and never invokes download or install", async () => {
+    const calls: string[] = [];
+    const bridge = {
+      invoke: async <T,>(command: string) => {
+        calls.push(command);
+        if (command === "github_update_info") {
+          return {
+            configured: true,
+            version: "1.9.0",
+            provider: "linux-notice",
+            authenticated: false,
+            public: true,
+            noticeOnly: true,
+            releaseUrl: "https://github.com/cloveric/tarobird/releases/latest",
+          } as T;
+        }
+        if (command === "github_update_check") {
+          return {
+            offerId: "linux-1-10-0",
+            version: "1.10.0",
+            body: "Release notes",
+            noticeOnly: true,
+            releaseUrl: "https://github.com/cloveric/tarobird/releases/tag/v1.10.0",
+          } as T;
+        }
+        throw new Error(`unexpected command: ${command}`);
+      },
+      on: () => () => {},
+    };
+    const controller = new UpdateController(createElectronUpdateBackend(() => bridge as never));
+    await controller.check();
+    expect(controller.state).toMatchObject({
+      phase: "available",
+      provider: "linux-notice",
+      noticeOnly: true,
+      nextVersion: "1.10.0",
+      notes: "Release notes",
+      releaseUrl: "https://github.com/cloveric/tarobird/releases/tag/v1.10.0",
+      canBackgroundDownload: false,
+      noticePromptVisible: true,
+    });
+    // Calling download/install is a safe no-op for notice-only offers.
+    await controller.download();
+    await controller.install();
+    expect(calls).toEqual(["github_update_info", "github_update_check"]);
+
+    controller.dismissNoticePrompt();
+    expect(controller.state.noticePromptVisible).toBe(false);
+  });
+
+  it("preserves disabledByPolicy for distro packages with update checks disabled", async () => {
+    const calls: string[] = [];
+    const bridge = {
+      invoke: async <T,>(command: string) => {
+        calls.push(command);
+        if (command === "github_update_info") {
+          return {
+            configured: false,
+            version: "1.9.0",
+            provider: "linux-notice",
+            authenticated: false,
+            public: true,
+            noticeOnly: true,
+            disabledByPolicy: true,
+          } as T;
+        }
+        throw new Error(`must not call ${command}`);
+      },
+      on: () => () => {},
+    };
+    const controller = new UpdateController(createElectronUpdateBackend(() => bridge as never));
+    await controller.check();
+    expect(controller.state).toMatchObject({
+      phase: "disabled",
+      provider: "linux-notice",
+      disabledByPolicy: true,
+      noticeOnly: true,
+    });
+    expect(calls).toEqual(["github_update_info"]);
+  });
+
+  it("reports a Linux build without a release repository as disabled and never checks", async () => {
+    const calls: string[] = [];
+    const bridge = {
+      invoke: async <T,>(command: string) => {
+        calls.push(command);
+        if (command === "github_update_info") return { configured: false, version: "1.9.0", provider: "linux-notice", authenticated: false, noticeOnly: true, releaseRepositoryMissing: true } as T;
+        throw new Error(`must not call ${command}`);
+      },
+      on: () => () => {},
+    };
+    const controller = new UpdateController(createElectronUpdateBackend(() => bridge as never));
+    await controller.check();
+    expect(controller.state).toMatchObject({ phase: "disabled", provider: "linux-notice", releaseRepositoryMissing: true });
+    expect(controller.state.disabledByPolicy).toBeUndefined();
+    expect(calls).toEqual(["github_update_info"]);
+  });
+});
+
+describe("desktop updater contention", () => {
+  const info = { configured: true, version: "1.2.3", provider: "github", public: true } as const;
+  const busy = new Error("github_update_busy");
+
+  it("keeps one in-flight check across busy info and check calls", async () => {
+    vi.useFakeTimers();
+    try {
+      const backend = {
+        info: vi.fn().mockRejectedValueOnce(busy).mockResolvedValue(info),
+        check: vi.fn().mockRejectedValueOnce(busy).mockResolvedValue(null),
+        restart: vi.fn(),
+      };
+      const controller = new UpdateController(backend);
+      const pending = controller.check();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(controller.state.phase).toBe("checking");
+      expect(controller.check()).toBe(pending);
+      expect(controller.download()).toBe(pending);
+      expect(controller.install()).toBe(pending);
+      await vi.advanceTimersByTimeAsync(1500);
+      await pending;
+      expect(backend.info).toHaveBeenCalledTimes(2);
+      expect(backend.check).toHaveBeenCalledTimes(2);
+      expect(controller.state.phase).toBe("current");
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("bounds the wait, retains verified downloads and allows a fresh check", async () => {
+    vi.useFakeTimers();
+    try {
+      const offer = { version: "1.2.4", staged: true, close: vi.fn() };
+      const check = vi.fn().mockResolvedValueOnce(offer).mockRejectedValue(busy);
+      const controller = new UpdateController({ info: async () => info, check, restart: vi.fn() });
+      await controller.check();
+      const pending = controller.check();
+      await vi.advanceTimersByTimeAsync(5000);
+      await pending;
+      expect(check).toHaveBeenCalledTimes(5);
+      expect(controller.state).toMatchObject({ phase: "ready", nextVersion: "1.2.4", error: "github_update_busy" });
+      check.mockResolvedValueOnce(offer);
+      await controller.check();
+      expect(controller.state.error).toBeUndefined();
+      expect(offer.close).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(["download", "install"] as const)("does not replay or cancel a busy %s", async action => {
+    const offer = {
+      version: "1.2.4", staged: action === "install", close: vi.fn(),
+      download: vi.fn().mockRejectedValue(busy), downloadAndInstall: vi.fn().mockRejectedValue(busy),
+    };
+    const check = vi.fn().mockResolvedValueOnce(offer).mockResolvedValue({ ...offer, staged: true });
+    const controller = new UpdateController({ info: async () => info, check, restart: vi.fn() }, true);
+    await controller.check();
+    await controller[action]();
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(controller.state).toMatchObject({ phase: "ready", nextVersion: "1.2.4", readyPromptVisible: true });
+    expect(offer.close).not.toHaveBeenCalled();
+    expect(offer.download).toHaveBeenCalledTimes(action === "download" ? 1 : 0);
+    expect(offer.downloadAndInstall).toHaveBeenCalledTimes(action === "install" ? 1 : 0);
+  });
+});

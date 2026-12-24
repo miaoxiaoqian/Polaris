@@ -1,0 +1,79 @@
+{
+  "sourceRevision": "b525a1cb223bb2102dc1bcc887d391bcceb7a5cf",
+  "sourceDirty": true,
+  "clientEntry": {
+    "file": "assets/index-CuRT6J6o.js",
+    "sha256": "f32d26ceb2664fe89a4a8549d68c0cbd2f3097813f4178526ede3ef56d556bfc",
+    "indexSha256": "76493cd748df89f9c6b2704c9ec67dd614ea8d006643850b177b32bf67d92313"
+  },
+  "captured": "2026-12-18T10:33:08.656Z",
+  "source": "Real Plugin Marketplace (Discover) on one disposable Host with fictional names. The signed official catalog was refreshed and Weather, Calculator and Drawing Board were installed through Verify & install; no model execution.",
+  "images": [
+    {
+      "file": "plugins-zh.png",
+      "locale": "zh",
+      "viewport": {
+        "width": 1280,
+        "height": 960
+      },
+      "scale": 2,
+      "kind": "real-plugin-marketplace",
+      "officialCatalog": true,
+      "installed": [
+        "cloveric.weather",
+        "tarobird.calculator",
+        "tarobird.drawing-board"
+      ],
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "sha256": "58ff0bfdcc8bbbd8e99df519b4f3b96046b626953965628aa6c9dd1d5e8e65e5"
+    },
+    {
+      "file": "plugins-en.png",
+      "locale": "en",
+      "viewport": {
+        "width": 1280,
+        "height": 960
+      },
+      "scale": 2,
+      "kind": "real-plugin-marketplace",
+      "officialCatalog": true,
+      "installed": [
+        "cloveric.weather",
+        "tarobird.calculator",
+        "tarobird.drawing-board"
+      ],
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "sha256": "45015ea5cb9339a56b880287f5ebc7e283da3fc058f387a71703ef468b698209"
+    },
+    {
+      "file": "plugins-ja.png",
+      "locale": "ja",
+      "viewport": {
+        "width": 1280,
+        "height": 960
+      },
+      "scale": 2,
+      "kind": "real-plugin-marketplace",
+      "officialCatalog": true,
+      "installed": [
+        "cloveric.weather",
+        "tarobird.calculator",
+        "tarobird.drawing-board"
+      ],
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "sha256": "e0040f6b93e38d562fbe2183bce0e9f409384f2422baf66398ceb63c1381762b"
+    }
+  ]
+}

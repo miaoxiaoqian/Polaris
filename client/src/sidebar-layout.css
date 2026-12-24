@@ -1,0 +1,98 @@
+.sidebar-layout-switch{display:flex;flex:none;gap:2px;margin:6px 2px 4px;padding:3px;background:var(--surface-alt);border-radius:var(--radius)}
+.sidebar-layout-switch>button{flex:1;min-width:0;min-height:28px;padding:4px 6px;gap:6px;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--muted);font-size:12px;white-space:nowrap;transition:background-color var(--t-med) var(--ease),color var(--t-fast) var(--ease),box-shadow var(--t-med) var(--ease)}
+/* Four or five views (with ADHD, 全览 and 最近) fit the sidebar as words only; squeezed icons would shrink to dots. */
+.sidebar-layout-switch.has-overview>button{flex:1 1 auto;padding-inline:4px}
+.sidebar-layout-switch.has-overview>button>svg{display:none}
+.sidebar-layout-switch.has-overview{container-type:inline-size}
+@container (max-width:230px){.sidebar-layout-switch.has-overview>button{padding-inline:1px;font-size:11px}}
+.sidebar-layout-switch>button[aria-pressed=true]{background:var(--raised);color:var(--text);box-shadow:var(--elev-1)}
+.sidebar-layout-switch>button:hover{color:var(--text)}
+/* Keyboard location is distinct from the selected white segment, without a
+   detached outline around a neighbouring mode. This does not activate it. */
+.sidebar-layout-switch>button:focus-visible{outline:none}
+:root:not([data-focus-intent=pointer]) .sidebar-layout-switch>button:focus-visible{color:var(--text);text-decoration:underline;text-decoration-color:var(--focus);text-decoration-thickness:1px;text-underline-offset:4px}
+:root:not([data-focus-intent=pointer]) .sidebar-layout-switch>button[aria-pressed=false]:focus-visible{background:var(--canvas-hover)}
+.conversation-inbox{padding-top:4px;container-type:inline-size}
+.conversation-inbox .conversation-row{min-height:64px;padding:9px 8px;gap:9px}
+.inbox-row-title{display:flex;align-items:center;gap:8px;min-width:0}
+/* Match the phone's title → Bot identity flow. The title keeps its full width
+   first; the Bot takes only what is left, losing its name before its icon. */
+.inbox-row-title>strong{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.inbox-row-bot{--inbox-bot-pad:4px;display:flex;flex:1 1 0;min-width:0;max-width:max-content;color:var(--muted);font-size:10px;line-height:1.4;overflow:hidden}
+/* The chip is inside the clipping box so a fully yielded Bot leaves no sliver. */
+.inbox-row-bot .bot-name{max-width:100%;gap:5px;padding:1px var(--inbox-bot-pad);border-radius:4px;background:var(--inbox-bot-bg,var(--surface-alt))}
+/* Icon-only floor: empty label + 5px gap + 12px icon + chip padding. */
+:root:not([data-model-icons=hidden]) .inbox-row-bot:has(.bot-brand-icon){min-width:calc(17px + 2 * var(--inbox-bot-pad))}
+.inbox-row-title>.lucide-pin{flex:none;color:var(--muted)}
+.inbox-row-meta{display:grid;flex:none;align-self:center;align-items:center;justify-items:end;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto 18px;gap:4px 5px}
+/* Keep long dates at their full width so they cannot overlap the title or pin. */
+.inbox-row-meta>time{grid-column:1/-1}
+.inbox-row-meta>.unread-badge{grid-column:2;grid-row:2}
+/* 最近 (#744): the Host name under the time, beside any unread count. */
+.inbox-row-meta.has-host{max-width:68px}
+.inbox-row-host{grid-column:1;grid-row:2;min-width:0;max-width:100%;overflow:hidden;color:var(--muted);font-size:10px;line-height:18px;text-overflow:ellipsis;white-space:nowrap}
+.inbox-row-meta.has-host:not(:has(>.unread-badge))>.inbox-row-host{grid-column:1/-1}
+/* Host labels share the preview line, so they never narrow the title line. */
+.inbox-row-detail{display:flex;align-items:center;gap:6px;min-width:0}
+.inbox-row-detail>small{flex:1 1 auto;min-width:0}
+.inbox-row-meta time{font-size:10px;line-height:1.5;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.conversation-inbox :is(.row-text,.inbox-row-detail)>small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+:root[data-palette=cli] .conversation-inbox .conversation-row.selected :is(.inbox-row-meta time,.inbox-row-title>.lucide-pin){color:var(--cli-rev-fg)}
+/* Keep chat titles readable when the user narrows the desktop sidebar. */
+@container(max-width:220px){
+  .inbox-row-bot{display:none}
+  /* At the minimum sidebar width, keep the title readable. The pending state
+     remains in the row's accessible name and the marker's tooltip. */
+  .adhd-picker-row>.conversation-row:has(.adhd-picker-attention){gap:5px}
+  .adhd-picker-row .adhd-picker-attention{width:6px;height:6px;font-size:0;border-radius:50%;background:currentColor}
+  @media(forced-colors:active){.adhd-picker-row .adhd-picker-attention{background:CanvasText;forced-color-adjust:none}}
+}
+@media(max-width:760px){.sidebar-layout-switch,.sidebar-unread-filter,.sidebar-filter-measure{display:none}}
+
+/* The filters sit in one track like the layout switch above, a size smaller (owner, 2026-12-04, option C).
+   In very narrow or multi-host sidebars the chips still wrap onto a second line instead of overflowing. */
+.sidebar-unread-filter{display:flex;flex:none;flex-wrap:wrap;align-items:center;gap:2px;margin:2px 2px 4px;padding:2px;min-width:0;background:var(--surface-alt);border-radius:var(--radius)}
+.sidebar-filter-chip{display:inline-flex;flex:1 1 auto;align-items:center;justify-content:center;gap:4px;min-width:0;max-width:100%;min-height:24px;padding:2px 6px;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--muted);font-size:12px;font-weight:500;line-height:1.2;white-space:nowrap;cursor:pointer;transition:background-color var(--t-fast) var(--ease),color var(--t-fast) var(--ease),box-shadow var(--t-fast) var(--ease)}
+.sidebar-filter-chip:hover{color:var(--text)}
+.sidebar-filter-chip[aria-pressed=true]{background:var(--raised);color:var(--text);font-weight:600;box-shadow:var(--elev-1)}
+.sidebar-filter-chip:focus-visible{outline:none}
+:root:not([data-focus-intent=pointer]) .sidebar-filter-chip:focus-visible{color:var(--text);text-decoration:underline;text-decoration-color:var(--focus);text-decoration-thickness:1px;text-underline-offset:4px}
+:root:not([data-focus-intent=pointer]) .sidebar-filter-chip[aria-pressed=false]:focus-visible{background:var(--canvas-hover)}
+/* 「···」 holds the filters that do not fit (owner, 2026-12-04, option 2); it shows the selected one's name when that one is folded. */
+.sidebar-filter-more{flex:0 0 auto}
+.sidebar-filter-more>svg{flex:none;opacity:.7}
+.sidebar-filter-measure{position:absolute;top:0;left:0;display:flex;flex-wrap:nowrap;gap:2px;width:max-content;height:0;overflow:hidden;visibility:hidden;pointer-events:none}
+.sidebar-filter-measure .sidebar-filter-chip{flex:none}
+.sidebar-filter-menu{min-width:150px}
+.sidebar-filter-menu .sidebar-filter-menu-check{margin-left:auto;color:var(--accent)}
+/* Desktop keeps solid count badges; the phone inbox gives the same classes soft pills (mobile-im.css). */
+.sidebar-unread-total,.sidebar-pending-total,.sidebar-working-total{display:inline-flex;align-items:center;justify-content:center;min-width:15px;height:15px;padding:0 4px;border-radius:999px;background:#d13e42;color:#fff;font-size:10px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
+/* Same amber as the Workspace's 「等你确认」, so "waiting for you" reads alike everywhere. */
+.sidebar-pending-total{background:var(--orange);color:var(--bg)}
+/* Matches Conversation Overview's blue 「工作中」 indicator while meeting AA contrast with white text. */
+.sidebar-working-total{background:#2b6ce5;color:#fff}
+@media(forced-colors:active){
+  .sidebar-filter-chip[aria-pressed=true]{outline:1px solid Highlight;outline-offset:-1px}
+  .sidebar-unread-total,.sidebar-pending-total,.sidebar-working-total{background:CanvasText;color:Canvas;forced-color-adjust:none}
+}
+
+.sidebar-host-grouping{display:flex;flex:none;align-items:center;gap:6px;min-height:28px;margin:0 8px 2px;color:var(--muted);font-size:11px;cursor:pointer}
+.sidebar-host-grouping input[type=checkbox]{width:14px;height:14px;min-height:0;margin:0;padding:0}
+.sidebar-host-grouping:hover{color:var(--text)}
+@media(max-width:760px){
+  .sidebar-host-grouping{display:none}
+  .mobile-home .sidebar-host-grouping{display:flex;min-height:44px;font-size:12px}
+  .mobile-home .sidebar-host-grouping input[type=checkbox]{width:14px;height:14px}
+}
+
+.sidebar-list-menu{width:280px;max-width:calc(100vw - 16px)}
+.sidebar-list-menu>button>span:last-child{min-width:0;white-space:normal;overflow-wrap:anywhere}
+.sidebar-list-toggle-mark{display:grid;place-items:center;flex:none;width:16px;height:16px;border:1px solid var(--border);border-radius:4px}
+.sidebar-list-menu>[aria-checked=true] .sidebar-list-toggle-mark{background:var(--mono-control-bg,var(--primary-bg));border-color:var(--mono-control-bg,var(--primary-bg));color:var(--mono-control-ink,var(--on-primary))}
+@media(forced-colors:active){.sidebar-list-menu>[aria-checked=true] .sidebar-list-toggle-mark{forced-color-adjust:none;background:Highlight;border-color:Highlight;color:HighlightText}}
+
+.sidebar-list-context{display:flex;flex-direction:column;min-height:100%;flex:1;min-width:0}
+.sidebar>.sidebar-list-context{min-height:0;overflow:auto}
+.sidebar-list-context>.host-directory-content{flex:1}
+.sidebar-list-context .sidebar-label[role=button]{cursor:context-menu;border-radius:var(--radius-sm)}
+.sidebar-list-context:focus-visible{outline-offset:-2px}

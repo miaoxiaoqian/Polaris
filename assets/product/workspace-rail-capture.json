@@ -1,0 +1,170 @@
+{
+  "clientVersion": "1.11.5",
+  "sourceRevision": "b525a1cb223bb2102dc1bcc887d391bcceb7a5cf",
+  "sourceDirty": true,
+  "clientEntry": {
+    "file": "assets/index-CuRT6J6o.js",
+    "sha256": "f32d26ceb2664fe89a4a8549d68c0cbd2f3097813f4178526ede3ef56d556bfc",
+    "indexSha256": "76493cd748df89f9c6b2704c9ec67dd614ea8d006643850b177b32bf67d92313"
+  },
+  "captured": "2026-12-18T10:33:23.651Z",
+  "source": "Built shared desktop client; disposable loopback Hub; synthetic conversations, run journal and attachment. The Codex Bot is connected through the real Gateway with a documentation bridge: fixed context (76k of 200k) and quota readings, and a follow-up turn that is held open so the live run is real but no model runs. Host resource reading is a fixed fixture. The Bot permission read is left unanswered because 1.7.0 shows that chip untranslated in English and Japanese; the rail then omits the chip. Two captures framed side by side without redrawing controls.",
+  "images": [
+    {
+      "file": "workspace-rail-zh.png",
+      "locale": "zh",
+      "kind": "framed-composite",
+      "panels": [
+        {
+          "tab": "总览",
+          "capture": "full window",
+          "viewport": {
+            "width": 1280,
+            "height": 800
+          }
+        },
+        {
+          "tab": "文件",
+          "capture": "workspace rail",
+          "bounds": {
+            "x": 945.609375,
+            "y": 8,
+            "width": 326.390625,
+            "height": 784
+          }
+        }
+      ],
+      "scale": 2,
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": [
+        "cream-bunny",
+        "mini-bluebird",
+        "mini-clownfish",
+        "mini-matcha",
+        "mini-octopus",
+        "pastel-fox",
+        "peach-patch-cat"
+      ],
+      "readings": {
+        "contextLeftPercent": 62,
+        "quotaLeftPercent": 80,
+        "resourcesFixture": true,
+        "permissionChip": "not read (untranslated label in 1.7.0)"
+      },
+      "runChanges": {
+        "files": 3,
+        "additions": 24,
+        "deletions": 4
+      },
+      "sha256": "f782e25d738d2c54c3c5decade88368f0d7767b7bbc0c8198c6921418d615c12"
+    },
+    {
+      "file": "workspace-rail-en.png",
+      "locale": "en",
+      "kind": "framed-composite",
+      "panels": [
+        {
+          "tab": "Overview",
+          "capture": "full window",
+          "viewport": {
+            "width": 1280,
+            "height": 800
+          }
+        },
+        {
+          "tab": "Files",
+          "capture": "workspace rail",
+          "bounds": {
+            "x": 945.609375,
+            "y": 8,
+            "width": 326.390625,
+            "height": 784
+          }
+        }
+      ],
+      "scale": 2,
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": [
+        "cream-bunny",
+        "mini-bluebird",
+        "mini-clownfish",
+        "mini-matcha",
+        "mini-octopus",
+        "pastel-fox",
+        "peach-patch-cat"
+      ],
+      "readings": {
+        "contextLeftPercent": 62,
+        "quotaLeftPercent": 80,
+        "resourcesFixture": true,
+        "permissionChip": "not read (untranslated label in 1.7.0)"
+      },
+      "runChanges": {
+        "files": 3,
+        "additions": 24,
+        "deletions": 4
+      },
+      "sha256": "c32aefea48bff3aebc52ae241807b3d542085f62083f188c5b46e8fa4d092964"
+    },
+    {
+      "file": "workspace-rail-ja.png",
+      "locale": "ja",
+      "kind": "framed-composite",
+      "panels": [
+        {
+          "tab": "概要",
+          "capture": "full window",
+          "viewport": {
+            "width": 1280,
+            "height": 800
+          }
+        },
+        {
+          "tab": "ファイル",
+          "capture": "workspace rail",
+          "bounds": {
+            "x": 945.609375,
+            "y": 8,
+            "width": 326.390625,
+            "height": 784
+          }
+        }
+      ],
+      "scale": 2,
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": [
+        "cream-bunny",
+        "mini-bluebird",
+        "mini-clownfish",
+        "mini-matcha",
+        "mini-octopus",
+        "pastel-fox",
+        "peach-patch-cat"
+      ],
+      "readings": {
+        "contextLeftPercent": 62,
+        "quotaLeftPercent": 80,
+        "resourcesFixture": true,
+        "permissionChip": "not read (untranslated label in 1.7.0)"
+      },
+      "runChanges": {
+        "files": 3,
+        "additions": 24,
+        "deletions": 4
+      },
+      "sha256": "5ec54829d4792e1a1d995f43cb017a15c01a0fc4559c741a937c2f3a02234ba7"
+    }
+  ]
+}

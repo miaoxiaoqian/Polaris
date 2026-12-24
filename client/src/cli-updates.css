@@ -1,0 +1,195 @@
+/* Keep both readings and the update count on one line on narrow rails. */
+.workspace-rail-footer:has(.cli-updates-trigger) {
+  justify-content: flex-start;
+  padding-inline: 4px;
+  gap: 2px;
+}
+
+.workspace-rail-footer:has(.cli-updates-trigger) .resources-footer-button.has-metrics {
+  padding-inline: 2px;
+  gap: 3px;
+}
+
+.workspace-rail-footer:has(.cli-updates-trigger) .resources-footer-metrics {
+  gap: 3px;
+}
+
+.cli-updates-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 24px;
+  height: 24px;
+  gap: 3px;
+  margin-inline-end: auto;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cli-updates-trigger > svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.cli-updates-trigger:hover,
+.cli-updates-trigger[aria-expanded=true] {
+  background: var(--surface);
+}
+
+.desktop-menu.desktop-menu-floating.cli-updates-panel {
+  width: min(320px, calc(100vw - 16px));
+  background: var(--raised, var(--bg));
+  border-radius: var(--radius-xl, 12px);
+  box-shadow: var(--elev-2, 0 6px 22px #0002);
+  min-width: 0;
+  padding: 0 14px 4px;
+  border: 1px solid var(--border);
+}
+
+.cli-updates-panel-header,
+.cli-updates-panel-header > div,
+.cli-updates-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.cli-updates-panel-header {
+  justify-content: space-between;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.cli-updates-panel-header h3,
+.cli-updates-panel-header p {
+  margin: 0;
+}
+
+.cli-updates-panel-header h3 {
+  flex: none;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.cli-updates-panel-header p {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cli-updates-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cli-updates-list > li {
+  min-width: 0;
+  padding: 10px 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.cli-updates-list > li + li {
+  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+
+.cli-updates-panel .cli-updates-row .cli-mark > .bot-brand-icon {
+  width: 22px;
+  height: 22px;
+}
+
+:root[data-model-icons=hidden] .cli-mark {
+  display: none;
+}
+
+.cli-updates-version {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.cli-updates-version strong {
+  font-weight: 600;
+}
+
+.cli-updates-version small,
+.cli-updates-check-status:not(:empty),
+.cli-updates-row-status:not(:empty),
+.cli-updates-manual {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.cli-updates-check-status:not(:empty) { padding: 10px 0; }
+.cli-updates-row-status:not(:empty) { margin-top: 5px; }
+:root:not([data-model-icons=hidden]) .cli-updates-row-status:not(:empty) { padding-inline-start: 32px; }
+
+.cli-updates-version small {
+  display: block;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cli-updates-version small span { color: var(--text); }
+
+.cli-updates-action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.cli-updates-action:not([aria-disabled=true]):hover {
+  background: var(--surface-alt);
+  color: var(--text);
+}
+
+.cli-updates-install {
+  min-width: 54px;
+  padding-inline: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.cli-updates-install:not([aria-disabled=true]):hover {
+  background: color-mix(in srgb, var(--accent) 18%, var(--raised));
+  color: var(--accent);
+}
+
+.cli-updates-action[aria-disabled=true] {
+  cursor: default;
+  opacity: .65;
+}
+
+.cli-updates-install[aria-busy=true] {
+  background: transparent;
+  opacity: 1;
+  padding-inline: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cli-updates-install[aria-busy=true] svg { animation: cli-updates-spin 1s linear infinite; }
+}
+@keyframes cli-updates-spin { to { transform: rotate(1turn); } }

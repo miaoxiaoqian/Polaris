@@ -1,0 +1,531 @@
+import { newBotEngine } from "./fixtures/new-bot-engine.js";
+import { test, expect, type Page } from "@playwright/test";
+import { randomBytes } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { HubServer } from "../../src/hub/server.js";
+import { hashSecret } from "../../src/hub/auth.js";
+import { attachGateway } from "../../src/gateway/service.js";
+import { createCoreServiceRuntime } from "../../src/core/runtime.js";
+import type { BotCatalogFailureReason } from "../../src/client-protocol/bots.js";
+import { modelPatchSchema, type ModelPatch, type ModelSettings } from "../../src/client-protocol/model.js";
+import { fixtureInvitation } from "./fixtures/pairing-invite.js";
+import { pairingLink } from "../src/pairing-link.js";
+import en from "../src/locales/en.json" with { type: "json" };
+
+// Synthetic catalog responses exercise the built App and signed Hub connection.
+// Native discovery/acceptance are covered by Host tests, never a model call here.
+const choices: ModelSettings["choices"] = [
+  // A ready Host attaches the resolved DSH default's identity to follow-default (real DSH 0.2.2-rc.5 shape).
+  { id: "", label: "alpha / Shared model", provider: "alpha", modelId: "org/shared", efforts: ["", "off", "medium", "high"] },
+  { id: "alpha/org/shared", provider: "alpha", modelId: "org/shared", label: "Shared model", efforts: ["", "off", "medium", "high"] },
+  { id: "beta/org/shared", provider: "beta", modelId: "org/shared", label: "Shared model", efforts: [""] },
+  // The encoding is deliberately opaque to the App, including slash/percent.
+  { id: "fixture:provider%2Fteam/model%25with%2Fslash", provider: "provider/team", modelId: "model%with/slash", label: "Other model", efforts: ["", "off", "low"] },
+];
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+async function fixture(page: Page, english: boolean, initialModel = "alpha/org/shared", withSource = false) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "tarobird-deepseek-model-ui-")), stateDir = path.join(root, "bot");
+  await mkdir(stateDir);
+  const config = { engine: "deepseek", model: initialModel, effort: "high", locale: "zh" };
+  const configPath = path.join(stateDir, "config.json");
+  await writeFile(configPath, JSON.stringify(config)); await writeFile(path.join(stateDir, "session.json"), "preserved-session");
+  const hub = await HubServer.start({ stateDir: path.join(root, "hub"), clientDir: process.env.TAROBIRD_MODEL_TEST_CLIENT_DIR || path.resolve("dist") });
+  await hub.profile.update({ name: "Model fixture Host", revision: (await hub.profile.read()).revision });
+  const secret = randomBytes(32).toString("base64url");
+  await hub.store.db.run("INSERT INTO bots(id,name,secret_hash) VALUES(?,?,?)", ["deepseek_fixture", "DeepSeek fixture", hashSecret(secret)]);
+  if (withSource) await hub.store.db.run("INSERT INTO managed_bots VALUES(?,?,?,?)", ["deepseek_fixture", "owner", "source_fixture", "{}"]);
+  let engineCalls = 0;
+  const gateway = await attachGateway({ stateDir, url: hub.instanceUrl.replace("http", "ws") + "/instance", secret, botId: "deepseek_fixture", engine: "deepseek", model: config.model, effort: config.effort, runtime: createCoreServiceRuntime(), bridge: { handleAuthorizedMessage: async () => { engineCalls++; throw new Error("fixture_model_call_forbidden"); } } });
+  const conversation = await hub.store.createConversation("owner", ["deepseek_fixture"], "DeepSeek model fixture", "fixture");
+  const f = {
+    hub, conversation, gatewayWrites: [] as ModelPatch[],
+    settings: { scope: "bot", revision: "a".repeat(64), engine: "deepseek", model: config.model, effort: "high", choices, customEfforts: [""], activeTurns: 0, catalogStatus: "ready" } as ModelSettings,
+    modelReads: [] as string[], catalogRequests: [] as string[], writes: [] as Record<string, unknown>[], creates: [] as Record<string, unknown>[], failure: false, writeFailure: "",
+    hold: undefined as Promise<void> | undefined,
+    deepseekCatalogHold: undefined as Promise<void> | undefined,
+    withCodex: false, honorsDefer: false, catalogFailureReason: undefined as BotCatalogFailureReason | undefined, createFailure: "model_unavailable",
+    source: "web", sourceWrites: [] as unknown[], restartCalls: 0, desktopUnavailable: false,
+    text: (key: string) => english ? (en as Record<string, string>)[key] || key : key,
+    async readConfig() { return JSON.parse(await readFile(configPath, "utf8")); },
+    async close() {
+      expect(engineCalls).toBe(0);
+      if (!f.gatewayWrites.length) expect(await f.readConfig()).toEqual(config);
+      expect(await readFile(path.join(stateDir, "session.json"), "utf8")).toBe("preserved-session");
+      expect(await hub.store.db.get("SELECT COUNT(*) AS count FROM messages")).toEqual({ count: 0 });
+      await page.close(); await gateway.disconnect(); await hub.close(); await rm(root, { recursive: true, force: true });
+    },
+  };
+  // Keep the real Hub and Gateway transport. The synthetic settings handler
+  // commits the same config file the Gateway reads for status broadcasts.
+  const gatewayCall = gateway.onCall;
+  gateway.onCall = async (method, params, meta) => {
+    if (method === "model.get") return { ok: true, settings: f.settings };
+    if (method === "model.set") {
+      const { deepseekRead, ...patch } = params as Record<string, string>;
+      expect(deepseekRead).toMatch(/^[a-f0-9-]{36}$/);
+      const input = modelPatchSchema.parse(patch);
+      const effort = input.effort ?? f.settings.effort;
+      const nextConfig = {
+        engine: config.engine, locale: config.locale,
+        ...(input.model ? { model: input.model } : {}),
+        ...(effort ? { effort } : {}),
+      };
+      await writeFile(configPath + ".tmp", JSON.stringify(nextConfig));
+      const endCommit = meta?.onCommitStart?.();
+      try {
+        await rename(configPath + ".tmp", configPath);
+      } finally {
+        endCommit?.();
+      }
+      f.gatewayWrites.push(input);
+      f.settings = { ...f.settings, model: input.model, effort, revision: "b".repeat(64) };
+      return { ok: true, settings: f.settings };
+    }
+    return gatewayCall?.(method, params, meta) ?? null;
+  };
+  await page.route(/\/api\/bots\/deepseek_fixture\/model(?:\?.*)?$/, async route => {
+    if (route.request().method() === "PUT") {
+      const input = route.request().postDataJSON(); f.writes.push(input);
+      if (f.writeFailure) return route.fulfill({ status: 409, json: { error: f.writeFailure } });
+      f.settings = { ...f.settings, model: input.model, effort: input.effort, revision: "b".repeat(64) };
+    } else { f.modelReads.push(route.request().url()); await f.hold; }
+    await route.fulfill(f.failure ? { status: 503, json: { error: "model_catalog_unavailable" } } : { json: f.settings });
+  });
+  await page.route("**/api/bots/catalog*", async route => {
+    const url = route.request().url();
+    f.catalogRequests.push(url); await f.hold;
+    const query = new URL(url).searchParams;
+    const source = query.get("deepseekConfigSource") ?? "web";
+    const deferred = f.honorsDefer && query.get("deferDeepseek") === "1";
+    if (!deferred) await f.deepseekCatalogHold;
+    const desktop = withSource && source === "desktop";
+    const modelId = "desktop/model", models = desktop
+      ? [{ id: "", label: "desktop / Desktop fixture", provider: "desktop", modelId, efforts: [""] }, { id: "desktop/desktop/model", label: "Desktop fixture", provider: "desktop", modelId, efforts: [""] }]
+      : f.settings.choices;
+    await route.fulfill(f.failure ? { status: 503, json: { error: "unavailable" } } : { json: {
+      ...(withSource ? { deepseekConfigSource: source } : {}),
+      engines: [
+        ...(f.withCodex ? [{ id: "codex", available: true, models: [{ id: "", efforts: [""] }], defaultModel: "", defaultEffort: "" }] : []),
+        deferred
+          ? { id: "deepseek", available: true, models: [{ id: "", efforts: [""] }], defaultModel: "", defaultEffort: "", catalogDeferred: true }
+          : { id: "deepseek", available: true, models, defaultModel: "", defaultEffort: "",
+              ...(desktop && f.desktopUnavailable
+                ? { catalogStatus: "unavailable", deepseekSourceUnavailable: true }
+                : { catalogStatus: f.settings.catalogStatus, catalogFailureReason: f.catalogFailureReason }) },
+      ],
+    } });
+  });
+  if (!withSource) await page.route("**/api/bots/deepseek_fixture/deepseek-source", route => route.fulfill({ status: 404, json: { error: "not_found" } }));
+  if (withSource) {
+    await page.route("**/api/bots/deepseek_fixture/deepseek-source", async route => {
+      if (route.request().method() === "PUT") {
+        const input = route.request().postDataJSON();
+        f.sourceWrites.push(input);
+        f.source = input.source;
+      }
+      await route.fulfill({ json: { source: f.source, available: true, revision: (f.source === "web" ? "a" : "b").repeat(64) } });
+    });
+    await page.route("**/api/bots/deepseek_fixture/restart", async route => {
+      f.restartCalls++;
+      await route.fulfill({ json: { ok: true, result: { text: "fixture" } } });
+    });
+  }
+  await page.route(/\/api\/bots(?:\?.*)?$/, async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    f.creates.push(route.request().postDataJSON());
+    // Definite refusal permits checking the exact request without any worker.
+    await route.fulfill({ status: 422, json: { error: f.createFailure } });
+  });
+  await page.goto(hub.url);
+  const invitation = await fixtureInvitation(hub);
+  await page.getByRole("button", { name: f.text("粘贴连接信息"), exact: true }).click();
+  await page.getByLabel(f.text("配对信息"), { exact: true }).fill(pairingLink({ v: 1, kind: "connect", hubPublicKey: hub.auth.publicKey, invite: invitation.invite, routes: [{ name: "Direct", url: hub.url }] }));
+  await page.getByRole("button", { name: f.text("使用配对信息"), exact: true }).click();
+  await page.getByRole("button", { name: f.text("配对此设备"), exact: true }).click();
+  await hub.auth.approve(await page.getByLabel(f.text("配对码"), { exact: true }).innerText(), "local-owner");
+  await page.getByLabel(f.text("配对码"), { exact: true }).waitFor({ state: "hidden" });
+  await expect(page.locator(".host-workspace:not([hidden]) .connection-pill.online")).toBeAttached();
+  return f;
+}
+async function openModel(page: Page, f: Fixture) {
+  const phone = page.viewportSize()!.width <= 760;
+  await page.locator(phone ? ".mobile-home:visible .mh-row" : ".conversation-row").filter({ has: page.getByText("DeepSeek model fixture", { exact: true }) }).click();
+  await page.getByRole("button", { name: f.text("查看对话详情"), exact: true }).click();
+  await page.getByRole("button", { name: f.text("Bot 设置"), exact: true }).click();
+  await page.getByRole("button", { name: f.text("调整 Bot 模型"), exact: true }).click();
+}
+async function newBot(page: Page, f: Fixture) {
+  await page.getByRole("button", { name: f.text("新建"), exact: true }).filter({ visible: true }).click();
+  await page.getByRole("menuitem", { name: f.text("新建 Bot"), exact: true }).or(page.getByRole("button", { name: f.text("新建 Bot"), exact: true })).filter({ visible: true }).click();
+}
+
+test.use({ actionTimeout: 10_000 });
+test("retains a complete long DeepSeek model in the offline Bot directory", async ({ page }) => {
+  const model = "dsh-model:provider%2Froute/" + "model".repeat(40), f = await fixture(page, false, model);
+  try {
+    await expect.poll(() => page.evaluate(async model => {
+      for (const info of await indexedDB.databases()) {
+        if (!info.name) continue;
+        const db = await new Promise<IDBDatabase>((resolve, reject) => { const request = indexedDB.open(info.name!); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+        try {
+          if (!db.objectStoreNames.contains("settings")) continue;
+          const raw = await new Promise<unknown>((resolve, reject) => { const request = db.transaction("settings").objectStore("settings").get("botNames"); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+          if (typeof raw === "string" && JSON.parse(raw).some((bot: { id: string; model?: string }) => bot.id === "deepseek_fixture" && bot.model === model)) return true;
+        } finally { db.close(); }
+      }
+      return false;
+    }, model)).toBe(true);
+    await openModel(page, f);
+    await expect(page.getByLabel("选择模型", { exact: true })).toHaveValue(model);
+  } finally { await f.close(); }
+});
+for (const width of [1360, 390, 320]) for (const english of [false, true]) test(`DeepSeek exact provider/model and per-model effort · ${width} · ${english ? "en" : "zh"}`, async ({ browser }, info) => {
+  const context = await browser.newContext({ viewport: { width, height: 900 }, locale: english ? "en-US" : "zh-CN", serviceWorkers: "block" });
+  const page = await context.newPage(), f = await fixture(page, english), errors: string[] = []; page.on("pageerror", e => errors.push(e.message));
+  try {
+    await newBot(page, f);
+    const model = page.getByLabel(f.text("模型"), { exact: true }), effort = page.getByLabel(f.text("推理强度（effort）"), { exact: true });
+    await expect(model.locator('option[value="alpha/org/shared"]')).toHaveText("alpha / Shared model (org/shared)");
+    await expect(model.locator('option[value="beta/org/shared"]')).toHaveText("beta / Shared model (org/shared)");
+    await model.selectOption(choices[1]!.id); await effort.selectOption("high");
+    await model.selectOption(choices[2]!.id); await expect(effort).toHaveValue(""); await expect(effort.locator("option")).toHaveCount(1);
+    await model.selectOption(choices[3]!.id); await effort.selectOption("off");
+    await expect(effort.locator('option[value="off"]')).toHaveText(f.text("关闭推理（off）"));
+    await page.getByRole("button", { name: f.text("重新读取模型"), exact: true }).click();
+    await expect(model).toHaveValue(choices[3]!.id); await expect(effort).toHaveValue("off");
+    await page.getByLabel(f.text("Bot 名称"), { exact: true }).fill("Synthetic model Bot");
+    await expect(page.getByRole("button", { name: f.text(width <= 760 ? "仅创建" : "创建 Bot"), exact: true })).toBeEnabled();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath("deepseek-create.png"), fullPage: true });
+    await page.getByRole("button", { name: f.text(width <= 760 ? "仅创建" : "创建 Bot"), exact: true }).click();
+    await expect.poll(() => f.creates.length).toBe(1); expect(f.creates[0]).toMatchObject({ engine: "deepseek", model: choices[3]!.id, effort: "off" });
+    await expect(page.getByRole("alert").filter({ hasText: f.text("所选模型已不在主机目录中。请重新读取并选择可用模型；已保存的设置不会被清除。") })).toBeVisible();
+    await page.getByRole("button", { name: f.text(width <= 760 ? "返回" : "关闭新建对话"), exact: true }).click();
+    await openModel(page, f);
+    const existing = page.getByLabel(f.text("选择模型"), { exact: true }), levels = page.getByLabel(f.text("模型思考强度"), { exact: true });
+    await expect(existing).toHaveValue("alpha/org/shared"); await expect(levels).toHaveValue("high");
+    await existing.selectOption(choices[3]!.id); await levels.selectOption("off");
+    await page.getByRole("button", { name: f.text("保存到此 Bot"), exact: true }).click();
+    await expect.poll(() => f.writes.length).toBe(1); expect(f.writes[0]).toEqual({ revision: "a".repeat(64), model: choices[3]!.id, effort: "off" });
+    await expect(page.getByRole("button", { name: f.text("保存到此 Bot"), exact: true })).toBeDisabled();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(await page.locator(".effort-settings .dashboard-notice").evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth + 1))).toBe(true);
+    await page.screenshot({ path: info.outputPath("deepseek-settings.png"), fullPage: true });
+    expect(errors).toEqual([]);
+  } finally { await f.close(); await context.close(); }
+});
+
+test("DeepSeek creation retains selection on failed and empty refresh without allowing creation", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 }); const f = await fixture(page, false);
+  try {
+    await newBot(page, f); await page.getByLabel("Bot 名称", { exact: true }).fill("Synthetic draft");
+    const model = page.getByLabel("模型", { exact: true }), effort = page.getByLabel("推理强度（effort）", { exact: true }), create = page.getByRole("button", { name: "仅创建", exact: true });
+    await model.selectOption(choices[3]!.id); await effort.selectOption("off"); await expect(create).toBeEnabled();
+    await page.getByText("高级设置", { exact: true }).click();
+    await page.getByLabel("工作区（可选）", { exact: true }).fill("/fixture/workspace");
+    await page.getByLabel("工作区（可选）", { exact: true }).blur();
+    await expect.poll(() => new URL(f.catalogRequests.at(-1)!).searchParams.get("workspace")).toBe("/fixture/workspace");
+    // Moving to another workspace is a look, not the owner's reread.
+    expect(new URL(f.catalogRequests.at(-1)!).searchParams.get("refresh")).toBeNull();
+    await expect(create).toBeEnabled(); await expect(model).toHaveValue(choices[3]!.id); await expect(effort).toHaveValue("off");
+    let release!: () => void; f.hold = new Promise<void>(resolve => { release = resolve; });
+    await page.getByRole("button", { name: "重新读取模型", exact: true }).click();
+    // The button asks the Hub for a new read, which an unanswered read in its retry window would otherwise answer.
+    await expect.poll(() => new URL(f.catalogRequests.at(-1)!).searchParams.get("refresh")).toBe("deepseek");
+    await expect(model).toHaveValue(choices[3]!.id); await expect(effort).toHaveValue("off"); await expect(create).toBeDisabled();
+    f.failure = true; release(); f.hold = undefined;
+    await expect(page.getByRole("alert")).toContainText("暂时无法读取可用引擎"); await expect(model).toHaveValue(choices[3]!.id); await expect(create).toBeDisabled();
+    f.failure = false; f.settings = { ...f.settings, catalogStatus: "no-models", choices: [{ id: "", efforts: [""] }] };
+    await page.getByRole("button", { name: "重新读取模型", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: "未提供可用模型" })).toBeVisible(); await expect(model).toHaveValue(choices[3]!.id); await expect(effort).toHaveValue("off"); await expect(create).toBeDisabled();
+    f.settings = { ...f.settings, catalogStatus: "ready", choices };
+    await page.getByRole("button", { name: "重新读取模型", exact: true }).click(); await expect(create).toBeEnabled();
+    expect(f.creates).toEqual([]);
+  } finally { await f.close(); }
+});
+
+test("DeepSeek quick menus block incomplete catalogs and preserve opaque IDs", async ({ page }, info) => {
+  const f = await fixture(page, false);
+  try {
+    await page.locator(".conversation-row").filter({ has: page.getByText("DeepSeek model fixture", { exact: true }) }).click();
+    f.settings = { ...f.settings, catalogStatus: "unavailable" };
+    const controls = page.locator(".host-workspace:not([hidden]) .composer-model-controls");
+    await controls.getByRole("button", { name: /^此对话模型：/ }).click();
+    const menu = page.getByRole("group", { name: "此对话模型", exact: true });
+    await expect(menu.getByRole("status")).toContainText("暂未完整读取 DeepSeek 模型目录");
+    await expect(menu.getByRole("button", { name: /beta \/ Shared model/ })).toHaveCount(0);
+    await expect(menu.getByRole("button", { name: /provider\/team \/ Other model/ })).toHaveCount(0);
+    f.settings = { ...f.settings, catalogStatus: "ready" };
+    await menu.getByRole("button", { name: "重新读取", exact: true }).click();
+    await expect.poll(() => new URL(f.modelReads.at(-1)!).searchParams.get("refresh")).toBe("1");
+    expect(new URL(f.modelReads.at(-1)!).searchParams.get("interactiveDeepseek")).toBe("1");
+    await menu.getByRole("button", { name: /provider\/team \/ Other model/ }).click();
+    await expect(menu).toBeVisible();
+    const levels = page.getByRole("group", { name: "此对话思考强度", exact: true });
+    const off = levels.getByRole("button", { name: "off", exact: true });
+    await expect(off).toBeEnabled();
+    await page.screenshot({ path: info.outputPath("deepseek-quick-effort.png") });
+    await off.click();
+    await expect(levels).toBeVisible();
+    await expect(off).toHaveAttribute("aria-pressed", "true");
+    expect(await f.hub.store.conversation("owner", f.conversation.id)).toMatchObject({
+      modelOverrides: { deepseek_fixture: choices[3]!.id },
+      effortOverrides: { deepseek_fixture: "off" },
+    });
+    expect(f.settings).toMatchObject({ model: choices[1]!.id, effort: "high" });
+    expect(f.gatewayWrites).toEqual([]);
+    expect(f.writes).toEqual([]);
+  } finally { await f.close(); }
+});
+
+// DSH has concrete models but no usable default (removed or never set): "follow default" is refused by the Host.
+const withoutDefault: ModelSettings["choices"] = [{ id: "", efforts: [""] }, ...choices.slice(1)];
+for (const english of [false, true]) test(`DeepSeek without a usable default asks for a concrete model in creation and recovers · ${english ? "en" : "zh"}`, async ({ browser }, info) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 900 }, locale: english ? "en-US" : "zh-CN", serviceWorkers: "block" });
+  const page = await context.newPage(), f = await fixture(page, english);
+  try {
+    f.settings = { ...f.settings, choices: withoutDefault };
+    await newBot(page, f); await page.getByLabel(f.text("Bot 名称"), { exact: true }).fill("Synthetic draft");
+    const model = page.getByLabel(f.text("模型"), { exact: true }), create = page.getByRole("button", { name: f.text("仅创建"), exact: true });
+    const notice = page.getByRole("status").filter({ hasText: f.text("主机上的 DeepSeek Harness 未设置可用的默认模型，无法跟随默认。请选择具体模型；不会自动替你选择。") });
+    // The draft stays on follow-default; nothing is chosen for the user, and the refused request cannot be sent.
+    await expect(notice).toBeVisible(); await expect(model).toHaveValue("");
+    await expect(model.locator('option[value=""]')).toBeDisabled(); await expect(model.locator('option[value=""]')).toHaveText(f.text("跟随引擎默认模型（未设置）"));
+    await expect(create).toBeDisabled(); await expect(page.getByText(f.text("此前选择的模型或推理强度已不可用，请重新选择。"))).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath("deepseek-default-missing.png"), fullPage: true });
+    await model.selectOption(choices[1]!.id); await expect(create).toBeEnabled(); await expect(notice).toBeVisible();
+    // The default returns: the explicit choice is kept and follow-default is offered again.
+    f.settings = { ...f.settings, choices };
+    await page.getByRole("button", { name: f.text("重新读取模型"), exact: true }).click();
+    await expect(notice).toHaveCount(0); await expect(model).toHaveValue(choices[1]!.id); await expect(create).toBeEnabled();
+    await model.selectOption(""); await expect(model).toHaveValue(""); await expect(create).toBeEnabled();
+    expect(f.creates).toEqual([]);
+  } finally { await f.close(); await context.close(); }
+});
+
+test("DeepSeek without a usable default lets an existing Bot be corrected in quick menus and settings", async ({ page }) => {
+  const f = await fixture(page, false, "");
+  try {
+    f.settings = { ...f.settings, model: "", effort: "high", choices: withoutDefault };
+    // Quick menus offer only the concrete models while the Bot still follows the missing default.
+    await page.locator(".conversation-row").filter({ has: page.getByText("DeepSeek model fixture", { exact: true }) }).click();
+    const controls = page.locator(".host-workspace:not([hidden]) .composer-model-controls");
+    await controls.getByRole("button", { name: /^此对话模型：/ }).click();
+    const localMenu = page.getByRole("group", { name: "此对话模型", exact: true });
+    await expect(localMenu.getByRole("status").filter({ hasText: "未设置可用的默认模型" })).toBeVisible();
+    await expect(localMenu.getByRole("group", { name: "此对话思考强度", exact: true })).toHaveCount(0);
+    await page.keyboard.press("Escape"); await localMenu.waitFor({ state: "hidden" });
+
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+    const settings = page.locator("dialog.preferences-dialog");
+    const globalChanges = settings.getByRole("switch", { name: "Bot 全局修改", exact: true });
+    await expect(globalChanges).toHaveAttribute("aria-checked", "false");
+    await globalChanges.click();
+    await expect(globalChanges).toHaveAttribute("aria-checked", "true");
+    await settings.getByRole("button", { name: "关闭设置", exact: true }).click();
+    await expect(settings).toBeHidden();
+
+    await controls.getByRole("button", { name: /^此对话模型：/ }).click();
+    const menu = page.getByRole("group", { name: "选择模型（全局修改）", exact: true });
+    await expect(menu.getByRole("status")).toContainText("未设置可用的默认模型");
+    await expect(menu.getByRole("button", { name: /^引擎默认模型\s+未设置$/ })).toBeDisabled();
+    await menu.getByRole("button", { name: /beta \/ Shared model/ }).click();
+    await expect(menu).toBeVisible();
+    await expect.poll(() => f.gatewayWrites.length).toBe(1);
+    await expect(menu.getByRole("button", { name: /beta \/ Shared model/ })).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
+    expect(f.gatewayWrites).toEqual([{ revision: "a".repeat(64), model: choices[2]!.id, effort: "" }]);
+    expect(await f.readConfig()).toEqual({ engine: "deepseek", locale: "zh", model: choices[2]!.id });
+    expect((await f.hub.store.bots("owner")).find(bot => bot.id === "deepseek_fixture")).toMatchObject({ model: choices[2]!.id, effort: "" });
+    expect((await f.hub.store.conversation("owner", f.conversation.id)).modelOverrides).toBeUndefined();
+    expect(f.writes).toEqual([]);
+
+    // Settings: the follow-default draft is shown but cannot be saved; a concrete model corrects it.
+    f.settings = { ...f.settings, model: "", effort: "high", revision: "c".repeat(64) };
+    await openModel(page, f);
+    const existing = page.getByLabel("选择模型", { exact: true }), save = page.getByRole("button", { name: "保存到此 Bot", exact: true });
+    await expect(page.getByRole("status").filter({ hasText: "未设置可用的默认模型" })).toBeVisible();
+    await expect(existing).toHaveValue(""); await expect(existing.locator('option[value=""]')).toBeDisabled(); await expect(save).toBeDisabled();
+    await existing.selectOption(choices[3]!.id); await expect(save).toBeEnabled(); await save.click();
+    await expect.poll(() => f.writes.length).toBe(1); expect(f.writes[0]).toEqual({ revision: "c".repeat(64), model: choices[3]!.id, effort: "" });
+  } finally { await f.close(); }
+});
+
+test("New Bot defers DeepSeek until selection and displays specific catalog and creation failures", async ({ page }) => {
+  const f = await fixture(page, false);
+  let releaseCatalog!: () => void;
+  f.withCodex = true;
+  f.honorsDefer = true;
+  f.deepseekCatalogHold = new Promise<void>(resolve => { releaseCatalog = resolve; });
+  f.settings = { ...f.settings, catalogStatus: "unavailable" };
+  f.catalogFailureReason = "timeout";
+  try {
+    await newBot(page, f);
+    const name = page.getByLabel("Bot 名称", { exact: true });
+    const engine = newBotEngine(page);
+    const create = page.getByRole("button", { name: "创建 Bot", exact: true });
+    const reread = page.getByRole("button", { name: "重新读取模型", exact: true });
+    await name.fill("Draft kept");
+    await engine.expectValue("codex");
+    await expect(create).toBeEnabled();
+    expect(f.catalogRequests).toHaveLength(1);
+    expect(new URL(f.catalogRequests[0]!).searchParams.get("deferDeepseek")).toBe("1");
+    await engine.selectOption("deepseek");
+    await expect.poll(() => f.catalogRequests.length).toBe(2);
+    expect(new URL(f.catalogRequests[1]!).searchParams.has("deferDeepseek")).toBe(false);
+    await expect(create).toBeDisabled();
+    await engine.selectOption("codex");
+    await expect(create).toBeEnabled();
+    expect(f.catalogRequests).toHaveLength(2);
+    await engine.selectOption("deepseek");
+    await expect.poll(() => f.catalogRequests.length).toBe(3);
+    releaseCatalog();
+    await expect(page.getByText("读取 DeepSeek 模型目录超时。请重新读取模型。", { exact: true })).toBeVisible();
+    await expect(name).toHaveValue("Draft kept");
+    await expect(create).toBeDisabled();
+
+    f.catalogFailureReason = undefined;
+    await reread.click();
+    await expect(page.getByText("暂未完整读取 DeepSeek 模型目录。请重新读取模型。", { exact: true })).toBeVisible();
+    f.catalogFailureReason = "provider_failure";
+    await reread.click();
+    await expect(page.getByText(/DeepSeek 提供商未能返回模型目录/)).toBeVisible();
+
+    f.settings = { ...f.settings, catalogStatus: "ready" };
+    f.catalogFailureReason = undefined;
+    await reread.click();
+    f.createFailure = "model_catalog_provider_failure";
+    await create.click();
+    await expect(page.getByRole("alert")).toContainText("DeepSeek 提供商未能返回模型目录");
+    f.createFailure = "model_catalog_timeout";
+    await create.click();
+    await expect(page.getByRole("alert")).toContainText("读取 DeepSeek 模型目录超时");
+    f.createFailure = "model_catalog_unavailable";
+    await create.click();
+    await expect(page.getByRole("alert")).toContainText("暂未完整读取 DeepSeek 模型目录。请重新读取模型。");
+    await expect(name).toHaveValue("Draft kept");
+    expect(f.creates).toHaveLength(3);
+  } finally { releaseCatalog(); await f.close(); }
+});
+
+test("New Bot loads the deferred catalog when DeepSeek is the only available engine", async ({ page }) => {
+  const f = await fixture(page, false);
+  f.honorsDefer = true;
+  try {
+    await newBot(page, f);
+    await page.getByLabel("Bot 名称", { exact: true }).fill("Only engine");
+    await newBotEngine(page).expectValue("deepseek");
+    await expect(page.getByLabel("模型", { exact: true }).locator('option[value="alpha/org/shared"]')).toBeAttached();
+    await expect(page.getByRole("button", { name: "创建 Bot", exact: true })).toBeEnabled();
+    expect(f.catalogRequests.map(url => new URL(url).searchParams.get("deferDeepseek"))).toEqual(["1", null]);
+  } finally { await f.close(); }
+});
+
+test("DeepSeek older Hosts keep follow-default selectable without a catalog status", async ({ page }) => {
+  const f = await fixture(page, false);
+  try {
+    f.settings = { ...f.settings, catalogStatus: undefined, choices: [{ id: "", efforts: ["", "low", "high", "max"] }, { id: "legacy/model", efforts: ["", "low", "high", "max"] }] };
+    await newBot(page, f); await page.getByLabel("Bot 名称", { exact: true }).fill("Legacy draft");
+    const model = page.getByLabel("模型", { exact: true });
+    await expect(model).toHaveValue(""); await expect(model.locator('option[value=""]')).toBeEnabled();
+    await expect(page.getByText("未设置可用的默认模型")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "创建 Bot", exact: true })).toBeEnabled();
+  } finally { await f.close(); }
+});
+
+test("DeepSeek older Hosts retain manual options without advertising new effort levels", async ({ page }) => {
+  const f = await fixture(page, false);
+  try {
+    f.settings = { ...f.settings, catalogStatus: undefined, choices: [{ id: "", efforts: ["", "low", "high", "max"] }, { id: f.settings.model, efforts: ["", "low", "high", "max"] }], customEfforts: ["", "low", "high", "max"] };
+    await openModel(page, f);
+    await expect(page.getByRole("status").filter({ hasText: "此主机未提供 DeepSeek 模型目录" })).toBeVisible();
+    await expect(page.getByLabel("模型思考强度", { exact: true }).locator('option[value="off"]')).toHaveCount(0);
+    await page.getByLabel("选择模型", { exact: true }).selectOption("__custom__");
+    await page.getByLabel("模型 ID", { exact: true }).fill("legacy/manual-model");
+    await page.getByRole("button", { name: "保存到此 Bot", exact: true }).click();
+    await expect.poll(() => f.writes.length).toBe(1); expect(f.writes[0]).toMatchObject({ model: "legacy/manual-model", effort: "high" });
+  } finally { await f.close(); }
+});
+
+test("DeepSeek effort shortcut explain catalog failure and retain an unsubmitted choice", async ({ page }) => {
+  const f = await fixture(page, false);
+  try {
+    await openModel(page, f); await page.getByRole("button", { name: "关闭模型设置", exact: true }).click();
+    f.settings = { ...f.settings, catalogStatus: "unavailable" };
+    await page.getByRole("button", { name: "调整 Bot 思考强度", exact: true }).click();
+    const effort = page.getByLabel("模型思考强度", { exact: true }), save = page.getByRole("button", { name: "保存到此 Bot", exact: true });
+    await expect(page.getByRole("status").filter({ hasText: "暂未完整读取 DeepSeek 模型目录" })).toBeVisible();
+    await effort.selectOption("off"); await expect(save).toBeDisabled();
+    f.settings = { ...f.settings, catalogStatus: "ready" };
+    await page.getByRole("button", { name: "重新读取", exact: true }).click(); await expect(effort).toHaveValue("off"); await expect(save).toBeEnabled();
+    f.writeFailure = "model_unavailable"; await save.click();
+    await expect(page.getByRole("alert")).toContainText("所选模型已不在主机目录中"); await expect(save).toBeDisabled();
+    expect(f.writes).toHaveLength(1); expect(f.writes[0]).toMatchObject({ model: f.settings.model, effort: "off" });
+    f.writeFailure = ""; await page.getByRole("button", { name: "重新读取", exact: true }).click();
+    await expect(effort).toHaveValue("off"); expect(f.writes).toHaveLength(1);
+  } finally { await f.close(); }
+});
+
+test("DeepSeek refresh keeps manual draft through loading, failure and an empty catalog", async ({ page }, info) => {
+  await page.setViewportSize({ width: 320, height: 900 }); const f = await fixture(page, false);
+  try {
+    await openModel(page, f); await page.getByLabel("选择模型", { exact: true }).selectOption("__custom__");
+    const input = page.getByLabel("模型 ID", { exact: true }), save = page.getByRole("button", { name: "保存到此 Bot", exact: true });
+    const manual = "manual-provider/" + "model".repeat(40); await input.fill(manual); await expect(input).toHaveValue(manual);
+    let release!: () => void; f.hold = new Promise<void>(resolve => { release = resolve; });
+    await page.getByRole("button", { name: "重新读取", exact: true }).click();
+    await expect(input).toHaveValue(manual); await expect(input).toBeDisabled(); await expect(save).toBeDisabled();
+    f.failure = true; release(); f.hold = undefined;
+    await expect(page.getByRole("alert")).toContainText("暂未完整读取 DeepSeek 模型目录");
+    await expect(input).toHaveValue(manual); await expect(save).toBeDisabled();
+    f.failure = false; f.settings = { ...f.settings, catalogStatus: "no-models", choices: [{ id: "", efforts: [""] }, { id: f.settings.model, efforts: [""] }] };
+    await page.getByRole("button", { name: "重新读取", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: "未提供可用模型" })).toBeVisible(); await expect(input).toHaveValue(manual); await expect(save).toBeDisabled();
+    await page.screenshot({ path: info.outputPath("deepseek-empty-draft.png"), fullPage: true });
+    f.settings = { ...f.settings, catalogStatus: "ready", choices };
+    await page.getByRole("button", { name: "重新读取", exact: true }).click(); await expect(input).toHaveValue(manual); await expect(save).toBeEnabled();
+    expect(f.writes).toEqual([]);
+  } finally { await f.close(); }
+});
+
+for (const width of [1360, 390]) test(`DeepSeek source in create and edit · ${width}`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  const f = await fixture(page, false, "alpha/org/shared", true);
+  try {
+    await newBot(page, f);
+    const source = page.getByRole("combobox", { name: "DeepSeek 配置来源", exact: true });
+    const models = page.getByLabel("模型", { exact: true });
+    await expect(source).toHaveValue("web");
+    await models.selectOption("alpha/org/shared");
+    f.desktopUnavailable = true;
+    await source.selectOption("desktop");
+    await expect(page.getByText(/主机上找不到可用的 DeepSeek Desktop 配置/)).toBeVisible();
+    await expect(page.getByRole("button", { name: width <= 760 ? "仅创建" : "创建 Bot", exact: true })).toBeDisabled();
+    f.desktopUnavailable = false;
+    await page.getByRole("button", { name: "重新读取模型", exact: true }).click();
+    await expect(models).toHaveValue("");
+    await expect(models.locator('option[value="alpha/org/shared"]')).toHaveCount(0);
+    await models.selectOption("desktop/desktop/model");
+    await page.getByLabel("Bot 名称", { exact: true }).fill("Desktop fixture");
+    await page.getByRole("button", { name: width <= 760 ? "仅创建" : "创建 Bot", exact: true }).click();
+    await expect.poll(() => f.creates).toContainEqual(expect.objectContaining({ deepseekConfigSource: "desktop", model: "desktop/desktop/model" }));
+    await page.getByRole("button", { name: width <= 760 ? "返回" : "关闭新建对话", exact: true }).click();
+
+    await page.locator(width <= 760 ? ".mobile-home:visible .mh-row" : ".conversation-row")
+      .filter({ has: page.getByText("DeepSeek model fixture", { exact: true }) }).click();
+    await page.getByRole("button", { name: "查看对话详情", exact: true }).click();
+    await page.getByRole("button", { name: "Bot 设置", exact: true }).click();
+    await expect(source).toHaveValue("web");
+    await source.selectOption("desktop");
+    await page.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(page.getByText("配置来源已保存。", { exact: true })).toBeVisible();
+    expect(f.sourceWrites).toEqual([{ source: "desktop", revision: "a".repeat(64) }]);
+    await page.getByRole("button", { name: "空闲后重启并应用", exact: true }).click();
+    await expect(page.getByText("已安排空闲后重启", { exact: true })).toBeVisible();
+    expect(f.restartCalls).toBe(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  } finally { await f.close(); }
+});

@@ -1,0 +1,86 @@
+{
+  "sourceRevision": "b525a1cb223bb2102dc1bcc887d391bcceb7a5cf",
+  "sourceDirty": true,
+  "clientEntry": {
+    "file": "assets/index-CuRT6J6o.js",
+    "sha256": "f32d26ceb2664fe89a4a8549d68c0cbd2f3097813f4178526ede3ef56d556bfc",
+    "indexSha256": "76493cd748df89f9c6b2704c9ec67dd614ea8d006643850b177b32bf67d92313"
+  },
+  "source": "Production Electron WorkbenchBrowser and built App in an isolated documentation harness. Loopback pairing, fictional site and conversations. The window renderer and native webpage surfaces are captured separately and composited without pixel edits at their actual child-view bounds. No real account, model or installed-App acceptance.",
+  "images": [
+    {
+      "file": "workbench-browser-zh.png",
+      "locale": "zh",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "sha256": "76ad541151964d74221d20d8ab30b871e013a9e111f4d93cd4aa3fb80962df95"
+    },
+    {
+      "file": "workbench-browser-en.png",
+      "locale": "en",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "sha256": "1b31244b84616d750d7e1755426a3002430070454de791f83040c93df72bdc0a"
+    },
+    {
+      "file": "workbench-browser-ja.png",
+      "locale": "ja",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "sha256": "8aab8f61834d7cbaa0a936364c8e75691f0728b34656ed0d02f8bcf2a2cbc7b6"
+    }
+  ],
+  "animations": [
+    {
+      "file": "browser-demo-zh.gif",
+      "frames": 45,
+      "duration": 8.756,
+      "bytes": 522793,
+      "sha256": "a4da6cfc8a26c038bf39aae9a4807f074667cf0dfff3ae8e3f9eaf5bfb6289c9",
+      "locale": "zh",
+      "actions": [
+        "Loaded journal webpage",
+        "Take control",
+        "Scroll the journal",
+        "Open an article link",
+        "Read and scroll the article"
+      ]
+    },
+    {
+      "file": "browser-demo-en.gif",
+      "frames": 44,
+      "duration": 8.655,
+      "bytes": 460751,
+      "sha256": "219a9ac5dcbd04af9b661761c171d76569ed6aaafa3c00a2eb584ab2af6aa438",
+      "locale": "en",
+      "actions": [
+        "Loaded journal webpage",
+        "Take control",
+        "Scroll the journal",
+        "Open an article link",
+        "Read and scroll the article"
+      ]
+    },
+    {
+      "file": "browser-demo-ja.gif",
+      "frames": 44,
+      "duration": 8.698,
+      "bytes": 560053,
+      "sha256": "33d72477ea9322983d05f834b98a4913103cc1d5d5c651b2fc5493bc8a224ce7",
+      "locale": "ja",
+      "actions": [
+        "Loaded journal webpage",
+        "Take control",
+        "Scroll the journal",
+        "Open an article link",
+        "Read and scroll the article"
+      ]
+    }
+  ]
+}

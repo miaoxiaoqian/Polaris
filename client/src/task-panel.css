@@ -1,0 +1,538 @@
+/* Tasks replace the chat in the main workspace. No dock, side tab or window resize. */
+.app-shell > .task-workspace[hidden],
+.app-shell > .conversation-main[hidden],
+.app-shell:has(> .task-workspace:not([hidden])) > .mobile-home { display: none; }
+.app-shell > .task-workspace:not([hidden]) {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+  border-left: 1px solid var(--border);
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+}
+@media (max-width:760px) {
+  .app-shell > .task-workspace:not([hidden]) { border: 0; width: 100%; height: 100%; }
+}
+.tb-task {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  container: tasks / inline-size;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+  -webkit-app-region: no-drag;
+}
+.tb-task * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+.tb-task svg {
+  flex: none;
+}
+.tb-task button,
+.tb-task select,
+.tb-task input,
+.tb-task textarea {
+  font: inherit;
+  color: inherit;
+  box-shadow: none;
+  border: 0;
+  margin: 0;
+  background: transparent;
+  min-height: 0;
+  width: auto;
+  outline-offset: 1px;
+}
+.tb-task button,
+.tb-task select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  padding: 7px 9px;
+  border-radius: 7px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.tb-task button:hover {
+  background: var(--hover);
+}
+.tb-task button:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+.tb-task button.tt-main {
+  background: var(--primary-bg);
+  color: var(--on-primary);
+  font-weight: 550;
+}
+.tb-task .tt-main:hover {
+  background: var(--primary-hover);
+}
+.tb-task select {
+  border: 1px solid var(--border);
+  max-width: 100%;
+  text-overflow: ellipsis;
+  padding: 6px 7px;
+}
+.tb-task .tt-heading,
+.tb-task .tt-host,
+.tb-task .tt-bar,
+.tb-task .tt-tabs,
+.tb-task .tt-tools,
+.tb-task .tt-actions,
+.tb-task .tt-run,
+.tb-task .tt-meta,
+.tb-task .tt-row > span,
+.tb-task .tt-result > strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tb-task .tt-bar {
+  flex: none;
+  padding: 14px 20px 12px;
+  min-height: 62px;
+  -webkit-app-region: drag;
+}
+.tb-task .tt-bar :is(button, .tt-host) { -webkit-app-region: no-drag; }
+.tb-task .tt-heading { flex: none; gap: 6px; margin-right: auto; }
+.tb-task .tt-heading h1 { font-size: 19px; line-height: 1.35; font-weight: 650; margin: 0; }
+.tb-task .tt-heading button { padding: 7px; color: var(--muted); }
+.tb-task .tt-host {
+  position: relative;
+  flex: 0 1 auto;
+  max-width: 44%;
+  gap: 0;
+  color: var(--muted);
+}
+.tb-task .tt-host svg { position: absolute; pointer-events: none; }
+.tb-task .tt-host svg:first-child { left: 8px; }
+.tb-task .tt-host svg:last-child { right: 7px; }
+.tb-task .tt-host select {
+  flex: 1;
+  min-width: 0;
+  appearance: none;
+  border: 0;
+  font-weight: 500;
+  padding: 7px 25px 7px 30px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tb-task .tt-host select:hover {
+  background: var(--hover);
+}
+.tb-task .tt-refresh {
+  color: var(--muted);
+  padding: 7px;
+}
+@keyframes tt-spin {
+  to { transform: rotate(360deg); }
+}
+.tb-task .tt-refresh .spin {
+  animation: tt-spin 0.8s linear infinite;
+}
+.tb-task .tt-channels {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--border);
+}
+.tb-task .tt-pill {
+  display: flex;
+  gap: 2px;
+  flex-direction: column;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.tb-task .tt-pill strong {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--grey);
+  font-weight: 500;
+}
+.tb-task .tt-pill strong:before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+.tb-task .tt-pill[data-ok="true"] strong:before {
+  background: #219675;
+}
+.tb-task .tt-tabs {
+  flex: none;
+  gap: 5px;
+  justify-content: space-between;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border);
+}
+.tb-task .tt-tabs button {
+  padding: 5px 1px 8px;
+  color: var(--muted);
+  font-size: 12px;
+  flex: 0 1 auto;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  gap: 4px;
+}
+.tb-task .tt-tabs button[aria-pressed="true"] {
+  color: var(--text);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.tb-task .tt-tabs small {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.tb-task .tt-error button { font-size:12px; margin-left:8px; background:transparent; color:inherit; text-decoration:underline; }
+.tb-task .tt-error {
+  background: var(--surface);
+  color: light-dark(#a64225, #ffc5a1);
+  padding: 8px 14px;
+}
+.tb-task .tt-cols {
+  display: grid;
+  grid-template-columns: 100%;
+  grid-template-rows: minmax(128px, 45%) minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+}
+.tb-task .tt-cols[data-create="true"],
+.tb-task .tt-cols[data-empty="true"] {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.tb-task .tt-cols[data-create="true"] .tt-inbox {
+  display: none;
+}
+.tb-task .tt-cols[data-create="true"] .tt-detail {
+  grid-row: 1/-1;
+}
+.tb-task .tt-inbox {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 25%, var(--bg));
+}
+.tb-task .tt-tools {
+  flex: none;
+  padding: 11px 14px 7px;
+  gap: 8px;
+  font-size: 12px;
+}
+.tb-task .tt-tools label {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  padding: 0 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--muted);
+  transition: border-color var(--t-fast, 120ms) var(--ease, ease), box-shadow var(--t-fast, 120ms) var(--ease, ease);
+}
+.tb-task .tt-tools label:focus-within {
+  border-color: var(--composer-focus, var(--border-strong));
+  box-shadow: 0 0 0 3px var(--ring, transparent);
+}
+.tb-task input {
+  flex: 1;
+  height: 30px;
+  padding: 3px 6px;
+  color: var(--text);
+}
+.tb-task .tt-tools select {
+  flex: none;
+  background: var(--bg);
+  height: 32px;
+}
+.tb-task .tt-rows {
+  overflow: auto;
+  overscroll-behavior: contain;
+  flex: 1;
+  padding: 0 8px 6px;
+}
+.tb-task .tt-row {
+  display: block;
+  text-align: left;
+  white-space: normal;
+  width: 100%;
+  padding: 10px 11px;
+  margin: 2px 0;
+  border-radius: 9px;
+  contain: layout style;
+  transition: background-color var(--t-fast, 120ms) var(--ease, ease), box-shadow var(--t-fast, 120ms) var(--ease, ease);
+}
+.tb-task .tt-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.tb-task .tt-row[aria-pressed="true"] {
+  background: var(--raised);
+  box-shadow: var(--elev-1, inset 0 0 0 1px var(--border));
+}
+.tb-task .tt-row > span,
+.tb-task .tt-meta,
+.tb-task .tt-run {
+  color: var(--muted);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.tb-task .tt-row time {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+}
+.tb-task .tt-row strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  margin-top: 6px;
+  line-height: 1.45;
+  font-weight: 550;
+}
+.tb-task .tt-elapsed { color:var(--text); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.tb-task .tt-owner { display: flex; align-items: center; gap: 6px; margin-top: 5px; }
+.tb-task .tt-owner > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-task .tt-agent-badge { width: 18px; height: 18px; flex: none; display: inline-block; }
+.tb-task .tt-meta .tt-copy { margin-left: auto; }
+.tb-task .tt-synced { margin-left: auto; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; align-self: center; }
+.tb-task .tt-state {
+  font-size: 11px;
+  padding: 2px 6px;
+  font-weight: 550;
+  border-radius: 5px;
+  color: light-dark(#875008, #ffc578);
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.tb-task .tt-state[data-state="active"] {
+  color: light-dark(#205cc4, #8bb1ff);
+}
+.tb-task .tt-state[data-state="done"] {
+  color: light-dark(#09644e, #79e3be);
+}
+.tb-task .tt-state[data-state="failed"] {
+  color: light-dark(#ad3b30, #ff9a8d);
+}
+.tb-task .tt-detail {
+  padding: 16px 18px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.tb-task .tt-detail h3 {
+  font-size: 16px;
+  line-height: 1.5;
+  margin: 9px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tb-task .tt-detail p {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.65;
+  margin: 8px 0;
+}
+.tb-task .tt-actions {
+  margin-top: 14px;
+  justify-content: flex-end;
+}
+.tb-task .tt-pick {
+  margin-top: 14px;
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+}
+.tb-task .tt-pick select {
+  width: 100%;
+  font-size: 13px;
+}
+.tb-task textarea {
+  width: 100%;
+  padding: 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  height: 140px;
+  resize: vertical;
+  line-height: 1.6;
+}
+.tb-task .tt-run strong {
+  color: var(--text);
+  font-size: 12px;
+}
+.tb-task .tt-result {
+  margin: 14px 0 8px;
+  padding: 14px 15px;
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.tb-task .tt-result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tb-task .tt-result-head > strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tb-task .tt-copy,
+.tb-task .tt-retry {
+  font-size: 12px;
+  padding: 4px 8px;
+  color: var(--muted);
+  border-radius: 6px;
+}
+.tb-task .tt-copy:hover,
+.tb-task .tt-retry:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--hover);
+}
+.tb-task .tt-actions-start {
+  justify-content: space-between;
+  margin-top: 8px;
+}
+.tb-task .tt-result pre {
+  font: inherit;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  margin: 9px 0 0;
+}
+.tb-task .tt-link {
+  font-size: 12px;
+  padding: 6px 0;
+}
+.tb-task .tt-empty {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  justify-content: center;
+  padding: 14px 4px;
+}
+.tb-task .tt-guide {
+  padding: 12px 0;
+}
+.tb-task .tt-guide code {
+  background: var(--surface);
+  border-radius: 6px;
+  padding: 8px;
+  font-size: 12px;
+  display: block;
+  white-space: normal;
+  user-select: text;
+}
+.tb-task .tt-detail pre,
+.tb-task .tt-detail h3 {
+  user-select: text;
+  -webkit-user-select: text;
+}
+@container tasks (max-width: 375px) {
+  .tb-task .tt-tabs small {
+    display: none;
+  }
+  .tb-task .tt-tabs {
+    gap: 3px;
+    padding: 0 10px;
+  }
+  .tb-task .tt-detail {
+    padding: 12px;
+  }
+  .tb-task .tt-run {
+    gap: 6px;
+  }
+  .tb-task .tt-tools,
+  .tb-task .tt-bar {
+    padding-inline: 10px;
+  }
+}
+@container tasks (max-width: 300px) {
+  .tb-task .tt-tabs button {
+    font-size: 11px;
+  }
+  .tb-task .tt-tabs {
+    padding: 0 6px;
+  }
+  .tb-task .tt-host svg {
+    display: none;
+  }
+}
+@container tasks (min-width: 680px) {
+  .tb-task .tt-cols[data-create="false"] {
+    grid-template-columns: 40% minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .tb-task .tt-inbox {
+    border-right: 1px solid var(--border);
+    border-bottom: 0;
+  }
+  .tb-task .tt-bar .tt-host { max-width: 46%; }
+  .tb-task .tt-tabs {
+    justify-content: flex-start;
+    gap: 18px;
+  }
+  .tb-task .tt-tabs button {
+    font-size: 13px;
+  }
+  .tb-task .tt-pill {
+    flex-direction: row;
+    align-items: center;
+    gap: 9px;
+  }
+}
+.tb-task .tt-cols[data-welcome="true"] { display: flex; align-items: center; justify-content: center; overflow: auto; }
+.tb-task .tt-cols[data-welcome="true"] .tt-inbox { display: none; }
+.tb-task .tt-cols[data-welcome="true"] .tt-detail { max-height: 100%; width: min(100%, 440px); }
+.tb-task .tt-guide { text-align: center; padding: 10px 0 36px; }
+.tb-task .tt-guide > svg { color: var(--muted); }
+.tb-task .tt-guide code { margin: 16px auto; width: fit-content; padding: 9px 14px; }
+.tb-task .tt-tabs { overflow-x: auto; scrollbar-width: none; }
+.tb-task .tt-tabs button { flex-shrink: 0; }
+@container tasks (min-width: 680px) {
+  .tb-task .tt-bar { padding: 18px 24px 14px 16px; }
+  .tb-task .tt-tabs { padding: 0 24px; gap: 22px; }
+  .tb-task .tt-tabs button { padding: 9px 1px 11px; }
+  .tb-task .tt-detail { padding: 24px 28px; }
+  .tb-task .tt-detail h3 { font-size: 18px; }
+  .tb-task .tt-detail p { font-size: 13px; }
+  .tb-task .tt-detail form { max-width: 760px; margin-inline: auto; }
+  .tb-task textarea { height: clamp(140px, 27vh, 330px); font-size: 14px; }
+  .tb-task .tt-channels { display: flex; flex-wrap: wrap; gap: 24px; padding: 14px 24px; }
+}
+@container tasks (max-width: 460px) {
+  .tb-task .tt-bar { padding: 10px 8px; gap: 4px; }
+  .tb-task .tt-bar .tt-main span { display: none; }
+  .tb-task .tt-heading { gap: 2px; }
+  .tb-task .tt-heading h1 { font-size: 16px; }
+  .tb-task .tt-host select { padding-left: 7px; padding-right: 20px; }
+  .tb-task .tt-host svg:first-child { display: none; }
+}
+@media (min-width: 761px) {
+  :root[data-window-chrome="mac-overlay"]:not([data-window-fullscreen]) .app-shell.is-sidebar-collapsed > .task-workspace .tt-bar { padding-left: var(--window-controls-width, 78px); }
+}

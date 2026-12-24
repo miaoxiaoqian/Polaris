@@ -1,0 +1,62 @@
+{
+  "format": 1,
+  "kind": "documentation-fixture",
+  "sourceRevision": "b525a1cb223bb2102dc1bcc887d391bcceb7a5cf",
+  "sourceDirty": true,
+  "clientEntry": {
+    "file": "assets/index-CuRT6J6o.js",
+    "sha256": "f32d26ceb2664fe89a4a8549d68c0cbd2f3097813f4178526ede3ef56d556bfc",
+    "indexSha256": "76493cd748df89f9c6b2704c9ec67dd614ea8d006643850b177b32bf67d92313"
+  },
+  "notes": "Real App settings and signed permission changes against disposable Hosts. Fictional names; no model execution or physical-network acceptance.",
+  "captures": [
+    {
+      "file": "bot-permissions-zh.png",
+      "locale": "zh",
+      "viewport": {
+        "width": 1360,
+        "height": 1200
+      },
+      "scale": 2,
+      "kind": "real-settings-dialog",
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "sha256": "4ec69e5b04d631d186bec6ea0a961bb5324d279ca1e82110f7d09ccd8d127b10"
+    },
+    {
+      "file": "bot-permissions-en.png",
+      "locale": "en",
+      "viewport": {
+        "width": 1360,
+        "height": 1200
+      },
+      "scale": 2,
+      "kind": "real-settings-dialog",
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "sha256": "401d30e4d7304076999cf794f739c9a618ee9ea44fd6446260523005892f7dfc"
+    },
+    {
+      "file": "bot-permissions-ja.png",
+      "locale": "ja",
+      "viewport": {
+        "width": 1360,
+        "height": 1200
+      },
+      "scale": 2,
+      "kind": "real-settings-dialog",
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "sha256": "ba40f7c66169eb770c2d0b571c001069aaa75578f2c0b527f67fd3b523bf9503"
+    }
+  ]
+}

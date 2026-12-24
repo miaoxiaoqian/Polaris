@@ -1,0 +1,260 @@
+{
+  "sourceRevision": "b525a1cb223bb2102dc1bcc887d391bcceb7a5cf",
+  "sourceDirty": true,
+  "clientEntry": {
+    "file": "assets/index-CuRT6J6o.js",
+    "sha256": "f32d26ceb2664fe89a4a8549d68c0cbd2f3097813f4178526ede3ef56d556bfc",
+    "indexSha256": "76493cd748df89f9c6b2704c9ec67dd614ea8d006643850b177b32bf67d92313"
+  },
+  "captured": "2026-12-18T10:48:05.053Z",
+  "source": "Real built App, disposable loopback Hubs, fictional projects and ticket states; no model execution",
+  "images": [
+    {
+      "file": "workbench-canvas-zh.png",
+      "locale": "zh",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "sha256": "e7cb89efdcab0f328c6b5c979a8784abf5b434741453856e81fe120f2bb3a83f"
+    },
+    {
+      "file": "workbench-canvas-en.png",
+      "locale": "en",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "sha256": "b83c19274197204cc44bfaad767e18b5dc1083efc4fd5a0269d76a1dcb065883"
+    },
+    {
+      "file": "workbench-whiteboard-zh.png",
+      "locale": "zh",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "sha256": "d2e001fde15ee61a89fc6f088eafb7621da4d06a8a85541b4cb9a82a7e5db196"
+    },
+    {
+      "file": "workbench-notes-zh.png",
+      "locale": "zh",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "sha256": "7b7d1fc44a0406316adbe57e34d7724e701d838c7e2f07233c2c1a071eaa4797"
+    },
+    {
+      "file": "workbench-side-zh.png",
+      "locale": "zh",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "sha256": "a7c910485d6a0206a3f05700bf7705c45763f2a05b3d5af17f6c47cd32a50cb7"
+    },
+    {
+      "file": "chancellor-zh.png",
+      "locale": "zh",
+      "viewport": {
+        "width": 1440,
+        "height": 760
+      },
+      "sha256": "b0e1f8d850aa4c1ab93ae66db0716f62a28efd32f7ed515c1b08882d73beb2f1"
+    },
+    {
+      "file": "workbench-whiteboard-en.png",
+      "locale": "en",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "sha256": "abd89b9cbc69704dd275717cb2c017c411452ce5d79f312c93dc3faebf3d7686"
+    },
+    {
+      "file": "workbench-notes-en.png",
+      "locale": "en",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "sha256": "df69f56e9e8df7605e784ccbba3bd678aed3a90498a56c29f83d3079a055219c"
+    },
+    {
+      "file": "workbench-side-en.png",
+      "locale": "en",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "sha256": "e50287531c66a04745ba553ca137e7e398056532a0bcf70a25017a32c5833752"
+    },
+    {
+      "file": "chancellor-en.png",
+      "locale": "en",
+      "viewport": {
+        "width": 1440,
+        "height": 760
+      },
+      "sha256": "f39bba008f663e5ca0f8b5eb55850bd457221c73b3e52e633565bbf524f01711"
+    },
+    {
+      "file": "workbench-whiteboard-ja.png",
+      "locale": "ja",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "sha256": "acfad9daaecf1b7d74283e53af38fda953ad2013c06f627278d42fa55f9127a1"
+    },
+    {
+      "file": "workbench-notes-ja.png",
+      "locale": "ja",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "sha256": "4a3e0e72834ec84ab5e55f6ecb37514927b61532971a7d6ab455658592070b0a"
+    },
+    {
+      "file": "workbench-side-ja.png",
+      "locale": "ja",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "sha256": "e63779bbc779ea1e580893d1acfacd5671f7e9c7527bcaf800b06dddee6b4568"
+    },
+    {
+      "file": "chancellor-ja.png",
+      "locale": "ja",
+      "viewport": {
+        "width": 1440,
+        "height": 760
+      },
+      "sha256": "e07555e2977c2464e0229a93448b05d959f875f59eb2a8d24e80591a0000c888"
+    }
+  ],
+  "animations": [
+    {
+      "file": "canvas-demo-zh.gif",
+      "frames": 32,
+      "duration": 6.251,
+      "bytes": 116929,
+      "sha256": "8b41d37d6cdae82cbc60e53a6141b1f2d50b123402a778a6a41d999eda629d66",
+      "locale": "zh",
+      "actions": [
+        "Canvas launch page",
+        "Double-click and edit heading",
+        "Review the updated canvas"
+      ]
+    },
+    {
+      "file": "canvas-demo-en.gif",
+      "frames": 13,
+      "duration": 6.617,
+      "bytes": 141276,
+      "sha256": "2516abd47fe4333cbf99e4c3617b30c8873dbac3a1d9621579cf95daf7b7f74d",
+      "locale": "en",
+      "actions": [
+        "Canvas launch page",
+        "Double-click and edit heading",
+        "Review the updated canvas"
+      ]
+    },
+    {
+      "file": "workbench-tools-demo-zh.gif",
+      "frames": 33,
+      "duration": 6.609,
+      "bytes": 227178,
+      "sha256": "73f3d51595e1fb6e033ad01336aa2369d55a9f861d0cb1dd74fe532aab0516da",
+      "locale": "zh",
+      "actions": [
+        "Side panel",
+        "Expand workbench",
+        "Whiteboard",
+        "Markdown note"
+      ]
+    },
+    {
+      "file": "chancellor-demo-zh.gif",
+      "frames": 19,
+      "duration": 3.849,
+      "bytes": 151905,
+      "sha256": "81f87367be27d382156ad7be37c95a648e4b16742778f9884b6511fab2c6cace",
+      "locale": "zh",
+      "viewport": {
+        "width": 1440,
+        "height": 760
+      },
+      "actions": [
+        "Ticket summary",
+        "Expand ticket list"
+      ],
+      "simulatedTicketState": true
+    },
+    {
+      "file": "workbench-tools-demo-en.gif",
+      "frames": 32,
+      "duration": 6.465,
+      "bytes": 261649,
+      "sha256": "7f5e9722afb324ddede087b55ab8bf0dc330d82953136d27461dde808a3860f2",
+      "locale": "en",
+      "actions": [
+        "Side panel",
+        "Expand workbench",
+        "Whiteboard",
+        "Markdown note"
+      ]
+    },
+    {
+      "file": "chancellor-demo-en.gif",
+      "frames": 20,
+      "duration": 4.048,
+      "bytes": 155141,
+      "sha256": "0160f1585971d10d4669ebb935f2cdd16b5c6431096c58164a646b07ee15ef6e",
+      "locale": "en",
+      "viewport": {
+        "width": 1440,
+        "height": 760
+      },
+      "actions": [
+        "Ticket summary",
+        "Expand ticket list"
+      ],
+      "simulatedTicketState": true
+    },
+    {
+      "file": "workbench-tools-demo-ja.gif",
+      "frames": 32,
+      "duration": 6.514,
+      "bytes": 251637,
+      "sha256": "4c305351a6fe0fe90817d263cffc7a4149ad4000791fbdf1144b451cbacdbfc3",
+      "locale": "ja",
+      "actions": [
+        "Side panel",
+        "Expand workbench",
+        "Whiteboard",
+        "Markdown note"
+      ]
+    },
+    {
+      "file": "chancellor-demo-ja.gif",
+      "frames": 20,
+      "duration": 4.016,
+      "bytes": 165272,
+      "sha256": "aedc277919f75d26571c3ae308134516b953889a972567ddcebe8d86343fa5c6",
+      "locale": "ja",
+      "viewport": {
+        "width": 1440,
+        "height": 760
+      },
+      "actions": [
+        "Ticket summary",
+        "Expand ticket list"
+      ],
+      "simulatedTicketState": true
+    }
+  ]
+}

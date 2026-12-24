@@ -1,0 +1,241 @@
+{
+  "clientVersion": "1.11.5",
+  "sourceRevision": "b525a1cb223bb2102dc1bcc887d391bcceb7a5cf",
+  "sourceDirty": true,
+  "clientEntry": {
+    "file": "assets/index-CuRT6J6o.js",
+    "sha256": "f32d26ceb2664fe89a4a8549d68c0cbd2f3097813f4178526ede3ef56d556bfc",
+    "indexSha256": "76493cd748df89f9c6b2704c9ec67dd614ea8d006643850b177b32bf67d92313"
+  },
+  "captured": "2026-12-18T10:39:15.730Z",
+  "source": "Built shared desktop client paired to two disposable loopback Hubs through the visible pairing flow; a real saved Team work workflow bound to four existing conversations (two per Host). The run is started from the real command bar and executed by the App’s own Team work orchestrator. Demonstration parts: Bot replies are scripted and published through each Hub’s store (no model runs); one earlier completed run of the workflow (no node detail) is seeded through the Hub store so Past goals has an entry to pick; the receiving Hubs’ cross-host grant snapshots and the single cross-host handoff transport (passport attestation and delivery) are answered by the capture script instead of a signed Host-to-Host exchange. Not native acceptance.",
+  "images": [
+    {
+      "file": "teamwork-zh.png",
+      "locale": "zh",
+      "viewport": {
+        "width": 1920,
+        "height": 1040
+      },
+      "scale": 2,
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": [
+        "cream-bunny",
+        "peach-patch-cat",
+        "blue-cloud",
+        "pastel-fox"
+      ],
+      "sha256": "c56a21d64c3be5a2ba55ef80a15bdfa81390fdddb67ea17a6bed15da709f244c"
+    },
+    {
+      "file": "teamwork-en.png",
+      "locale": "en",
+      "viewport": {
+        "width": 1920,
+        "height": 1040
+      },
+      "scale": 2,
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": [
+        "cream-bunny",
+        "peach-patch-cat",
+        "blue-cloud",
+        "pastel-fox"
+      ],
+      "sha256": "4641ad766be39f43891a0699e549323707263866f3573095407c24247949925a"
+    },
+    {
+      "file": "teamwork-ja.png",
+      "locale": "ja",
+      "viewport": {
+        "width": 1920,
+        "height": 1040
+      },
+      "scale": 2,
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": [],
+      "visibleAvatars": [
+        "cream-bunny",
+        "peach-patch-cat",
+        "blue-cloud",
+        "pastel-fox"
+      ],
+      "sha256": "aebbb9fcb5834f800c7de7a9f7133f08d022b88b487c1c7886519f36de6e20bd"
+    }
+  ],
+  "animations": [
+    {
+      "file": "teamwork-demo-zh.gif",
+      "frames": 88,
+      "duration": 20.545,
+      "bytes": 876927,
+      "sha256": "f121b80250e872c0491fc268e2de74426e353e52cfc08c7561d05871238e8b0b",
+      "locale": "zh",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "scale": 1.5,
+      "hosts": [
+        "工作室 Mac",
+        "构建 PC"
+      ],
+      "nodes": 4,
+      "edges": [
+        "handoff",
+        "handoff",
+        "review_loop",
+        "handoff"
+      ],
+      "replies": [
+        "research",
+        "writer",
+        "review",
+        "launch"
+      ],
+      "crossHostTransport": {
+        "grants": 7,
+        "attest": 1,
+        "handoff": 1
+      },
+      "consoleErrors": 0,
+      "fixtureCapabilityProbes": {
+        "409 tasks": 5,
+        "503 speed": 4,
+        "503 steer": 5,
+        "503 codex-model": 2
+      },
+      "actions": [
+        "Flow · TW sidebar pill",
+        "saved workflow canvas (4 conversations, 2 Hosts)",
+        "goal typed in the command bar",
+        "开始执行 clicked",
+        "nodes run in order and finish"
+      ],
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": []
+    },
+    {
+      "file": "teamwork-demo-en.gif",
+      "frames": 91,
+      "duration": 20.559,
+      "bytes": 880167,
+      "sha256": "b333b527f83488ecbb2b0c29a57b6c0c6b093ff69e11e3a428969be44b8bb074",
+      "locale": "en",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "scale": 1.5,
+      "hosts": [
+        "Studio Mac",
+        "Build PC"
+      ],
+      "nodes": 4,
+      "edges": [
+        "handoff",
+        "handoff",
+        "review_loop",
+        "handoff"
+      ],
+      "replies": [
+        "research",
+        "writer",
+        "review",
+        "launch"
+      ],
+      "crossHostTransport": {
+        "grants": 5,
+        "attest": 1,
+        "handoff": 1
+      },
+      "consoleErrors": 0,
+      "fixtureCapabilityProbes": {
+        "409 tasks": 4,
+        "503 steer": 4,
+        "503 speed": 3,
+        "503 codex-model": 2
+      },
+      "actions": [
+        "Flow · TW sidebar pill",
+        "saved workflow canvas (4 conversations, 2 Hosts)",
+        "goal typed in the command bar",
+        "Run Workflow clicked",
+        "nodes run in order and finish"
+      ],
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": []
+    },
+    {
+      "file": "teamwork-demo-ja.gif",
+      "frames": 91,
+      "duration": 20.611,
+      "bytes": 974700,
+      "sha256": "d5649ada8cc87823e5bfc33e35aa64855d7cec898eb5092363413c52e5ae7a6c",
+      "locale": "ja",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "scale": 1.5,
+      "hosts": [
+        "スタジオ Mac",
+        "ビルド PC"
+      ],
+      "nodes": 4,
+      "edges": [
+        "handoff",
+        "handoff",
+        "review_loop",
+        "handoff"
+      ],
+      "replies": [
+        "research",
+        "writer",
+        "review",
+        "launch"
+      ],
+      "crossHostTransport": {
+        "grants": 5,
+        "attest": 1,
+        "handoff": 1
+      },
+      "consoleErrors": 0,
+      "fixtureCapabilityProbes": {
+        "409 tasks": 5,
+        "503 speed": 4,
+        "503 steer": 5,
+        "503 codex-model": 2
+      },
+      "actions": [
+        "Flow · TW sidebar pill",
+        "saved workflow canvas (4 conversations, 2 Hosts)",
+        "goal typed in the command bar",
+        "実行開始 clicked",
+        "nodes run in order and finish"
+      ],
+      "palette": "mono",
+      "monoAccent": "warm-gray",
+      "theme": "light",
+      "accentFill": "#e7e2dc",
+      "layoutSwitches": []
+    }
+  ]
+}

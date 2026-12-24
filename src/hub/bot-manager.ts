@@ -1,0 +1,1257 @@
+import { DEEPSEEK_DESKTOP_SOURCE_UNAVAILABLE } from "../runtime/deepseek-config-source.js";
+import type { DeepSeekConfigSource } from "../state/deepseek-config-source.js";
+import { deepseekSourceSettings } from "../runtime/deepseek-source-settings.js";
+import { resolvePiExecutable } from "../runtime/pi-executable.js";
+import { resolveOmpExecutable } from "../runtime/omp-executable.js";
+import { resolveOpenCodeExecutable } from "../runtime/opencode-executable.js";
+import { isValidOpenCodeModelId } from "../runtime/opencode-model-discovery.js";
+import { HubEngineSettings } from "./engine-settings.js";
+import { HubCustomAgents } from "./custom-agents.js";
+import { refreshWindowsRegistryPath } from "../runtime/windows-registry-path.js";
+import { assignNewBotAvatar } from "./bot-avatar-default.js";
+import { publishExclusive } from "../state/publish-exclusive.js";
+import { findCatalogExecutable, resolveEngineExecutable } from "../runtime/engine-process.js";
+import { enginePlatformSupport } from "../runtime/engine-platform-support.js";
+import { resolveDeepSeekExecutable } from "../runtime/deepseek-executable.js";
+import { killProcessTree } from "../codex/process-tree.js";
+import { applyPermission, currentPermission, defaultPermission, permissionOptions } from "../state/permission-options.js";
+import { isRunActive, runSummarySchema } from "../client-protocol/run.js";
+import { antigravityEffortChoices, preferredAntigravityModel, type AntigravityModel } from "../codex/antigravity-models.js";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { fork, type ChildProcess } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { lstat, mkdir, readFile, rmdir, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { z } from "zod";
+import { hostEngineSchema } from "../client-protocol/engine-settings.js";
+import { CORE_BRIDGE_RUNTIME_ENV_KEYS, parseCoreEnvExtras, parseCoreEnvFile } from "../core/env-parser.js";
+import { inspectEngineCli, pickEngineLaunchEnv, type EngineCliSnapshot } from "../runtime/engine-cli-fingerprint.js";
+import { DEFAULT_CLI_WATCH_POLL_MS, DEFAULT_CLI_WATCH_SETTLE_MS, EngineCliWatcher } from "../runtime/engine-cli-watcher.js";
+import { RedactedLogTail } from "../runtime/redacted-log-tail.js";
+import { idSchema } from "../client-protocol/index.js";
+import { createBotSchema, type CreateBotInput, type BotCatalog } from "../client-protocol/bots.js";
+import { defaultDispatcherSettings } from "../client-protocol/dispatch.js";
+import { saveDispatcherSettingsInTransaction } from "./dispatch.js";
+import type { RemoteTicketWorkspace } from "./dispatch-remote.js";
+import { CODEX_MODEL_CHOICES } from "../codex/model-capabilities.js";
+import { deepseekCatalogHome, fallbackModelCatalog, type ModelCatalogRead } from "../runtime/model-catalog.js";
+import { ModelCatalogCache, type CachedModelCatalog, type ModelCatalogRequest } from "./model-catalog-cache.js";
+import { antigravitySupportsAcp } from "../codex/antigravity-acp-support.js";
+import { findDeepSeekModel } from "../codex/deepseek-models.js";
+import { decodePiModel } from "../codex/pi-models.js";
+import { readEngineCapabilities } from "../runtime/bot-capabilities.js";
+import { applyEngineSelection, getEngineEffortValidationError, loadInstanceConfig, readValidatedConfigFile, resolveInstanceWorkspacePath, updateInstanceConfig, type InstanceEngine } from "../state/instance-config.js";
+import { raceAbort } from "../runtime/abort-race.js";
+import { hashSecret } from "./auth.js";
+import { HubError, type Bot, type HubStore, type TransactionGuard } from "./store.js";
+import { DEFAULT_UNCLEAN_BOOT_WINDOW_MS } from "../runtime/restart-loop-guard.js";
+import { appendServiceLifecycleEventSync } from "../runtime/service-lifecycle-log.js";
+import { GatewayReceipts } from "../gateway/receipts.js";
+import { drainCancelledSchema, drainStatusReceiptSchema, manualRestartCapabilitySchema, manualRestartReceiptSchema, restartQueuedSchema, workerCliBindingSchema, workerCliNotReadySchema, type DrainBlocker, type ManualRestartReceipt, type ManualRestartRequest } from "../gateway/control.js";
+import type { BotRestartStatus } from "../client-protocol/bot-restart.js";
+
+export { createBotSchema, type CreateBotInput, type BotCatalog } from "../client-protocol/bots.js";
+type Managed = { bot_id: string; owner_id: string; request_id: string; specification_json: string };
+type CatalogEngine = BotCatalog["engines"][number];
+/** Internal only: whether the list came from an earlier answer still being replaced. */
+type EngineRead = CatalogEngine & { stale?: true; readAt: number };
+type DeepSeekCreationCheck = { catalog: CachedModelCatalog; signal: AbortSignal };
+type DeepSeekCreationProbe = { probe: () => Promise<CachedModelCatalog | undefined>; signal: AbortSignal };
+export interface BotManagerOptions {
+  entrypoint: string;
+  env?: NodeJS.ProcessEnv;
+  engineSettings?: HubEngineSettings;
+  customAgents?: HubCustomAgents;
+  /** Replay dispatch after this Bot’s restart admission fence is released. */
+  onRestartAdmissionResumed?: (botId: string) => void;
+  cliWatch?: {
+    enabled?: boolean;
+    pollIntervalMs?: number;
+    settleMs?: number;
+  };
+}
+const restartResultSchema = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), result: z.object({ text: z.string() }) }),
+  z.object({ ok: z.literal(false), error: z.enum(["hub_stopping", "bot_worker_stopping", "restart_send_failed", "restart_confirmation_unavailable", "operation_failed", "operation_interrupted", "engine_settings_unavailable"]) }),
+]);
+type RestartResult = z.infer<typeof restartResultSchema>;
+type RestartAttempt = {
+  child: ChildProcess;
+  generation: string;
+  startedAt: number;
+  finishedAt?: number;
+  phase: Exclude<BotRestartStatus["phase"], "none">;
+  blockers: BotRestartStatus["blockers"];
+  manualControl: boolean;
+  workerRequired?: boolean;
+  cancelRequested?: boolean;
+  cancellation?: Promise<void>;
+};
+const restartScheduled = { ok: true, result: { text: "已安排空闲后重启" } } as const;
+const restartWaitingForCli = { ok: true, result: { text: "正在等待引擎 CLI 安装完成后自动重启。" } } as const;
+
+function readBotEngineAndEnvSync(stateDir: string, hostEnv: NodeJS.ProcessEnv): { engine: InstanceEngine; env: NodeJS.ProcessEnv } {
+  let engine: InstanceEngine = "codex";
+  try {
+    const raw = JSON.parse(readFileSync(path.join(stateDir, "config.json"), "utf8")) as { engine?: unknown };
+    const parsed = hostEngineSchema.safeParse(raw?.engine);
+    if (parsed.success) engine = parsed.data;
+  } catch { /* fallback to codex */ }
+  const env: NodeJS.ProcessEnv = pickEngineLaunchEnv(hostEnv);
+  // Mirror loadGatewayEnvironment() precedence for all CLI-resolution keys
+  // (including PI_EXECUTABLE, OMP_EXECUTABLE, DSH_EXECUTABLE, KIMI_EXECUTABLE, etc.)
+  // while keeping all non-CLI/secret keys out of parent watcher state.
+  const home = hostEnv.HOME ?? hostEnv.USERPROFILE;
+  const files = [
+    path.join(stateDir, "bot.env"),
+    path.join(stateDir, "lark.env"),
+    ...(home ? [path.join(home, ".tarobot", "integrations.env"), path.join(home, ".cctb", "shared.env")] : []),
+  ];
+  for (const [index, file] of files.entries()) {
+    let text: string;
+    try { text = readFileSync(file, "utf8"); } catch { continue; }
+    const values: Record<string, string | undefined> = parseCoreEnvExtras(text);
+    if (index < 2) {
+      const settings = parseCoreEnvFile(text);
+      for (const key of CORE_BRIDGE_RUNTIME_ENV_KEYS) {
+        if (settings[key] !== undefined) values[key] = settings[key];
+      }
+    }
+    for (const [key, value] of Object.entries(pickEngineLaunchEnv(values))) {
+      const exists = env[key] !== undefined || (process.platform === "win32" && Object.keys(env).some(existing => existing.toUpperCase() === key.toUpperCase()));
+      if (!exists && value !== undefined) env[key] = value;
+    }
+  }
+  return { engine, env };
+}
+/** Each Bot owns a normal TaroCub config, workspace, session store and process.
+ * Only newly created instances under this Hub's directory are managed here. */
+export class BotManager {
+  private children = new Map<string, ChildProcess>();
+  private failures = new Map<string, number[]>();
+  private timers = new Map<string, ReturnType<typeof setTimeout>>();
+  private tail: Promise<unknown> = Promise.resolve();
+  private stopping = false;
+  private creationAdmission = new AbortController();
+  private draining = false;
+  private drainTail: Promise<void> = Promise.resolve();
+  private drainOperations = 0;
+  private drainId?: string;
+  private drainTimer?: ReturnType<typeof setTimeout>;
+  private drainCancelling = false;
+  private drainBlockers = new Map<ChildProcess, DrainBlocker[]>();
+  private deleted = new Set<string>();
+  private logs = new Map<string, RedactedLogTail>();
+  private restartReceipts = new Map<string, GatewayReceipts>();
+  private restartPending = new Map<string, Promise<RestartResult>>();
+  private restartAdmissionPaused = new WeakSet<ChildProcess>();
+  private restartQueued = new WeakSet<ChildProcess>();
+  private manualRestartWorkers = new WeakSet<ChildProcess>();
+  private restartAttempts = new Map<string, RestartAttempt>();
+  private cliUpdateRestartChildren = new WeakMap<ChildProcess, string | null>();
+  private cliNotReadyChildren = new WeakSet<ChildProcess>();
+  private cliRespawnUnconfirmed = new WeakSet<ChildProcess>();
+  private cliUpdateRespawn = new Map<string, string | null>();
+  private cliRespawnWait = new Map<string, { fingerprint: string | null; observedAt: number }>();
+  private knownCliBots = new Set<string>();
+  private restartTasks = new Set<Promise<RestartResult>>();
+  private readonly cliWatcher: EngineCliWatcher;
+  private readonly cliWatchEnabled: boolean;
+  private readonly cliWatchPollMs: number;
+  private readonly cliWatchSettleMs: number;
+  /** Bots whose last launch was refused because the engine path settings were unreadable. */
+  private settingsBlocked = new Set<string>();
+  /** Engine model lists shared by every catalog reader of this Hub. */
+  private catalogCache?: ModelCatalogCache;
+  private readonly engineSettings: HubEngineSettings;
+  private readonly customAgents: HubCustomAgents;
+  private get catalogs(): ModelCatalogCache { return this.catalogCache ??= new ModelCatalogCache({ deepseekCatalogHome: deepseekCatalogHome(this.directory) }); }
+  constructor(readonly store: HubStore, readonly directory: string, readonly options: BotManagerOptions, readonly instanceUrl: () => string, readonly changed: (id: string) => Promise<void>, readonly warn?: (line: string) => void) {
+    this.engineSettings = options.engineSettings ?? new HubEngineSettings(directory, () => options.env ?? process.env);
+    this.customAgents = options.customAgents ?? new HubCustomAgents(directory, () => this.engineSettings.environment());
+    this.cliWatchEnabled = options.cliWatch?.enabled !== false;
+    this.cliWatchPollMs = Math.max(25, options.cliWatch?.pollIntervalMs ?? DEFAULT_CLI_WATCH_POLL_MS);
+    this.cliWatchSettleMs = Math.max(0, options.cliWatch?.settleMs ?? DEFAULT_CLI_WATCH_SETTLE_MS);
+    this.cliWatcher = new EngineCliWatcher({
+      ...options.cliWatch,
+      isPaused: () => this.stopping || this.draining,
+      onUpdateDetected: ({ botId, child, engine, current }) => this.requestCliUpdateRestart(botId, child, engine, current.fingerprint),
+    });
+  }
+  private get baseEnv(): NodeJS.ProcessEnv { return this.options.env ?? process.env; }
+  private get env(): NodeJS.ProcessEnv {
+    // HubEngineSettings.read() already turns an unreadable settings file into HubError 503.
+    return this.engineSettings.environment();
+  }
+  async ensureDiscovery(options: { timeoutMs?: number; forceRefresh?: boolean; registryRefreshed?: boolean; boundedMs?: number; allowStale?: boolean } = {}): Promise<void> {
+    const work = this.engineSettings.warmDiscovery({ timeoutMs: options.timeoutMs, forceRefresh: options.forceRefresh, registryRefreshed: options.registryRefreshed }).catch(() => undefined);
+    // Keep serving the last snapshot while routine requests refresh it.
+    if (options.allowStale && !options.forceRefresh && this.engineSettings.hasDiscoverySnapshot) return;
+    if (options.boundedMs && options.boundedMs > 0) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          work,
+          new Promise<void>(resolve => {
+            timer = setTimeout(resolve, options.boundedMs);
+            timer.unref();
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+      return;
+    }
+    await work;
+  }
+  private refreshEnvironment(force = false): Promise<string[]> { return refreshWindowsRegistryPath(this.baseEnv, { force }); }
+  async capabilities(engine: Exclude<InstanceEngine, "custom-acp">) { await this.refreshEnvironment(); return readEngineCapabilities(engine, { env: this.env }); }
+  private engineBinaries(env = this.env): Record<Exclude<InstanceEngine, "custom-acp">, string> {
+    // Some resolvers scan PATH. Look up only the engine being read in this turn.
+    return {
+      codex: env.CODEX_EXECUTABLE || "codex",
+      claude: env.CLAUDE_EXECUTABLE || "claude",
+      kimi: env.KIMI_EXECUTABLE || "kimi",
+      get deepseek() { return resolveDeepSeekExecutable(env); },
+      antigravity: env.ANTIGRAVITY_EXECUTABLE || "agy",
+      get pi() { return resolvePiExecutable(env); },
+      get omp() { return resolveOmpExecutable(env); },
+      get opencode() { return resolveOpenCodeExecutable(env); },
+    };
+  }
+  engineAvailable(engine: InstanceEngine): boolean {
+    if (engine === "custom-acp") return this.customAgents.list().agents.some(agent => agent.available);
+    if (!enginePlatformSupport(engine).supported) return false;
+    const env = this.env;
+    return !!resolveEngineExecutable(this.engineBinaries(env)[engine], env);
+  }
+  private agyAcp?: { executable: string; at: number; supported: Promise<boolean> };
+  /** Whether a Bot created now runs Antigravity through `agy acp`: the installed CLI must be new enough.
+   * Read at most once a minute; the catalog asks every time the creation dialog opens. */
+  private async antigravityAcp(env = this.env): Promise<boolean> {
+    const resolved = await findCatalogExecutable(this.engineBinaries(env).antigravity, env), now = Date.now();
+    if (!resolved) return false;
+    if (this.agyAcp?.executable !== resolved || now - this.agyAcp.at >= 60_000) this.agyAcp = { executable: resolved, at: now, supported: antigravitySupportsAcp(resolved, env) };
+    return this.agyAcp.supported;
+  }
+  private engineEntry(id: InstanceEngine, available: boolean, catalog: Pick<ModelCatalogRead, "choices" | "status" | "deepseekSourceUnavailable" | "failureReason">, runtime?: "acp", platformUnsupported = false): CatalogEngine {
+    const models = catalog.choices;
+    const defaults: Record<string, unknown> = {}; applyEngineSelection(defaults, id);
+    if (id === "antigravity") defaults.model = preferredAntigravityModel(models);
+    return { id, available: !platformUnsupported && available, ...(platformUnsupported ? { platformUnsupported: true as const } : {}), models, ...(catalog.deepseekSourceUnavailable ? { deepseekSourceUnavailable: true } : {}), ...(catalog.status ? { catalogStatus: catalog.status } : {}), ...(catalog.failureReason ? { catalogFailureReason: catalog.failureReason } : {}), permissions: { defaultChoice: defaultPermission(id), choices: permissionOptions(id, runtime) }, defaultModel: String(defaults.model ?? (id === "codex" ? CODEX_MODEL_CHOICES[0] : "")), defaultEffort: String(defaults.effort ?? "") };
+  }
+  /** One engine's catalog entry, read through the Hub cache. */
+  async engineCatalog(id: Exclude<InstanceEngine, "custom-acp">, workspace?: string, request: ModelCatalogRequest = {}, discoveryReady = false): Promise<EngineRead> {
+    await this.refreshEnvironment(!!request.refresh);
+    this.engineSettings.assertReadable();
+    if (!discoveryReady) await this.ensureDiscovery({ allowStale: true });
+    const env = this.env;
+    return this.readEngineCatalog(id, workspace, request, env, this.engineBinaries(env)[id]);
+  }
+
+  private async readEngineCatalog(id: Exclude<InstanceEngine, "custom-acp">, workspace: string | undefined, request: ModelCatalogRequest, env: NodeJS.ProcessEnv, executable: string, found?: boolean): Promise<EngineRead> {
+    const support = enginePlatformSupport(id);
+    const available = support.supported && (found ?? !!(await findCatalogExecutable(executable, env)));
+    const placeholder: Pick<ModelCatalogRead, "choices"> = { choices: [{ id: "", efforts: [""] }] }, now = Date.now();
+    if (!support.supported) return { ...this.engineEntry(id, false, placeholder, undefined, true), readAt: now };
+    if ((id === "pi" || id === "omp" || id === "opencode") && workspace && !(path.isAbsolute(workspace) && await stat(workspace).then(s => s.isDirectory(), () => false))) return { ...this.engineEntry(id, available, { ...placeholder, status: "unavailable" }), readAt: now };
+    if ((id === "antigravity" || id === "pi" || id === "omp" || id === "opencode" || id === "deepseek") && !available) return { ...this.engineEntry(id, available, placeholder), readAt: now };
+    // A missing CLI cannot answer; its built-in list is what a failed read gives.
+    if ((id === "claude" || id === "codex") && !available) return { ...this.engineEntry(id, available, fallbackModelCatalog(id)), readAt: now };
+    const result = await this.catalogs.get(id, env, executable, workspace, {
+      ...request,
+      ...(id === "deepseek" && request.interactiveDeepSeek ? {
+        beforeDeepSeekRetry: async () => {
+          await request.beforeDeepSeekRetry?.();
+          const current = this.env;
+          return { env: current, executable: resolveDeepSeekExecutable(current) };
+        },
+      } : {}),
+    });
+    // The choices describe what a Bot created now will get; see prepare().
+    const runtime = id === "antigravity" && await this.antigravityAcp(env) ? "acp" as const : undefined;
+    return { ...this.engineEntry(id, available, result, runtime), readAt: result.readAt, ...(result.stale ? { stale: true as const } : {}) };
+  }
+  /** Shared catalog for the App, CLI, and dispatch. New Bot may defer the DeepSeek model probe. */
+  async catalog(workspace?: string, freshEngine?: InstanceEngine, options: { forceRefresh?: boolean; includeCustomAgents?: boolean; includeWorkspaceMetadata?: boolean; deepseekConfigSource?: DeepSeekConfigSource; includeCatalogFailureReason?: boolean; deferDeepseek?: boolean; interactiveDeepSeek?: boolean; beforeDeepSeekRetry?: () => Promise<void> } = {}): Promise<BotCatalog> {
+    const forceRefresh = !!freshEngine || !!options.forceRefresh;
+    await this.refreshEnvironment(forceRefresh);
+    this.engineSettings.assertReadable();
+    // refreshEnvironment() just did the one registry query this re-detect needs.
+    await this.ensureDiscovery({ forceRefresh, registryRefreshed: true, allowStale: true });
+    // This read-only catalog uses one environment for all engines. Rebuilding
+    // it per entry repeats filesystem probes, including slow mounted PATHs.
+    const env = await this.engineSettings.catalogEnvironment(), bins = this.engineBinaries(env);
+    const ids = Object.keys(bins) as Exclude<InstanceEngine, "custom-acp">[];
+    const deepseekConfigSource = options.deepseekConfigSource ?? "web";
+    // These three installers check PATH before trying their own locations.
+    // Look up PATH asynchronously once, then check only those locations on a miss.
+    const fallback = this.engineBinaries({ ...env, PATH: "" });
+    const engines = await Promise.all(ids.map(async id => {
+      const searchFirst = (id === "pi" && !env.PI_EXECUTABLE) || (id === "omp" && !env.OMP_EXECUTABLE)
+        || (id === "opencode" && !env.OPENCODE_EXECUTABLE);
+      let command: string, resolved: string | undefined;
+      if (searchFirst && process.platform !== "win32") {
+        resolved = await findCatalogExecutable(id, env);
+        command = resolved ?? fallback[id];
+        if (!resolved && command !== id) resolved = await findCatalogExecutable(command, env);
+      } else {
+        command = bins[id];
+        resolved = await findCatalogExecutable(command, env);
+      }
+      if (id === "deepseek" && options.deferDeepseek && freshEngine !== id) {
+        const support = enginePlatformSupport(id);
+        const available = support.supported && !!resolved;
+        const entry = this.engineEntry(id, available, { choices: [{ id: "", efforts: [""] }] }, undefined, !support.supported);
+        return available ? { ...entry, catalogDeferred: true as const } : entry;
+      }
+      const { readAt: _readAt, stale: _stale, catalogFailureReason, ...entry } = await this.readEngineCatalog(
+        id, workspace,
+        { refresh: freshEngine === id, deepseekConfigSource: options.deepseekConfigSource, interactiveDeepSeek: options.interactiveDeepSeek, beforeDeepSeekRetry: options.beforeDeepSeekRetry },
+        env, resolved ?? command, !!resolved,
+      );
+      return options.includeCatalogFailureReason && catalogFailureReason ? { ...entry, catalogFailureReason } : entry;
+    }));
+    const catalog: BotCatalog = {
+      engines,
+      deepseekConfigSource,
+      ...(options.includeCustomAgents ? { customAgents: await this.customAgents.catalog(env) } : {}),
+    };
+    if (options.includeWorkspaceMetadata) {
+      const managed = await this.store.db.serial(() => this.store.db.all<{ bot_id: string }>(
+        "SELECT m.bot_id FROM managed_bots m JOIN bots b ON b.id=m.bot_id WHERE b.deleted_at IS NULL",
+      ));
+      catalog.workspacePathRoot = path.resolve(path.sep);
+      catalog.managedPrivateWorkspaces = managed.map(({ bot_id }) => ({
+        botId: bot_id,
+        path: path.resolve(this.directory, "bots", bot_id, "workspace"),
+      }));
+    }
+    return catalog;
+  }
+  async restore(): Promise<void> {
+    await this.refreshEnvironment();
+    await this.ensureDiscovery({ boundedMs: 2_500 });
+    const rows = await this.store.db.serial(() => this.store.db.all<Managed>("SELECT m.* FROM managed_bots m JOIN bots b ON b.id=m.bot_id WHERE b.deleted_at IS NULL"));
+    for (const row of rows) {
+      try {
+        await this.prepare(row);
+        const stateDir = path.join(this.directory, "bots", row.bot_id);
+        const cfg = await loadInstanceConfig(stateDir).catch(() => undefined);
+        const ws = cfg ? resolveInstanceWorkspacePath(cfg) ?? path.resolve(path.join(stateDir, "workspace")) : undefined;
+        if (ws) await this.store.botStatus(row.bot_id, { workspacePath: path.resolve(ws) }).catch(() => undefined);
+        this.launch(row.bot_id);
+      } catch { await this.store.audit("bot.start_failed", null, { botId: row.bot_id }); }
+    }
+  }
+  create(userId: string, input: CreateBotInput, validate?: TransactionGuard, options: { internal?: true; dispatcherId?: string; includeCatalogFailureReason?: boolean; interactiveDeepSeek?: boolean } = {}): Promise<Bot> {
+    const authorize = async () => { await validate?.(); await this.store.requireOwner(userId); };
+    const attempt = async (checked?: DeepSeekCreationCheck): Promise<Bot | DeepSeekCreationProbe> => {
+      if (this.stopping || this.draining || checked?.signal.aborted) throw new HubError("hub_draining", 503);
+      await this.store.db.serial(authorize);
+      const spec = createBotSchema.parse(input);
+      if (spec.role === "worker" && !options.internal) throw new HubError("bot_role_forbidden", 403);
+      if (spec.permission && !permissionOptions(spec.engine).some(option => option.id === spec.permission)) throw new HubError("permissions_incompatible");
+      const incompatible = getEngineEffortValidationError(spec.engine, spec.effort || undefined, spec.model || undefined);
+      if (incompatible) throw new HubError("bot_effort_incompatible");
+      if ((spec.engine === "pi" || spec.engine === "omp") && spec.model && !decodePiModel(spec.model)) throw new HubError("model_id_invalid");
+      if (spec.engine === "opencode" && spec.model && !isValidOpenCodeModelId(spec.model)) throw new HubError("model_id_invalid");
+      const botId = `client_${createHash("sha256").update(`${userId}:${spec.requestId}`).digest("hex").slice(0, 24)}`;
+      if (await this.store.db.serial(() => this.store.db.get("SELECT 1 FROM bots WHERE id=? AND deleted_at IS NOT NULL", [botId]))) throw new HubError("bot_deleted", 410);
+      let row = await this.store.db.serial(() => this.store.db.get<Managed>("SELECT * FROM managed_bots WHERE bot_id=?", [botId]));
+      if (row && row.specification_json !== JSON.stringify(spec)) throw new HubError("idempotency_conflict", 409);
+      const creating = !row;
+      await this.refreshEnvironment();
+      if (!row) {
+        if (spec.workspace && (!path.isAbsolute(spec.workspace) || !await stat(spec.workspace).then((s) => s.isDirectory(), () => false))) throw new HubError("bot_workspace_unavailable");
+        void this.env;
+        if (spec.engine === "custom-acp") {
+          const customAgent = spec.customAgentId ? this.customAgents.find(spec.customAgentId) : undefined;
+          if (!customAgent || !customAgent.available) throw new HubError("bot_engine_unavailable", 409);
+        } else {
+          if (!enginePlatformSupport(spec.engine).supported) throw new HubError("bot_engine_unsupported", 409);
+          await this.ensureDiscovery({ allowStale: this.engineAvailable(spec.engine) });
+          if (!this.engineAvailable(spec.engine)) throw new HubError("bot_engine_unavailable", 409);
+        }
+        if (spec.engine === "deepseek") {
+          const workspace = spec.workspace || undefined;
+          if (!checked) {
+            const env = this.env, executable = resolveDeepSeekExecutable(env), signal = this.creationAdmission.signal;
+            // No native catalog read belongs to the mutation queue. Re-enter it
+            // after the probe to recheck authorization, admission and idempotency.
+            const probe = () => raceAbort<CachedModelCatalog | undefined>(() => this.catalogs.get("deepseek", env, executable, workspace, {
+              validateDeepSeekCreation: true,
+              deepseekConfigSource: spec.deepseekConfigSource,
+              interactiveDeepSeek: options.interactiveDeepSeek,
+              beforeDeepSeekRetry: async () => {
+                if (signal.aborted) throw new HubError("hub_draining", 503);
+                await this.store.db.serial(authorize);
+                if (signal.aborted) throw new HubError("hub_draining", 503);
+                const current = this.env;
+                return { env: current, executable: resolveDeepSeekExecutable(current) };
+              },
+            }), signal, () => undefined);
+            return { probe, signal };
+          }
+          const catalog = checked.catalog;
+          if (catalog.deepseekSourceUnavailable) throw new HubError(DEEPSEEK_DESKTOP_SOURCE_UNAVAILABLE, 409);
+          if (catalog.status !== "ready" && catalog.status !== "no-models") {
+            const reason = options.includeCatalogFailureReason ? catalog.failureReason : undefined;
+            throw new HubError(reason === "timeout" ? "model_catalog_timeout" : reason === "provider_failure" ? "model_catalog_provider_failure" : "model_catalog_unavailable", 409);
+          }
+          await this.requireCurrentDeepSeekCreation(spec, checked);
+          const selected = catalog.status === "ready" ? findDeepSeekModel(catalog.choices, spec.model) : undefined;
+          if (!selected?.provider || !selected.modelId) throw new HubError("model_unavailable", 409);
+          if (!selected.efforts.includes(spec.effort)) throw new HubError("bot_effort_incompatible");
+        } else if (spec.engine !== "custom-acp" && ((spec.engine === "pi" || spec.engine === "omp" || spec.engine === "opencode") && spec.model || spec.effort && (spec.engine === "kimi" || spec.engine === "pi" || spec.engine === "omp" || spec.engine === "opencode" || spec.engine === "antigravity"))) {
+          const workspace = spec.engine === "pi" || spec.engine === "omp" || spec.engine === "opencode" ? spec.workspace || undefined : undefined;
+          let engine = await this.engineCatalog(spec.engine, workspace, {}, true);
+          // A stale list is fine to show, not to validate against: wait for its replacement.
+          if (engine.stale) engine = await this.engineCatalog(spec.engine, workspace, { after: engine.readAt }, true);
+          if (!engine.available) throw new HubError("bot_engine_unavailable", 409);
+          if (spec.engine === "kimi" && engine.models.find(model => model.id === spec.model)?.efforts.includes(spec.effort) === false) throw new HubError("bot_effort_incompatible");
+          if (spec.engine === "pi" || spec.engine === "omp" || spec.engine === "opencode") {
+            const listed = engine.models.find(model => model.id === spec.model);
+            // A model a complete list leaves out is the problem, not the effort; an incomplete list cannot refuse a model.
+            if (spec.model && !listed && engine.catalogStatus === "ready") throw new HubError("model_unavailable", 409);
+            if (spec.effort && !listed?.efforts.includes(spec.effort)) throw new HubError("bot_effort_incompatible");
+          }
+          if (spec.engine === "antigravity" && !antigravityEffortChoices(engine.models as AntigravityModel[], spec.model).includes(spec.effort)) throw new HubError("bot_effort_incompatible");
+        }
+        await this.store.db.serial(authorize);
+        row = { bot_id: botId, owner_id: userId, request_id: spec.requestId, specification_json: JSON.stringify(spec) };
+        const secret = await this.prepare(row);
+        const initialWorkspace = path.resolve(spec.workspace || path.join(this.directory, "bots", botId, "workspace"));
+        await this.store.db.transaction(async () => {
+          await authorize();
+          if (checked) await this.requireCurrentDeepSeekCreation(spec, checked);
+          await this.store.db.run("INSERT INTO bots(id,name,secret_hash,engine,model,effort,role,workspace_path) VALUES(?,?,?,?,?,?,?,?)", [botId, spec.name, hashSecret(secret), spec.engine, spec.model, spec.effort, spec.role ?? "", initialWorkspace]);
+          if (spec.role === "dispatcher") await saveDispatcherSettingsInTransaction(this.store.db, botId, spec.dispatcher ?? defaultDispatcherSettings());
+          await this.store.db.run("INSERT INTO managed_bots VALUES(?,?,?,?)", [botId, userId, spec.requestId, row!.specification_json]);
+          if (options.internal && options.dispatcherId && spec.role === "worker") await this.store.db.run("INSERT INTO dispatch_workers VALUES(?,?,?) ON CONFLICT(dispatcher_bot_id,engine) DO UPDATE SET bot_id=excluded.bot_id", [options.dispatcherId, spec.engine, botId]);
+          await assignNewBotAvatar(this.store.db, botId);
+        });
+        await this.store.audit("bot.created", userId, { botId, engine: spec.engine, ...(spec.role ? { role: spec.role } : {}) }); await this.changed(botId);
+      }
+      if (!this.children.has(botId) && !this.timers.has(botId)) {
+        if (creating) {
+          // Registration admitted this durable worker. Complete its launch even
+          // if the original device disconnects; restore() uses the same record.
+          this.failures.delete(botId); this.launch(botId);
+        } else {
+          await this.prepare(row);
+          await this.store.db.serial(async () => { await authorize(); this.failures.delete(botId); this.launch(botId); });
+        }
+      }
+      return (await this.store.bots(userId)).find((b) => b.id === botId)!;
+    };
+    const createInQueue = async (checked?: DeepSeekCreationCheck): Promise<Bot> => {
+      const work = this.tail.then(() => attempt(checked));
+      this.tail = work.catch(() => undefined);
+      const result = await work;
+      if (!("probe" in result)) return result;
+      const catalog = await result.probe();
+      if (!catalog) throw new HubError("hub_draining", 503);
+      return createInQueue({ catalog, signal: result.signal });
+    };
+    return createInQueue();
+  }
+  private async requireCurrentDeepSeekCreation(spec: CreateBotInput, check: DeepSeekCreationCheck): Promise<void> {
+    const env = this.env;
+    const current = await this.catalogs.isCurrentDeepSeekCreation(check.catalog, env, resolveDeepSeekExecutable(env), spec.workspace || undefined, spec.deepseekConfigSource);
+    if (check.signal.aborted) throw new HubError("hub_draining", 503);
+    if (!current) throw new HubError("model_catalog_unavailable", 409);
+  }
+  /** A dispatcher's hidden worker for one engine CLI: created on first use with
+   * the CLI's own defaults and the dispatcher's workspace. Tickets choose their
+   * model and effort per conversation, so this Bot's settings never change. */
+  async dispatchWorker(dispatcherId: string, engine: InstanceEngine, validate?: TransactionGuard): Promise<string> {
+    const existing = await this.store.db.serial(async () => {
+      await validate?.();
+      return this.store.db.get<{ bot_id: string; name: string; deleted_at: number | null }>("SELECT w.bot_id,b.name,b.deleted_at FROM dispatch_workers w JOIN bots b ON b.id=w.bot_id WHERE w.dispatcher_bot_id=? AND w.engine=?", [dispatcherId, engine]);
+    });
+    const dispatcher = await this.store.db.serial(() => this.store.db.get<{ name: string; owner_id: string }>("SELECT b.name,m.owner_id FROM bots b JOIN managed_bots m ON m.bot_id=b.id WHERE b.id=? AND b.role='dispatcher' AND b.deleted_at IS NULL", [dispatcherId]));
+    if (!dispatcher) throw new HubError("dispatcher_required", 409);
+    const config = await readValidatedConfigFile(path.join(this.directory, "bots", dispatcherId, "config.json"), { forExecution: true });
+    const selected = currentPermission(config.engine ?? "codex", config);
+    // Engine-specific auto modes are not equivalent. Across engines preserve
+    // explicit bypass/manual; otherwise fall back to manual rather than widen.
+    const permission = config.engine === engine || selected === "bypass" || selected === "normal" ? selected : "normal";
+    const workspace = resolveInstanceWorkspacePath({ workspacePath: config.workspacePath, resume: config.resume }) ?? "";
+    const label = { codex: "Codex", claude: "Claude", kimi: "Kimi", deepseek: "DeepSeek", antigravity: "Antigravity", pi: "Pi", omp: "oh-my-pi", opencode: "OpenCode", "custom-acp": "Custom ACP" }[engine];
+    const guard = async () => {
+      await validate?.();
+      if (!await this.store.db.get("SELECT 1 FROM bots WHERE id=? AND role='dispatcher' AND deleted_at IS NULL", [dispatcherId])) throw new HubError("dispatcher_required", 409);
+    };
+    if (existing && existing.deleted_at === null) {
+      const previous = await readValidatedConfigFile(path.join(this.directory, "bots", existing.bot_id, "config.json"), { forExecution: true });
+      if (currentPermission(engine, previous) === permission) return existing.bot_id;
+      // Never rewrite settings under an in-flight turn. An idle replacement
+      // starts a fresh CLI session; the deleted generation retains its history.
+      const phases = runSummarySchema.shape.phase.options.filter(isRunActive), params = phases.map(() => "?").join(",");
+      await this.delete(dispatcher.owner_id, existing.bot_id, existing.name, async () => {
+        await guard();
+        const pending = await this.store.db.get("SELECT 1 FROM deliveries WHERE bot_id=? AND status='pending' UNION ALL SELECT 1 FROM action_deliveries WHERE bot_id=? AND status='pending' LIMIT 1", [existing.bot_id, existing.bot_id]);
+        const running = await this.store.db.get(`SELECT 1 FROM messages WHERE author_id=? AND author_type='bot' AND status!='deleted' AND
+          (status IN ('pending','streaming') OR EXISTS (SELECT 1 FROM json_each(blocks_json) b WHERE json_extract(b.value,'$.extra.nativeRun.phase') IN (${params}) OR json_extract(b.value,'$.extra.scopedRun.phase') IN (${params}) OR json_extract(b.value,'$.extra.answerFollowup.phase') IN ('queued','processing'))) LIMIT 1`, [existing.bot_id, ...phases, ...phases]);
+        if (pending || running) throw new HubError("dispatch_worker_permissions_busy", 409);
+      });
+    }
+    // A deleted worker keeps its history. Its ID names the next generation so
+    // concurrent retries agree on one replacement instead of resurrecting it.
+    const requestId = `dw_${dispatcherId}_${engine}${existing ? `_${existing.bot_id}` : ""}`;
+    const bot = await this.create(dispatcher.owner_id, { requestId, name: `${dispatcher.name.slice(0, 80)} · ${label}`, engine, model: "", effort: "", workspace, role: "worker", permission }, guard, { internal: true, dispatcherId });
+    return this.store.db.transaction(async () => {
+      await guard();
+      const live = await this.store.db.get<{ bot_id: string }>("SELECT w.bot_id FROM dispatch_workers w JOIN bots b ON b.id=w.bot_id WHERE w.dispatcher_bot_id=? AND w.engine=? AND b.deleted_at IS NULL", [dispatcherId, engine]);
+      if (live) return live.bot_id;
+      if (!await this.store.db.get("SELECT 1 FROM bots WHERE id=? AND deleted_at IS NULL", [bot.id])) throw new HubError("dispatch_worker_unavailable", 409);
+      await this.store.db.run("INSERT INTO dispatch_workers VALUES(?,?,?) ON CONFLICT(dispatcher_bot_id,engine) DO UPDATE SET bot_id=excluded.bot_id", [dispatcherId, engine, bot.id]);
+      return bot.id;
+    });
+  }
+  async ticketWorkspace(dispatcherId: string, ticketId: string): Promise<string> {
+    const root = resolveInstanceWorkspacePath(await loadInstanceConfig(path.join(this.directory, "bots", idSchema.parse(dispatcherId)))) ?? path.join(this.directory, "bots", dispatcherId, "workspace");
+    const directory = path.join(root, "tickets", idSchema.parse(ticketId));
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    return directory;
+  }
+  /** Hidden worker Bot on a receiving Host for cross-host Superagent tickets. */
+  async remoteDispatchWorker(sourceHostId: string, engine: InstanceEngine, validate?: TransactionGuard): Promise<string> {
+    idSchema.parse(sourceHostId);
+    const key = `remote-dispatch-worker:${sourceHostId}:${engine}`;
+    const existing = await this.store.db.serial(async () => {
+      await validate?.();
+      const row = await this.store.db.get<{ value: string }>("SELECT value FROM meta WHERE key=?", [key]);
+      if (!row) return undefined;
+      return this.store.db.get<{ id: string; name: string; deleted_at: number | null }>("SELECT id,name,deleted_at FROM bots WHERE id=?", [row.value]);
+    });
+    const requireManual = async ({ id: botId, name }: { id: string; name: string }) => {
+      const row = await this.store.db.serial(() => this.store.db.get<{ specification_json: string }>("SELECT specification_json FROM managed_bots WHERE bot_id=?", [botId]));
+      const spec = row && createBotSchema.parse(JSON.parse(row.specification_json));
+      const config = await readValidatedConfigFile(path.join(this.directory, "bots", botId, "config.json"), { forExecution: true });
+      if (spec?.permission !== "normal" || currentPermission(engine, config) !== "normal") {
+        const command = `tarobot bots delete ${idSchema.parse(botId)} --expected-name=`;
+        const hasControl = /[\p{C}\p{Zl}\p{Zp}]/u;
+        const escapedName = [...name].map(char => hasControl.test(char)
+          ? `\\u${char.codePointAt(0)!.toString(16).padStart(4, "0")}`
+          : char).join("");
+        const quotedName = hasControl.test(name)
+          ? `NAME --yes (replace NAME with the shell-quoted exact Bot name: ${JSON.stringify(escapedName)})`
+          : process.platform === "win32"
+            ? `'${name.replaceAll("'", "''")}' --yes (PowerShell)`
+            : `'${name.replaceAll("'", "'\"'\"'")}' --yes`;
+        this.warn?.(`dispatch_worker_permissions_unsafe: Finish or stop active work, then run on this receiving Host as its owner, and retry dispatch afterward: ${command}${quotedName}`);
+        throw new HubError("dispatch_worker_permissions_unsafe", 409);
+      }
+      return botId;
+    };
+    if (existing && existing.deleted_at === null) return requireManual(existing);
+    const label = { codex: "Codex", claude: "Claude", kimi: "Kimi", deepseek: "DeepSeek", antigravity: "Antigravity", pi: "Pi", omp: "Oh My Pi", opencode: "OpenCode", "custom-acp": "Custom ACP" }[engine];
+    const workspace = path.join(this.directory, "remote-dispatch", sourceHostId);
+    await mkdir(workspace, { recursive: true, mode: 0o700 });
+    const permission = "normal";
+    // Include any prior deleted worker's ID so replacements derive a new bot ID
+    // instead of permanently colliding with the deleted tombstone (410).
+    const generationSeed = existing ? `${sourceHostId}:${engine}:${existing.id}` : `${sourceHostId}:${engine}`;
+    const requestId = `rdw_${createHash("sha256").update(generationSeed).digest("hex").slice(0, 24)}`;
+    const bot = await this.create("owner", { requestId, name: `Remote · ${label}`, engine, model: "", effort: "", workspace, role: "worker", permission }, validate, { internal: true });
+    await this.store.db.transaction(async () => {
+      await validate?.();
+      await this.store.db.run("INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [key, bot.id]);
+    });
+    return requireManual(bot);
+  }
+  async remoteTicketWorkspace(sourceHostId: string, remoteTicketId: string): Promise<RemoteTicketWorkspace> {
+    const directory = path.join(this.directory, "remote-dispatch", idSchema.parse(sourceHostId), "tickets", idSchema.parse(remoteTicketId));
+    await mkdir(path.dirname(directory), { recursive: true, mode: 0o700 });
+    try {
+      await mkdir(directory, { mode: 0o700 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || !(await lstat(directory)).isDirectory()) throw error;
+      return { path: directory };
+    }
+    const created = await lstat(directory, { bigint: true });
+    return {
+      path: directory,
+      removeIfEmpty: async () => {
+        const current = await lstat(directory, { bigint: true });
+        if (current.isDirectory() && current.dev === created.dev && current.ino === created.ino) await rmdir(directory);
+      },
+    };
+  }
+  private async prepare(row: Managed): Promise<string> {
+    const spec = createBotSchema.parse(JSON.parse(row.specification_json));
+    const stateDir = path.join(this.directory, "bots", row.bot_id); await mkdir(stateDir, { recursive: true, mode: 0o700 });
+    // A rejected/crashed creation can leave inert preparation files. Bind them
+    // to the original request so a retry cannot silently run an older config
+    // under a different specification. Never delete a pre-existing workspace.
+    const specification = path.join(stateDir, "managed-bot-spec.json");
+    try { await publishExclusive(specification, row.specification_json); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if (await readFile(specification, "utf8") !== row.specification_json) throw new HubError("idempotency_conflict", 409);
+    }
+    const key = path.join(stateDir, "gateway.key");
+    try { await publishExclusive(key, randomBytes(32).toString("base64url")); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    const workspace = spec.workspace ? path.resolve(spec.workspace) : path.join(stateDir, "workspace"); await mkdir(workspace, { recursive: true, mode: 0o700 });
+    // Only initialize a new config. /model and /effort changes survive Hub restarts.
+    const fresh = !await stat(path.join(stateDir, "config.json")).then(() => true, () => false);
+    // A new ordinary Antigravity Bot runs through `agy acp` when the installed CLI is new enough: steering,
+    // context usage and per-call approval need it. The Gateway evaluates legacy
+    // ordinary Bots at startup. Dispatchers and workers keep the print runtime.
+    const acp = fresh && spec.engine === "antigravity" && !spec.role && await this.antigravityAcp();
+    if (fresh) await updateInstanceConfig(stateDir, (config) => {
+      applyEngineSelection(config, spec.engine); config.model = spec.model || undefined; config.effort = spec.effort || undefined; config.workspacePath = workspace; config.locale = "zh";
+      if (spec.engine === "custom-acp" && spec.customAgentId) config.customAgentId = spec.customAgentId;
+      if (spec.deepseekConfigSource) config.deepseekConfigSource = spec.deepseekConfigSource;
+      if (acp) config.antigravityRuntime = "acp";
+      if (spec.permission) applyPermission(config, spec.engine, spec.permission);
+      // The Gateway reads the role to add the host-owned dispatcher contract.
+      if (spec.role === "dispatcher") config.role = spec.role;
+    });
+    const secret = (await readFile(key, "utf8")).trim();
+    const existing = await this.store.db.serial(() => this.store.db.get<{ secret_hash: string }>("SELECT secret_hash FROM bots WHERE id=?", [row.bot_id]));
+    if (existing && existing.secret_hash !== hashSecret(secret)) throw new HubError("bot_key_mismatch", 409);
+    return secret;
+  }
+  private launch(botId: string): ChildProcess | undefined {
+    if (this.stopping || this.draining || this.deleted.has(botId) || this.children.has(botId)) return;
+    let env: NodeJS.ProcessEnv;
+    try { env = this.env; this.settingsBlocked.delete(botId); }
+    catch (error) {
+      if (error instanceof HubError && error.code === "engine_settings_unavailable") this.settingsBlocked.add(botId);
+      // A damaged operator setting must not crash the Host from a retry timer
+      // or silently launch a different executable. Existing workers keep running.
+      const previous = this.logs.get(botId)?.text() ?? "", notice = "Engine path settings are unavailable. Check the host settings file before restarting this Bot.\n";
+      const log = new RedactedLogTail(previous); if (!previous.endsWith(notice)) log.write(notice); this.logs.set(botId, log);
+      const timer = setTimeout(() => { this.timers.delete(botId); this.launch(botId); }, 60_000); timer.unref(); this.timers.set(botId, timer);
+      return;
+    }
+    const stateDir = path.join(this.directory, "bots", botId);
+    const { engine: botEngine, env: botLaunchEnv } = readBotEngineAndEnvSync(stateDir, env);
+    const launchSnapshot = inspectEngineCli(botEngine, botLaunchEnv);
+    if (launchSnapshot.fingerprint) this.knownCliBots.add(botId);
+    if (this.cliWatchEnabled && !this.cliUpdateRespawn.has(botId) && this.knownCliBots.has(botId) && !launchSnapshot.fingerprint) {
+      this.cliUpdateRespawn.set(botId, null);
+    }
+    const isCliUpdateRespawn = this.cliUpdateRespawn.has(botId);
+    if (isCliUpdateRespawn && !this.ensureCliRespawnReady(botId, launchSnapshot, this.cliUpdateRespawn.get(botId) ?? null)) {
+      return;
+    }
+    this.cliUpdateRespawn.delete(botId);
+    this.cliRespawnWait.delete(botId);
+    const requireCliReady = this.cliWatchEnabled && (isCliUpdateRespawn || this.knownCliBots.has(botId) || Boolean(launchSnapshot.fingerprint));
+    const childEnv: NodeJS.ProcessEnv = { ...env, TAROBOT_CLI_ENTRYPOINT: this.options.entrypoint, TAROBOT_NODE_EXECUTABLE: process.execPath, TAROBOT_HOST_DIR: this.directory, TAROBOT_INSTANCE: botId, TAROBOT_STATE_DIR: stateDir };
+    if (requireCliReady) childEnv.TAROBOT_REQUIRE_CLI_READY = "1";
+    else delete childEnv.TAROBOT_REQUIRE_CLI_READY;
+    const child = fork(this.options.entrypoint, ["gateway", "run", "--state-dir", stateDir, "--bot-id", botId, "--hub-url", this.instanceUrl().replace(/^http/, "ws") + "/instance"], { env: childEnv, execArgv: [], ...{ windowsHide: true }, stdio: ["ignore", "ignore", "pipe", "ipc"] });
+    if (isCliUpdateRespawn) this.cliRespawnUnconfirmed.add(child);
+    this.children.set(botId, child);
+    this.cliWatcher.track(botId, child, botEngine, botLaunchEnv, launchSnapshot);
+    const replacing = this.restartAttempts.get(botId);
+    if (replacing?.phase === "replacing" && replacing.child !== child) {
+      child.once("spawn", () => {
+        if (this.children.get(botId) !== child || this.restartAttempts.get(botId) !== replacing) return;
+        replacing.phase = "replaced";
+        replacing.finishedAt = Date.now();
+      });
+    }
+    const onWorkerCli = (value: unknown) => {
+      const capability = manualRestartCapabilitySchema.safeParse(value);
+      if (capability.success && capability.data.pid === child.pid) this.manualRestartWorkers.add(child);
+
+      const notReady = workerCliNotReadySchema.safeParse(value);
+      if (notReady.success && notReady.data.pid === child.pid) {
+        this.cliNotReadyChildren.add(child);
+        this.cliUpdateRespawn.set(botId, null);
+        this.cliRespawnWait.set(botId, { fingerprint: null, observedAt: Date.now() });
+        return;
+      }
+      const binding = workerCliBindingSchema.safeParse(value);
+      if (binding.success && binding.data.pid === child.pid) {
+        if (binding.data.fingerprint) {
+          this.knownCliBots.add(botId);
+          this.cliRespawnUnconfirmed.delete(child);
+        }
+        this.cliWatcher.updateBaseline(botId, child, {
+          engine: binding.data.engine,
+          command: binding.data.command,
+          ...(binding.data.resolvedPath ? { resolvedPath: binding.data.resolvedPath } : {}),
+          ...(binding.data.realPath ? { realPath: binding.data.realPath } : {}),
+          installationId: binding.data.installationId,
+          fingerprint: binding.data.fingerprint,
+          watchDirs: binding.data.watchDirs,
+        }, binding.data.launchEnv);
+      }
+    };
+    child.on("message", onWorkerCli);
+    const log = new RedactedLogTail(this.logs.get(botId)?.text()); this.logs.set(botId, log);
+    child.stderr?.on("data", (chunk: Buffer) => log.write(chunk));
+    child.stderr?.once("close", () => log.end());
+    let finished = false;
+    const exit = (code: number | null) => {
+      if (finished) return; finished = true;
+      child.off("message", onWorkerCli);
+      this.cliWatcher.untrack(botId, child);
+      const attempt = this.restartAttempts.get(botId);
+      if (attempt?.child === child && this.restartAdmissionPaused.has(child)) {
+        attempt.phase = "replacing";
+        attempt.blockers = null;
+      }
+      this.restartAdmissionPaused.delete(child);
+      this.children.delete(botId);
+      if (this.stopping || this.deleted.has(botId)) return;
+      const wasCliNotReady = this.cliNotReadyChildren.has(child);
+      const cliRespawnPending = wasCliNotReady
+        || this.cliRespawnUnconfirmed.has(child)
+        || (code === 75 && this.cliUpdateRestartChildren.has(child));
+      if (cliRespawnPending) {
+        this.cliUpdateRespawn.set(
+          botId,
+          wasCliNotReady
+            ? null
+            : (this.cliUpdateRestartChildren.get(child) ?? this.cliUpdateRespawn.get(botId) ?? null),
+        );
+        if (wasCliNotReady && !this.cliRespawnWait.has(botId)) {
+          this.cliRespawnWait.set(botId, { fingerprint: null, observedAt: Date.now() });
+        }
+      }
+      if (this.draining) return;
+      const now = Date.now();
+      const failures = code === 75 ? [] : [...(this.failures.get(botId) ?? []).filter((at) => at >= now - DEFAULT_UNCLEAN_BOOT_WINDOW_MS && at <= now), now];
+      this.failures.set(botId, failures); const attempts = failures.length;
+      // A transient lock/disk/startup failure must not strand a Bot forever.
+      // Keep the crash-loop guard, but probe slowly after the fast retry budget.
+      const retryAfterMs = wasCliNotReady
+        ? Math.min(500, Math.max(50, this.cliWatchPollMs))
+        : attempts > 3 ? Math.min(300_000, 60_000 * 2 ** Math.min(attempts - 4, 3)) : Math.min(10_000, 500 * 2 ** attempts);
+      const detail = { botId, exitCode: code ?? -1, recentFailures: attempts, restartPaused: false, retryAfterMs };
+      void this.store.audit("bot.worker_stopped", null, detail).catch(() => undefined);
+      appendServiceLifecycleEventSync(path.join(this.directory, "bots", botId), { type: "process.exit", instanceName: botId, outcome: code === 75 ? "success" : "error", detail: log.text().slice(-2048), metadata: detail });
+      const timer = setTimeout(() => { this.timers.delete(botId); this.launch(botId); }, retryAfterMs); timer.unref(); this.timers.set(botId, timer);
+    };
+    child.on("error", error => {
+      // IPC send/kill errors can occur while the process is still alive. Keep
+      // ownership until exit; only a failed spawn (no PID) is already terminal.
+      if (!child.pid) { log.write(`${error.message}\n`); exit(null); }
+      else void this.store.audit("bot.worker_error", null, { botId, pid: child.pid }).catch(() => undefined);
+    });
+    child.once("exit", (code) => exit(code));
+    return child;
+  }
+  deepseekSource(userId: string, botId: string, patch?: unknown, validate?: TransactionGuard) {
+    const work = this.tail.then(async () => {
+      const authorize = async () => {
+        await this.store.db.serial(async () => { await validate?.(); await this.store.requireOwner(userId); });
+        if (!await this.owns(botId)) throw new HubError("bot_forbidden", 403);
+      };
+      await authorize();
+      await this.refreshEnvironment();
+      const result = await deepseekSourceSettings(path.join(this.directory, "bots", botId), this.env, patch, authorize);
+      if (!result.ok) throw new HubError(result.error, 409);
+      return result.settings;
+    });
+    this.tail = work.then(() => undefined, () => undefined);
+    return work;
+  }
+  async owns(botId: string): Promise<boolean> { return !!await this.store.db.serial(() => this.store.db.get("SELECT 1 FROM managed_bots m JOIN bots b ON b.id=m.bot_id WHERE bot_id=? AND b.deleted_at IS NULL", [botId])); }
+  childPids(): Map<string, number> {
+    const pids = new Map<string, number>();
+    for (const [botId, child] of this.children) if (child.pid) pids.set(botId, child.pid);
+    return pids;
+  }
+  /** Verifies that a Bot's bound engine CLI installation is complete and settled
+   * on disk before spawning a CLI-update replacement worker, preventing a
+   * replacement worker from booting mid-reinstall and consuming queued turns with errors. */
+  private ensureCliRespawnReady(botId: string, snapshot: EngineCliSnapshot, expectedFingerprint: string | null): boolean {
+    const now = Date.now();
+    const prev = this.cliRespawnWait.get(botId);
+    if (!snapshot.fingerprint) {
+      this.cliRespawnWait.set(botId, { fingerprint: null, observedAt: now });
+      const retryMs = Math.min(500, Math.max(50, this.cliWatchPollMs));
+      const existing = this.timers.get(botId);
+      if (existing) clearTimeout(existing);
+      const timer = setTimeout(() => { this.timers.delete(botId); this.launch(botId); }, retryMs);
+      timer.unref();
+      this.timers.set(botId, timer);
+      return false;
+    }
+    if (!prev) {
+      if (expectedFingerprint && snapshot.fingerprint === expectedFingerprint) {
+        return true;
+      }
+      if (this.cliWatchSettleMs <= 0) return true;
+      this.cliRespawnWait.set(botId, { fingerprint: snapshot.fingerprint, observedAt: now });
+      const existing = this.timers.get(botId);
+      if (existing) clearTimeout(existing);
+      const timer = setTimeout(() => { this.timers.delete(botId); this.launch(botId); }, Math.max(15, this.cliWatchSettleMs + 10));
+      timer.unref();
+      this.timers.set(botId, timer);
+      return false;
+    }
+    if (prev.fingerprint !== snapshot.fingerprint) {
+      this.cliRespawnWait.set(botId, { fingerprint: snapshot.fingerprint, observedAt: now });
+      if (this.cliWatchSettleMs > 0) {
+        const existing = this.timers.get(botId);
+        if (existing) clearTimeout(existing);
+        const timer = setTimeout(() => { this.timers.delete(botId); this.launch(botId); }, Math.max(15, this.cliWatchSettleMs + 10));
+        timer.unref();
+        this.timers.set(botId, timer);
+        return false;
+      }
+      return true;
+    }
+    const elapsed = now - prev.observedAt;
+    if (elapsed < this.cliWatchSettleMs) {
+      const existing = this.timers.get(botId);
+      if (existing) clearTimeout(existing);
+      const timer = setTimeout(() => { this.timers.delete(botId); this.launch(botId); }, Math.max(15, this.cliWatchSettleMs - elapsed + 10));
+      timer.unref();
+      this.timers.set(botId, timer);
+      return false;
+    }
+    return true;
+  }
+  serviceStatus(botId: string): { text: string } {
+    const child = this.children.get(botId);
+    const status = child?.pid ? `PID: ${child.pid}${child.connected ? "" : "\n进程通信已断开，正在等待退出。"}` : this.cliRespawnWait.has(botId) ? "正在等待引擎 CLI 安装完成后自动重启。" : this.timers.has(botId) ? (this.failures.get(botId)?.length ?? 0) > 3 ? "近期连续异常退出，正在慢速重试（间隔 1–5 分钟）。也可查看日志后点击空闲后重启。" : "正在等待自动重启。" : "进程尚未运行，可点击空闲后重启。";
+    return { text: [`TaroBird Hub 管理的独立 Bot`, status, this.logs.get(botId)?.text() ?? ""].filter(Boolean).join("\n") };
+  }
+  /** True while this Bot's active worker is waiting to restart when idle, so the
+   * Hub holds new queued deliveries for the replacement process instead of dispatching
+   * them onto the retiring CLI process. */
+  isRestartPending(botId: string): boolean {
+    const child = this.children.get(botId);
+    return (!!child && (this.restartAdmissionPaused.has(child) || this.restartQueued.has(child))) || this.cliRespawnWait.has(botId);
+  }
+  private restartSnapshot(botId: string): BotRestartStatus {
+    const attempt = this.restartAttempts.get(botId);
+    if (!attempt) return { phase: "none", blockers: null, canCancel: false };
+    const waiting = !["replaced", "cancelled"].includes(attempt.phase);
+    const maintenance = this.draining ? "host_drain" : waiting && this.hasRequiredRestart(attempt) ? "cli_update" : undefined;
+    return {
+      phase: attempt.phase, generation: attempt.generation, ...(maintenance ? { maintenance } : {}),
+      waitedSeconds: Math.max(0, Math.floor(((attempt.finishedAt ?? Date.now()) - attempt.startedAt) / 1000)),
+      blockers: attempt.blockers, canCancel: this.canCancelRestart(botId, attempt) && !attempt.cancellation,
+    };
+  }
+  async restartStatus(botId: string): Promise<BotRestartStatus> {
+    const attempt = this.restartAttempts.get(botId);
+    if (attempt?.manualControl && this.isCurrentRestart(botId, attempt)
+      && !attempt.cancellation && ["unconfirmed", "waiting", "retiring"].includes(attempt.phase)) {
+      const result = await this.manualRestartControl(attempt, "restart.manual.status");
+      if (this.isCurrentRestart(botId, attempt) && !attempt.cancellation) {
+        if (result.ok) this.applyRestartReceipt(botId, attempt, result.receipt);
+        else attempt.blockers = null;
+      }
+    }
+    return this.restartSnapshot(botId);
+  }
+  async cancelRestart(botId: string, generation: string, authorize: () => Promise<void>): Promise<BotRestartStatus> {
+    await authorize();
+    const attempt = this.restartAttempts.get(botId);
+    if (!attempt || attempt.generation !== generation) throw new HubError("restart_cancel_stale", 409);
+    if (attempt.phase === "cancelled" && !this.stopping && !this.draining) return this.restartSnapshot(botId);
+    if (!this.canCancelRestart(botId, attempt)) throw new HubError("restart_cancel_unavailable", 409);
+    if (!attempt.cancellation) {
+      attempt.cancelRequested = true;
+      attempt.cancellation = (async () => {
+        const result = await this.manualRestartControl(attempt, "restart.manual.cancel");
+        if (!this.isCurrentRestart(botId, attempt)) throw new HubError("restart_cancel_stale", 409);
+        if (!result.ok) throw new HubError("restart_cancel_unconfirmed", 503);
+        this.applyRestartReceipt(botId, attempt, result.receipt);
+        if (attempt.phase !== "cancelled" || this.draining) throw new HubError("restart_cancel_unavailable", 409);
+      })().finally(() => { attempt.cancellation = undefined; });
+    }
+    await attempt.cancellation;
+    return this.restartSnapshot(botId);
+  }
+  private isCurrentRestart(botId: string, attempt: RestartAttempt): boolean {
+    return !this.deleted.has(botId) && this.restartAttempts.get(botId) === attempt && this.children.get(botId) === attempt.child;
+  }
+  private canCancelRestart(botId: string, attempt: RestartAttempt): boolean {
+    return attempt.manualControl && (attempt.phase === "waiting" || attempt.phase === "unconfirmed")
+      && this.isCurrentRestart(botId, attempt) && attempt.child.connected
+      && !this.stopping && !this.draining && !this.hasRequiredRestart(attempt);
+  }
+  private hasRequiredRestart(attempt: RestartAttempt): boolean {
+    return !!attempt.workerRequired || this.cliUpdateRestartChildren.has(attempt.child) || this.cliNotReadyChildren.has(attempt.child);
+  }
+  private applyRestartReceipt(botId: string, attempt: RestartAttempt, receipt: ManualRestartReceipt): void {
+    if (attempt.phase === "cancelled" || attempt.phase === "replaced") return;
+    attempt.blockers = receipt.blockers ?? null;
+    if (receipt.phase === "waiting" || receipt.phase === "required") {
+      this.restartQueued.add(attempt.child);
+      attempt.phase = "waiting";
+      if (receipt.phase === "required") attempt.workerRequired = true;
+    } else if (receipt.phase === "retiring") {
+      attempt.phase = "retiring";
+    } else if ((receipt.phase === "cancelled" || receipt.phase === "absent") && !this.stopping && !this.hasRequiredRestart(attempt)) {
+      if (receipt.phase === "cancelled" || attempt.cancelRequested) {
+        attempt.phase = "cancelled";
+        attempt.finishedAt = Date.now();
+      } else {
+        this.restartAttempts.delete(botId);
+      }
+      this.resumeRestartAdmission(botId, attempt.child);
+    }
+  }
+  private resumeRestartAdmission(botId: string, child: ChildProcess): void {
+    this.restartAdmissionPaused.delete(child);
+    this.restartQueued.delete(child);
+    if (this.children.get(botId) === child && child.exitCode === null && child.signalCode === null) {
+      this.options.onRestartAdmissionResumed?.(botId);
+    }
+  }
+  private manualRestartControl(attempt: RestartAttempt, type: ManualRestartRequest["type"]) {
+    const requestId = `ipc_${randomUUID()}`, generation = attempt.generation, child = attempt.child;
+    return this.sendRestartControl(child, { type, requestId, generation }, value => {
+      const parsed = manualRestartReceiptSchema.safeParse(value);
+      if (parsed.success && parsed.data.pid === child.pid && parsed.data.requestId === requestId && parsed.data.generation === generation) return parsed.data;
+    });
+  }
+  private sendRestartControl<T>(child: ChildProcess, body: object, match: (value: unknown) => T | undefined):
+    Promise<{ ok: true; receipt: T } | { ok: false; error: "restart_confirmation_unavailable" | "restart_send_failed" }> {
+    return new Promise(resolve => {
+      let settled = false;
+      const finish = (result: { ok: true; receipt: T } | { ok: false; error: "restart_confirmation_unavailable" | "restart_send_failed" }) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        child.off("message", receive); child.off("exit", unavailable); child.off("disconnect", unavailable);
+        resolve(result);
+      };
+      const unavailable = () => finish({ ok: false, error: "restart_confirmation_unavailable" });
+      const failed = () => finish({ ok: false, error: "restart_send_failed" });
+      const receive = (value: unknown) => {
+        const receipt = match(value);
+        if (receipt !== undefined) finish({ ok: true, receipt });
+      };
+      const timer = setTimeout(unavailable, 3000);
+      timer.unref();
+      child.on("message", receive); child.once("exit", unavailable); child.once("disconnect", unavailable);
+      try { child.send(body, error => { if (error) failed(); }); } catch { failed(); }
+    });
+  }
+  /** Triggers an immediate check of tracked engine CLI installations. */
+  checkCliUpdates(): void {
+    this.cliWatcher.checkNow();
+  }
+  private async requestCliUpdateRestart(botId: string, child: ChildProcess, engine: InstanceEngine, targetFingerprint: string | null): Promise<boolean> {
+    if (this.stopping || this.draining || this.deleted.has(botId) || this.children.get(botId) !== child) return false;
+    const previousTarget = this.cliUpdateRestartChildren.get(child);
+    const hadPreviousTarget = this.cliUpdateRestartChildren.has(child);
+    this.cliUpdateRestartChildren.set(child, targetFingerprint);
+    const attempt = this.restartAttempts.get(botId);
+    const cancellationMayHaveReachedWorker = attempt?.child === child && attempt.cancelRequested && !attempt.workerRequired;
+    if (this.restartQueued.has(child) && !cancellationMayHaveReachedWorker) return true;
+    // A manual receipt can finish without sending any new IPC. When a cancel
+    // may already be on the worker, send the required restart independently.
+    let task = cancellationMayHaveReachedWorker ? undefined : this.restartPending.get(botId);
+    if (!task) {
+      task = this.performRestart(botId, false, child);
+      if (!cancellationMayHaveReachedWorker) {
+        this.restartPending.set(botId, task);
+        void task.finally(() => { if (this.restartPending.get(botId) === task) this.restartPending.delete(botId); }).catch(() => undefined);
+      }
+    }
+    this.restartTasks.add(task);
+    void task.finally(() => this.restartTasks.delete(task)).catch(() => undefined);
+    try {
+      const result = await task;
+      if (!result.ok) {
+        if (!this.restartQueued.has(child)) {
+          if (hadPreviousTarget) this.cliUpdateRestartChildren.set(child, previousTarget ?? null);
+          else this.cliUpdateRestartChildren.delete(child);
+        }
+        return false;
+      }
+      if (engine === "antigravity") this.agyAcp = undefined;
+      // Executable paths are private host diagnostics, never audit payloads.
+      void this.store.audit("bot.cli_update_restart_scheduled", null, { botId, engine }).catch(() => undefined);
+      appendServiceLifecycleEventSync(path.join(this.directory, "bots", botId), {
+        type: "service.cli_update_restart",
+        instanceName: botId,
+        outcome: "success",
+        detail: `Scheduled idle restart after ${engine} CLI installation changed.`,
+        metadata: { engine, pid: child.pid },
+      });
+      return true;
+    } catch {
+      if (!this.restartQueued.has(child)) {
+        if (hadPreviousTarget) this.cliUpdateRestartChildren.set(child, previousTarget ?? null);
+        else this.cliUpdateRestartChildren.delete(child);
+      }
+      return false;
+    }
+  }
+  restart(botId: string, receiptId = `restart_${randomUUID()}`, authorize?: () => Promise<void>): Promise<RestartResult> {
+    if (this.stopping || this.draining) return Promise.resolve({ ok: false, error: "hub_stopping" });
+    const task = this.restartOnce(botId, receiptId, authorize); this.restartTasks.add(task);
+    void task.finally(() => this.restartTasks.delete(task)).catch(() => undefined);
+    return task;
+  }
+  private async restartOnce(botId: string, receiptId: string, authorize?: () => Promise<void>): Promise<RestartResult> {
+    idSchema.parse(botId); idSchema.parse(receiptId);
+    const last = this.restartAttempts.get(botId);
+    const observed = this.isRestartPending(botId) || last?.phase === "replacing" ? last : undefined;
+    if (!await this.owns(botId)) throw new HubError("bot_forbidden", 403);
+    let receipts = this.restartReceipts.get(botId);
+    if (!receipts) { receipts = new GatewayReceipts(path.join(this.directory, "bot-operations", botId)); this.restartReceipts.set(botId, receipts); }
+    const receipt = await receipts.run(`restart:${receiptId}`, async () => {
+      const existing = this.repeatedRestartResult(botId, observed);
+      if (existing) return existing;
+      let task = this.restartPending.get(botId);
+      if (!task) {
+        task = this.performRestart(botId, false, undefined, observed); this.restartPending.set(botId, task);
+        void task.finally(() => this.restartPending.delete(botId)).catch(() => undefined);
+      }
+      return task;
+    }, 0, authorize);
+    return restartResultSchema.parse(receipt.ok ? receipt.result : receipt);
+  }
+  /** A click that arrived during a wait belongs to that generation, even if
+   * cancellation or replacement overtakes the durable receipt or ownership read. */
+  private repeatedRestartResult(botId: string, observed?: RestartAttempt): RestartResult | undefined {
+    if (!observed) return;
+    if (this.cliRespawnWait.has(botId)) return restartWaitingForCli;
+    if (observed.phase === "cancelled") return { ok: true, result: { text: "已取消本次重启等待。" } };
+    if (observed.phase === "replaced") return { ok: true, result: { text: "旧进程已退出，新进程已启动。" } };
+    if (observed.phase === "replacing") return { ok: true, result: { text: "旧进程已退出，正在等待新进程。" } };
+    if (this.restartAttempts.get(botId) !== observed) return { ok: false, error: "restart_confirmation_unavailable" };
+  }
+  private async performRestart(botId: string, drain: false | string = false, expectedChild?: ChildProcess, observed?: RestartAttempt): Promise<RestartResult> {
+    if (this.deleted.has(botId) || !await this.owns(botId)) throw new HubError("bot_deleted", 410);
+    const existing = this.repeatedRestartResult(botId, observed);
+    if (existing) return existing;
+    if (this.stopping || (!drain && this.draining)) return { ok: false, error: "hub_stopping" };
+    const child = this.children.get(botId);
+    if (expectedChild && child !== expectedChild) return { ok: false, error: "bot_worker_stopping" };
+    if (child) {
+      const current = this.restartAttempts.get(botId);
+      const active = !drain && current?.child === child && this.restartAdmissionPaused.has(child) ? current : undefined;
+      const requireAfterCancel = !!expectedChild && active?.cancelRequested && !active.workerRequired;
+      if (!drain && this.restartQueued.has(child) && !requireAfterCancel) return restartScheduled;
+      if (!child.connected) return { ok: false, error: "bot_worker_stopping" };
+      if (!expectedChild && active?.manualControl) return { ok: false, error: "restart_confirmation_unavailable" };
+
+      const requestId = drain || `ipc_${randomUUID()}`;
+      const attempt: RestartAttempt | undefined = drain ? undefined : active ?? {
+        child, generation: requestId, startedAt: Date.now(), phase: "requesting", blockers: null,
+        manualControl: !expectedChild && this.manualRestartWorkers.has(child),
+      };
+      if (attempt) {
+        this.restartAttempts.set(botId, attempt);
+        this.restartAdmissionPaused.add(child);
+      }
+      if (attempt?.manualControl && !expectedChild) {
+        const result = await this.manualRestartControl(attempt, "restart.manual.start");
+        if (this.isCurrentRestart(botId, attempt)) {
+          if (result.ok) this.applyRestartReceipt(botId, attempt, result.receipt);
+          if (attempt.phase === "requesting") attempt.phase = "unconfirmed";
+          // A failed send can mean either the start or its acknowledgement
+          // was lost. Read back this generation once, without sending a second
+          // start. Only a matching receipt may reopen delivery.
+          if (!result.ok && attempt.phase === "unconfirmed" && child.connected && !this.stopping && !this.draining) {
+            const status = await this.restartStatus(botId);
+            if (!this.stopping && !this.draining && status.generation === attempt.generation && (status.phase === "waiting" || status.phase === "retiring")) return restartScheduled;
+          }
+        }
+        return result.ok && !this.stopping && !this.draining && ["waiting", "retiring", "required"].includes(result.receipt.phase)
+          ? restartScheduled : { ok: false, error: result.ok ? "restart_confirmation_unavailable" : result.error };
+      }
+
+      const result = await this.sendRestartControl(child, { type: drain ? "drain.whenIdle" : "restart.whenIdle", requestId }, value => {
+        const parsed = restartQueuedSchema.safeParse(value);
+        if (parsed.success && parsed.data.requestId === requestId && parsed.data.pid === child.pid) return parsed.data;
+      });
+      if (attempt && this.isCurrentRestart(botId, attempt)) {
+        if (result.ok) {
+          this.restartQueued.add(child);
+          attempt.phase = "waiting";
+          if (expectedChild) attempt.workerRequired = true;
+        } else if (!active) {
+          this.restartAttempts.delete(botId);
+          this.resumeRestartAdmission(botId, child);
+        }
+      }
+      return result.ok ? restartScheduled : result;
+    }
+    await this.refreshEnvironment();
+    if (this.deleted.has(botId) || !await this.owns(botId)) throw new HubError("bot_deleted", 410);
+    if (this.stopping || this.draining) return { ok: false, error: "hub_stopping" };
+    const timer = this.timers.get(botId); if (timer) clearTimeout(timer); this.timers.delete(botId); this.failures.delete(botId);
+    const launched = this.launch(botId);
+    // launch() already logged the reason and re-armed its retry. A damaged
+    // settings file is the owner's to repair; a missing/unsettled CLI waits
+    // automatically until installation finishes without consuming queued turns.
+    if (!launched) {
+      if (this.cliRespawnWait.has(botId)) return restartWaitingForCli;
+      return { ok: false, error: !this.stopping && !this.draining && this.settingsBlocked.has(botId) ? "engine_settings_unavailable" : "hub_stopping" };
+    }
+    return new Promise((resolve) => {
+      const spawned = () => { launched.off("error", failed); resolve({ ok: true, result: { text: "已启动 Bot，正在连接。" } }); };
+      const failed = () => { launched.off("spawn", spawned); resolve({ ok: false, error: "operation_failed" }); };
+      launched.once("spawn", spawned); launched.once("error", failed);
+    });
+  }
+  delete(userId: string, botId: string, expectedName: string, validate?: TransactionGuard) {
+    idSchema.parse(botId);
+    const work = this.tail.then(async () => {
+      if (this.stopping) throw new HubError("hub_stopping", 503);
+      const conversations = await this.store.deleteBot(userId, botId, expectedName, validate);
+      this.deleted.add(botId); this.settingsBlocked.delete(botId); this.restartAttempts.delete(botId);
+      this.cliUpdateRespawn.delete(botId); this.cliRespawnWait.delete(botId); this.knownCliBots.delete(botId);
+      const timer = this.timers.get(botId); if (timer) clearTimeout(timer); this.timers.delete(botId);
+      this.failures.delete(botId);
+      // Publish revocation before stopping: new inputs cannot reach this worker.
+      await this.changed(botId).catch(() => undefined);
+      const child = this.children.get(botId);
+      if (child && child.exitCode === null && child.signalCode === null) await new Promise<void>((resolve, reject) => {
+        const done = () => { clearTimeout(escalate); clearTimeout(deadline); resolve(); };
+        const escalate = setTimeout(() => killProcessTree(child.pid, { graceMs: 500 }), 8000);
+        const deadline = setTimeout(() => { clearTimeout(escalate); child.off("exit", done); reject(new HubError("bot_stop_unconfirmed", 503)); }, 12_000);
+        child.once("exit", done);
+        if (child.connected) { try { child.send({ type: "shutdown.now" }, () => {}); } catch { /* escalation remains armed */ } }
+        else if (process.platform !== "win32") child.kill("SIGTERM");
+      });
+      this.logs.delete(botId);
+      return conversations;
+    });
+    this.tail = work.catch(() => undefined); return work;
+  }
+  beginShutdown(): void {
+    clearTimeout(this.drainTimer); this.drainId = undefined;
+    this.stopping = true; this.creationAdmission.abort(); this.cliWatcher.close();
+    this.cliUpdateRespawn.clear(); this.cliRespawnWait.clear(); this.knownCliBots.clear();
+    for (const timer of this.timers.values()) clearTimeout(timer); this.timers.clear();
+  }
+  get shutdownComplete(): boolean { return this.stopping && this.children.size === 0; }
+  async close(): Promise<void> {
+    this.beginShutdown();
+    // No discovery cache write may land in the state folder once closing has begun.
+    await this.engineSettings.close();
+    await this.tail; await this.drainTail;
+    await Promise.all([...this.children.values()].map((child) => new Promise<void>((resolve) => {
+      if (child.exitCode !== null || child.signalCode !== null) { resolve(); return; }
+      const timer = setTimeout(() => {
+        // A wedged worker cannot finish its own engine cleanup; take its tree.
+        // The owned handle is SIGKILLed on its own timer, so a missing or hung
+        // `pgrep`/`ps` can never delay it.
+        try {
+          if (process.platform === "win32") killProcessTree(child.pid);
+          else {
+            void killProcessTree(child.pid, { graceMs: 500 });
+            const hard = setTimeout(() => { try { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); } catch { /* exit is still awaited */ } }, 1_000);
+            child.once("exit", () => clearTimeout(hard));
+          }
+        }
+        catch { /* Keep ownership and wait for actual exit; never claim closed. */ }
+      }, 8000); timer.unref(); child.once("exit", () => { clearTimeout(timer); resolve(); });
+      // Windows SIGTERM is an immediate TerminateProcess; IPC lets engines,
+      // pending deliveries and SQLite finish their normal shutdown first.
+      if (child.connected) { try { child.send({ type: "shutdown.now" }, () => {}); } catch { /* watchdog owns escalation */ } }
+      else if (process.platform !== "win32") { try { child.kill("SIGTERM"); } catch { /* watchdog owns escalation */ } }
+    })));
+    await Promise.allSettled([...this.restartTasks]);
+  }
+
+  /** Wait for the workers' existing idle boundary; never terminate an active run.
+   * New persisted inputs stay queued until the same host starts again. */
+  drainStatus() {
+    const blockers = this.draining ? [...this.children.values()].flatMap(child => this.drainBlockers.get(child) ?? []).slice(0, 128) : [];
+    return { draining: this.draining, drained: this.draining && !this.drainOperations && this.children.size === 0, ...(this.drainId ? { drainId: this.drainId } : {}), ...(blockers.length ? { drainBlockers: blockers } : {}) };
+  }
+  private transitionDrain(work: () => Promise<void>): Promise<void> {
+    this.drainOperations++;
+    const task = this.drainTail.then(work).finally(() => { this.drainOperations--; });
+    this.drainTail = task.catch(() => undefined); return task;
+  }
+  drain(requestedId?: string): Promise<void> {
+    return this.transitionDrain(async () => {
+      if (requestedId) idSchema.parse(requestedId);
+      if (this.draining) { if (requestedId && requestedId !== this.drainId) throw new Error("host_drain_owned"); return; }
+      this.draining = true;
+      this.creationAdmission.abort();
+      this.drainBlockers.clear();
+      this.drainCancelling = false;
+      const drainId = this.drainId = requestedId ?? `drain_${randomUUID()}`;
+      for (const timer of this.timers.values()) clearTimeout(timer);
+      this.timers.clear(); await this.tail;
+      await Promise.all([...this.children.entries()].map(async ([botId, child]) => {
+        if (child.exitCode !== null || child.signalCode !== null) return;
+        const result = await this.performRestart(botId, drainId);
+        if (!result.ok) throw new Error(`host_drain_unconfirmed:${botId}:${result.error}`);
+      }));
+      this.pollDrain(drainId);
+    });
+  }
+  cancelDrain(requestedId?: string): Promise<void> {
+    return this.transitionDrain(async () => {
+      if (!this.draining) return;
+      if (requestedId && requestedId !== this.drainId) throw new Error("host_drain_owned");
+      clearTimeout(this.drainTimer); this.drainCancelling = true;
+      // Complete the pending drain receipts before cancel can overtake them.
+      // IPC messages to each child remain ordered even across separate calls.
+      await Promise.all([...this.children.values()].map(child => this.cancelWorkerDrain(child)));
+      this.draining = false;
+      this.creationAdmission = new AbortController();
+      this.drainBlockers.clear();
+      this.drainId = undefined;
+      await this.restore();
+      this.cliWatcher.checkNow();
+    });
+  }
+  /** Keep idle peers alive until the whole fleet is quiet: a running turn may
+   * still delegate to them. Only after this barrier may workers exit. */
+  private pollDrain(drainId: string): void {
+    this.drainTimer = setTimeout(() => {
+      void (async () => {
+        if (this.stopping || this.drainCancelling || this.drainId !== drainId) return;
+        const children = [...this.children.entries()];
+        const idle = await Promise.all(children.map(([botId, child]) => this.workerIdle(botId, child, drainId)));
+        if (this.stopping || this.drainCancelling || this.drainId !== drainId) return;
+        if (idle.every(Boolean)) for (const [, child] of children) if (child.connected) {
+          try { child.send({ type: "drain.commit", drainId }, () => {}); } catch { /* retain until confirmed exit */ }
+        }
+        if (this.children.size) this.pollDrain(drainId);
+      })().catch(() => { if (!this.stopping && !this.drainCancelling && this.drainId === drainId) this.pollDrain(drainId); });
+    }, 250); this.drainTimer.unref();
+  }
+  private workerIdle(botId: string, child: ChildProcess, drainId: string): Promise<boolean> {
+    if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
+    if (!child.connected) return Promise.resolve(false);
+    const requestId = `ipc_${randomUUID()}`;
+    return new Promise(resolve => {
+      let finished = false;
+      const finish = (idle: boolean, blockers?: DrainBlocker[]) => {
+        if (finished) return; finished = true;
+        clearTimeout(timer); child.off("message", receive); child.off("exit", exited);
+        if (this.drainId === drainId && !this.drainCancelling && this.children.get(botId) === child) {
+          if (idle) this.drainBlockers.delete(child);
+          else this.drainBlockers.set(child, blockers?.length ? blockers.map(reason => ({ ...reason, botId })) : [{ botId, type: "worker", count: 1 }]);
+        }
+        resolve(idle);
+      };
+      const exited = () => finish(true);
+      const receive = (value: unknown) => { const receipt = drainStatusReceiptSchema.safeParse(value); if (receipt.success && receipt.data.requestId === requestId && receipt.data.drainId === drainId && receipt.data.pid === child.pid) finish(receipt.data.idle, receipt.data.blockers); };
+      const timer = setTimeout(() => finish(false), 3000); timer.unref(); child.on("message", receive); child.once("exit", exited);
+      try { child.send({ type: "drain.status", requestId, drainId }, error => { if (error) finish(false); }); } catch { finish(false); }
+    });
+  }
+  private cancelWorkerDrain(child: ChildProcess): Promise<void> {
+    if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+    if (!child.connected) return Promise.reject(new Error("host_drain_cancel_unconfirmed"));
+    const requestId = `ipc_${randomUUID()}`;
+    return new Promise((resolve, reject) => {
+      const finish = (error?: Error) => { clearTimeout(timer); child.off("message", receive); child.off("exit", exited); error ? reject(error) : resolve(); };
+      const exited = () => finish(); // restore() will launch this already-drained worker.
+      const receive = (value: unknown) => { const receipt = drainCancelledSchema.safeParse(value); if (receipt.success && receipt.data.requestId === requestId && receipt.data.pid === child.pid) finish(receipt.data.ok ? undefined : new Error("host_drain_cancel_failed")); };
+      const timer = setTimeout(() => finish(new Error("host_drain_cancel_unconfirmed")), 3000); timer.unref();
+      child.on("message", receive); child.once("exit", exited);
+      try { child.send({ type: "drain.cancel", requestId }, error => { if (error) finish(new Error("host_drain_cancel_send_failed")); }); }
+      catch { finish(new Error("host_drain_cancel_send_failed")); }
+    });
+  }
+}
