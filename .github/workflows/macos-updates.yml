@@ -57,7 +57,8 @@ jobs:
           TAROBOT_GITHUB_CLIENT_ID: ${{ vars.TAROBOT_GITHUB_CLIENT_ID }}
           TAROBOT_UPDATE_PUBLIC_KEY: ${{ vars.TAROBOT_UPDATE_PUBLIC_KEY }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-        run: node --input-type=module -e 'import {macosBuildPlan} from "./client/scripts/macos-build-plan.mjs"; macosBuildPlan({ arch: process.env.MACOS_ARCH });'
+        run: >-
+          node --input-type=module -e 'import {macosBuildPlan} from "./client/scripts/macos-build-plan.mjs"; macosBuildPlan({ arch: process.env.MACOS_ARCH });'
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin,x86_64-pc-windows-msvc

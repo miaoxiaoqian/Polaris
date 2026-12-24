@@ -98,7 +98,7 @@ it.each(["owner", "member"] as const)("retains and dates a failed resource sampl
   const button = container.querySelector("button")!;
   const tooltip = () => button.getAttribute("title");
   const description = () => document.getElementById(button.getAttribute("aria-describedby")!)?.textContent;
-  expect(tooltip()).toContain("资源管理 · TaroBird 占用 CPU 7.0%，内存 128 MB");
+  expect(tooltip()).toContain("资源管理 · Polaris 占用 CPU 7.0%，内存 128 MB");
   await act(async () => vi.advanceTimersByTimeAsync(15_000));
   expect(request).toHaveBeenCalledTimes(2);
   expect(tooltip()).toContain("CPU 7.0%，内存 128 MB");

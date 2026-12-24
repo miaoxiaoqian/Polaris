@@ -62,7 +62,7 @@ describe("route-diagnostics", () => {
       const refused = diagnoseRouteFailures([{ route: tailscaleRoute, error: "native_connection_refused" }], { context: "paired", hostName: "macmini", online: true });
       expect(refused.code).toBe("tailscale-refused");
       expect(refused.message).toContain("macmini");
-      expect(refused.message).toMatch(/TaroBird/);
+      expect(refused.message).toMatch(/Polaris/);
 
       const dns = diagnoseRouteFailures([{ route: { name: "Tailscale", url: "https://macmini.tailnet." + "ts.net:8788" }, error: "native_dns_failed" }], { context: "pairing", online: true });
       expect(dns.code).toBe("tailscale-dns-failed");
@@ -160,7 +160,7 @@ describe("route-diagnostics", () => {
     expect(routeDiagnosisMessage(unnamed, "macmini")).toContain("macmini");
 
     expect(nativeLifecycleErrorCode("native_transport_unavailable")).toBe("native_transport_unavailable");
-    expect(connectionErrorMessage("native_transport_unavailable")).toMatch(/reopen TaroBird/i);
+    expect(connectionErrorMessage("native_transport_unavailable")).toMatch(/reopen Polaris/i);
   });
 
   it("surfaces Tailscale and Lucky/forwarded TLS-untrusted causes even when LAN times out and distinguishes hostname mismatch (#342)", () => {

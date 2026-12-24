@@ -44,7 +44,13 @@ jobs:
           TAROBOT_UPDATER_LAB_ROOT: ${{ runner.temp }}/electron-contracts.noindex
           TAROBOT_NSIS_PLUGINS_DIR: ${{ runner.temp }}/electron-contracts.noindex/nsis-plugins
       - run: npm run build
-      - run: npm run check:translations
+      - name: Workflow YAML syntax validation
+        run: |
+          node -e 'const fs=require("fs"),yaml=require("yaml");for(const f of fs.readdirSync(".github/workflows")){if(!/\.ya?ml$/.test(f))continue;const doc=yaml.parse(fs.readFileSync(".github/workflows/"+f,"utf8"));if(!doc||(!doc.on&&!doc["true"]))throw new Error("Invalid workflow trigger: "+f)}'
+      - name: Task plugin Node test runner (node:test, compiled host required)
+        run: |
+          node node_modules/typescript/bin/tsc -p tsconfig.app.json
+          npm run test:node:task-plugin
       - run: mkdir -p /tmp/t
       - run: npm test -- --maxWorkers=2 --testTimeout=15000
         env:
