@@ -37,6 +37,21 @@ export function buildTaskRequirement(prompt: string, roleId: RoleId = "developer
   };
 }
 
+const suggestion: Record<FilterRejectionCode, string> = {
+  offline: "请等目标 Agent 与主机重新上线",
+  deleted: "目标 Agent 已删除，请选择其他执行者",
+  no_permission: "请检查当前账号对目标 Agent 的执行权限",
+  read_only: "目标只读，请检查主机和 Agent 的权限",
+  workspace_unavailable: "工作目录不可用，请检查目标 Agent 的目录是否存在且与任务匹配",
+  missing_tools: "目标缺少任务所需工具，请核对执行环境",
+  tools_unknown: "无法确认目标是否具备任务所需工具，请检查能力配置",
+  concurrency_full: "目标 Agent 正忙，请等待空闲名额",
+};
+
+export function explainRejections(reasons: readonly FilterRejectionCode[]) {
+  return reasons.map(reason => suggestion[reason]).join("。") + "。";
+}
+
 export function filterCandidates(
   profiles: readonly AgentCapabilityProfile[],
   req: TaskRequirement,

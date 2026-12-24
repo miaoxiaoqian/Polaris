@@ -1077,10 +1077,6 @@ export class HubServer {
       hub.syncLineage = (await store.db.get<{ value: string }>("SELECT value FROM meta WHERE key='sync_lineage'"))?.value;
       // Runs whose input settled while this Hub was stopped never stay active.
       const taskHost = hub;
-      hub.taskPanel = new TaskPanelPlugin(new TaskBoard(store,
-        id => taskHost.resolveBotDefaultWorkspace(id),
-        (conversation, owner) => taskHost.broadcastConversation(conversation, c => c.session!.userId === owner, () => ({}), true)), options.stateDir);
-      await hub.taskPanel.start();
       hub.superAgent = new SuperAgentEngine(store, {
         hostId: messageHostId(auth.publicKey),
         announce: (conversation, owner) => taskHost.broadcastConversation(conversation, c => c.session?.userId === owner, () => ({}), true),
@@ -1090,6 +1086,8 @@ export class HubServer {
         isBotConnected: botId => Boolean(taskHost.bots.get(botId)?.ready),
         canPauseExecution: () => false,
       });
+      hub.taskPanel = new TaskPanelPlugin(new TaskBoard(store, hub.superAgent), options.stateDir);
+      await hub.taskPanel.start();
       await hub.superAgent.start();
       await hub.agentBuses.reconcile();
       await hub.teamworks.interruptHeadlessRuns();
@@ -3310,10 +3308,31 @@ export class HubServer {
       if (route === "/api/task-panel") {
         await requireOwner();
         if (!this.taskPanel) throw new HubError("tasks_unavailable", 503);
-        if (req.method === "POST") await this.taskPanel.board.act(userId, await this.jsonBody(req, 32768), validateInQueue);
-        else if (req.method !== "GET") throw new HubError("method_not_allowed", 405);
         res.setHeader("Cache-Control", "no-store");
-        await reply(200, await this.taskPanel.read(userId)); return;
+        const item = url.searchParams.get("item");
+        if (item && req.method === "GET") {
+          await reply(200, {id:item,...await this.taskPanel.board.details(userId, item)}); return;
+        }
+        if (req.method !== "GET" && req.method !== "POST") throw new HubError("method_not_allowed", 405);
+        const action = req.method === "POST" ? await this.taskPanel.board.act(userId, await this.jsonBody(req, 65536), validateInQueue) : undefined;
+        const createdId = typeof action === "string" ? action : undefined;
+        const unified = url.searchParams.get("view") === "unified";
+        const board = await this.taskPanel.read(userId, unified ? {
+          search: url.searchParams.get("q") ?? "",
+          focus: createdId || url.searchParams.get("focus") || "",
+          page: Number(url.searchParams.get("page")),
+          filter: url.searchParams.get("filter") ?? "",
+          source: url.searchParams.get("source") ?? "",
+          day:url.searchParams.get("day")??"",start:url.searchParams.get("start")??"",end:url.searchParams.get("end")??"",
+        } : undefined);
+        if (unified && req.method==="GET") {
+          // Keep last-sync clocks fresh while unchanged rows stay on the device.
+          const { synced,...content } = board;
+          const signature = createHash("sha256").update(JSON.stringify(content)).digest("base64url");
+          await reply(200, url.searchParams.get("known")===signature
+            ? { unchanged:true,signature,synced } : { ...board,signature });
+        } else await reply(200,unified && action ? { ...board,...(typeof action==="string"?{createdId}:action) } : board);
+        return;
       }
       if (route === "/api/superagent" || route.startsWith("/api/superagent/")) {
         const handled = await handleSuperAgentRoute({

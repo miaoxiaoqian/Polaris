@@ -1,7 +1,8 @@
+import { messageDeadline, validDeadline } from "../../task-deadline.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { HubError, type HubStore } from "../store.js";
-import { blocksText, type Block, type Conversation } from "../../client-protocol/index.js";
+import { blocksText, type Block } from "../../client-protocol/index.js";
 import {
   anyRun,
   isRunActive,
@@ -9,14 +10,61 @@ import {
   RUN_FINAL_ANSWER_ELEMENT,
 } from "../../client-protocol/run.js";
 import { parseStoredDeliveryTurnOutcome } from "../../client-protocol/bot-messages.js";
+import type { SuperAgentEngine } from "../superagent/engine.js";
+import { readBoard, type PanelView } from "./list.js";
 import type { Incoming } from "./inbox.js";
 
 type Channel = "feishu" | "tasklist" | "weixin";
 const uid = z.string().uuid();
+const revision = z.string().regex(/^\d+$/).max(15);
+const detailInput = {
+  notes: z.string().max(4000),
+  deadline: z.string().max(24).refine(validDeadline),
+};
+const requirements = z.string().trim().max(2000).optional();
+const update = z
+  .object({
+    op: z.literal("update"),
+    criteria: requirements,
+    id: z.string().min(1).max(160),
+    revision,
+    text: z.string().trim().min(1).max(4000).optional(),
+    ...detailInput,
+  })
+  .strict();
 const action = z.discriminatedUnion("op", [
-  z.object({ op: z.literal("create"), requestId: uid, text: z.string().trim().min(1).max(4000) }).strict(),
-  z.object({ op: z.literal("dispatch"), id: uid, botId: z.string().min(1).max(128) }).strict(),
-  z.object({ op: z.literal("dismiss"), id: uid }).strict(),
+  update,
+  z
+    .object({
+      op: z.literal("chat"),
+      conversationId: z.string().min(1).max(256),
+      messageId: z.string().min(1).max(256),
+    })
+    .strict(),
+  z
+    .object({ op: z.literal("check"), id: uid, revision: revision.optional(), done: z.enum(["yes", "no"]) })
+    .strict(),
+  z
+    .object({
+      op: z.literal("create"),
+      requestId: uid,
+      text: z.string().trim().min(1).max(4000),
+      criteria: requirements,
+      notes: detailInput.notes.optional(),
+      deadline: detailInput.deadline.optional(),
+    })
+    .strict(),
+  z.object({ op: z.literal("capture"), mode: z.enum(["requests", "marked"]) }).strict(),
+  z
+    .object({
+      op: z.literal("dispatch"),
+      id: uid,
+      revision: revision.optional(),
+      botId: z.string().min(1).max(128),
+    })
+    .strict(),
+  z.object({ op: z.literal("restore"), id: uid, revision }).strict(),
+  z.object({ op: z.literal("dismiss"), id: uid, revision: revision.optional() }).strict(),
 ]);
 type Receipt = {
   id: string;
@@ -63,7 +111,7 @@ function settlement(row: Receipt, replies: Reply[]) {
     }
   }
   const result = parts.join("\n\n").trim();
-  if (/^【[^】\n]+】\s*未完成|^只接受 TaroBird 单聊|暂不可达或未授权，未向它发任务/m.test(result))
+  if (/^【[^】\n]+】\s*未完成|^只接受 (?:Polaris|TaroBird) 单聊|暂不可达或未授权，未向它发任务/m.test(result))
     failed = true;
   const unsure =
     !result ||
@@ -86,8 +134,7 @@ export class TaskBoard {
   }
   constructor(
     private store: HubStore,
-    private workspace: (id: string) => Promise<string | undefined>,
-    private announce: (c: Conversation, owner: string) => Promise<void>,
+    private engine: SuperAgentEngine,
   ) {}
   async init() {
     await this.db.transaction(async () => {
@@ -96,6 +143,17 @@ export class TaskBoard {
         text TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'queued',received_at INTEGER NOT NULL,
         started_at INTEGER,finished_at INTEGER,bot_id TEXT,bot_name TEXT,conversation_id TEXT,message_id TEXT,result TEXT,
         UNIQUE(owner_id,source,scope,external_id))`);
+      await this.db.run(`CREATE TABLE IF NOT EXISTS task_plugin_details(
+        owner_id TEXT NOT NULL,task_id TEXT NOT NULL,notes TEXT NOT NULL,deadline TEXT NOT NULL,revision INTEGER NOT NULL,
+        PRIMARY KEY(owner_id,task_id))`);
+      const fields = await this.db.all<{ name: string }>("PRAGMA table_info(task_plugin_items)");
+      if (!fields.some((f) => f.name === "inferred"))
+        await this.db.run("ALTER TABLE task_plugin_items ADD COLUMN inferred INTEGER NOT NULL DEFAULT 0");
+      if (!fields.some((f) => f.name === "criteria"))
+        await this.db.run("ALTER TABLE task_plugin_items ADD COLUMN criteria TEXT NOT NULL DEFAULT ''");
+      await this.db.run(
+        "CREATE TABLE IF NOT EXISTS task_plugin_settings(owner_id TEXT PRIMARY KEY,capture TEXT NOT NULL)",
+      );
       await this.db.run(
         "CREATE INDEX IF NOT EXISTS task_plugin_state ON task_plugin_items(state,received_at)",
       );
@@ -103,6 +161,17 @@ export class TaskBoard {
         `CREATE TABLE IF NOT EXISTS task_plugin_offsets(source TEXT,scope TEXT,pos TEXT NOT NULL,PRIMARY KEY(source,scope))`,
       );
     });
+  }
+  async capture(owner: string) {
+    return this.db.serial(
+      async () =>
+        (
+          await this.db.get<{ capture: "marked" | "requests" }>(
+            "SELECT capture FROM task_plugin_settings WHERE owner_id=?",
+            [owner],
+          )
+        )?.capture,
+    );
   }
   cursor(source: Channel, scope: string) {
     return this.db.serial(
@@ -115,96 +184,244 @@ export class TaskBoard {
         )?.pos,
     );
   }
-  private insert(owner: string, source: string, scope: string, item: Incoming) {
-    return this.db.run(
-      `INSERT INTO task_plugin_items(id,owner_id,source,scope,external_id,text,received_at)
-      VALUES(?,?,?,?,?,?,?) ON CONFLICT(owner_id,source,scope,external_id) DO NOTHING`,
-      [randomUUID(), owner, source, scope, item.id, item.text, Date.now()],
+  private async insert(owner: string, source: string, scope: string, item: Incoming, criteria = "") {
+    const id = randomUUID();
+    await this.db.run(
+      `INSERT INTO task_plugin_items(id,owner_id,source,scope,external_id,text,received_at,inferred,criteria)
+      VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(owner_id,source,scope,external_id) DO NOTHING`,
+      [id, owner, source, scope, item.id, item.text.trim(), Date.now(), item.inferred ? 1 : 0, criteria],
     );
+    const saved = await this.db.get<{ id: string }>(
+      "SELECT id FROM task_plugin_items WHERE owner_id=? AND source=? AND scope=? AND external_id=?",
+      [owner, source, scope, item.id],
+    );
+    // A replay must not overwrite the owner's edited note or due date.
+    if (saved?.id === id && (item.notes || item.deadline)) {
+      await this.db.run(
+        "INSERT INTO task_plugin_details(owner_id,task_id,notes,deadline,revision) VALUES(?,?,?,?,1)",
+        [owner, id, item.notes ?? "", item.deadline ?? ""],
+      );
+    }
+    return saved?.id;
   }
-  async importPage(source: Channel, scope: string, items: Incoming[], pos: string) {
-    await this.db.transaction(async () => {
-      await this.store.requireOwner("owner");
-      for (const item of items) await this.insert("owner", source, scope, item);
-      await this.db.run("INSERT OR REPLACE INTO task_plugin_offsets VALUES(?,?,?)", [source, scope, pos]);
+  async details(owner: string, id: string) {
+    return this.db.serial(async () => {
+      await this.store.requireOwner(owner);
+      const row = await this.db.get<{
+        text: string;
+        criteria: string;
+        notes: string;
+        deadline: string;
+        revision: number;
+        result: string | null;
+      }>(
+        `SELECT COALESCE(d.notes,'') AS notes, COALESCE(d.deadline,'') AS deadline,
+         COALESCE(d.revision,0) AS revision, COALESCE(i.text,t.title) AS text,
+         COALESCE(i.criteria,t.acceptance_criteria,'') AS criteria,i.result
+         FROM (SELECT ? AS id) k
+         LEFT JOIN task_plugin_items i ON i.owner_id=? AND i.id=k.id
+         LEFT JOIN sa_tasks t ON t.owner_id=? AND t.id=k.id AND t.parent_id IS NULL
+         LEFT JOIN task_plugin_details d ON d.owner_id=? AND d.task_id=k.id
+         WHERE i.state NOT IN ('dismissed','managed') OR t.id IS NOT NULL`,
+        [id, owner, owner, owner],
+      );
+      if (!row) throw new HubError("task_not_found", 404);
+      const { result, ...fields } = row;
+      return result === null ? fields : { ...fields, result };
     });
   }
-  async read(owner: string) {
-    const items = await this.db.serial(async () => {
+  private async updateDetails(owner: string, input: z.infer<typeof update>) {
+    const row = await this.db.get<{ state: string; source: string; revision: number }>(
+      `SELECT i.state,i.source,COALESCE(d.revision,0) AS revision FROM (SELECT ? AS id) k
+       LEFT JOIN task_plugin_items i ON i.owner_id=? AND i.id=k.id
+       LEFT JOIN sa_tasks t ON t.owner_id=? AND t.id=k.id AND t.parent_id IS NULL
+       LEFT JOIN task_plugin_details d ON d.owner_id=? AND d.task_id=k.id
+       WHERE i.state NOT IN ('dismissed','managed') OR t.id IS NOT NULL`,
+      [input.id, owner, owner, owner],
+    );
+    if (!row) throw new HubError("task_not_found", 404);
+    if (String(row.revision) !== input.revision) throw new HubError("task_edit_conflict", 409);
+    if (input.criteria !== undefined) {
+      if (row.state !== "queued") throw new HubError("task_not_editable", 409);
+      await this.db.run("UPDATE task_plugin_items SET criteria=? WHERE id=? AND owner_id=?", [
+        input.criteria,
+        input.id,
+        owner,
+      ]);
+    }
+    if (input.text !== undefined) {
+      if (row.source !== "manual" || row.state !== "queued") throw new HubError("task_not_editable", 409);
+      await this.db.run("UPDATE task_plugin_items SET text=? WHERE id=? AND owner_id=?", [
+        input.text,
+        input.id,
+        owner,
+      ]);
+    }
+    await this.db.run(
+      `INSERT INTO task_plugin_details(owner_id,task_id,notes,deadline,revision) VALUES(?,?,?,?,1)
+        ON CONFLICT(owner_id,task_id) DO UPDATE SET notes=excluded.notes,deadline=excluded.deadline,revision=revision+1`,
+      [owner, input.id, input.notes, input.deadline],
+    );
+  }
+
+  async importPage(source: Channel, scope: string, items: Incoming[], pos: string, signal?: AbortSignal) {
+    await this.db.transaction(async () => {
+      await this.store.requireOwner("owner");
+      // A long poll may finish after the owner switched back to markers only.
+      const mode = (
+        await this.db.get<{ capture: string }>(
+          "SELECT capture FROM task_plugin_settings WHERE owner_id='owner'",
+        )
+      )?.capture;
+      for (const item of items) {
+        signal?.throwIfAborted();
+        if (item.inferred && mode === "marked") continue;
+        await this.insert("owner", source, scope, item);
+      }
+      await this.db.run("INSERT OR REPLACE INTO task_plugin_offsets VALUES(?,?,?)", [source, scope, pos]);
+      signal?.throwIfAborted();
+    });
+  }
+  async read(owner: string, view?: PanelView) {
+    const page = await this.db.serial(async () => {
       await this.store.requireOwner(owner);
-      return this.db.all(
-        `SELECT id,source,text,CASE WHEN state='active' AND started_at<? THEN 'review' ELSE state END AS state,received_at,started_at,finished_at,bot_id,bot_name,conversation_id,result
-        FROM task_plugin_items WHERE owner_id=? AND state!='dismissed'
-        ORDER BY state IN ('queued','active','review') DESC,received_at DESC,rowid DESC LIMIT 300`,
-        [Date.now() - 86400000, owner],
-      );
+      return readBoard(this.db, owner, view);
     });
     const bots = (await this.store.bots(owner))
       .filter((b) => b.role !== "worker" && b.role !== "dispatcher")
       .map((b) => ({ id: b.id, name: b.name, online: !!b.online }));
-    return { items, bots };
+    return { ...page, bots };
   }
+  private async checkRevision(owner: string, id: string, revision?: string) {
+    if (revision == null) return;
+    const row = await this.db.get<{ revision: number }>(
+      "SELECT revision FROM task_plugin_details WHERE owner_id=? AND task_id=?",
+      [owner, id],
+    );
+    if (String(row?.revision ?? 0) !== revision) throw new HubError("task_edit_conflict", 409);
+  }
+
+  // A personal state change also invalidates pending edits and undo receipts
+  // on other devices. Never replace the saved deadline or note.
+  private async changePersonal(owner: string, id: string, state: "queued" | "checked" | "dismissed") {
+    await this.db.run("UPDATE task_plugin_items SET state=?,finished_at=? WHERE id=? AND owner_id=?", [
+      state,
+      state === "queued" ? null : Date.now(),
+      id,
+      owner,
+    ]);
+    return this.db.get<{ revision: number }>(
+      `INSERT INTO task_plugin_details(owner_id,task_id,notes,deadline,revision)
+      VALUES(?,?,'','',1) ON CONFLICT(owner_id,task_id) DO UPDATE SET revision=revision+1 RETURNING revision`,
+      [owner, id],
+    );
+  }
+
   async act(owner: string, raw: unknown, validate: () => Promise<unknown>) {
     const parsed = action.safeParse(raw);
     if (!parsed.success) throw new HubError("invalid_task");
     const input = parsed.data;
-    await this.db.serial(async () => {
+    if (input.op === "dispatch") {
+      const row = await this.db.serial(async () => {
+        await validate();
+        await this.store.requireOwner(owner);
+        await this.checkRevision(owner, input.id, input.revision);
+        return this.db.get<{ text: string }>(
+          "SELECT text FROM task_plugin_items WHERE owner_id=? AND id=? AND state='queued'",
+          [owner, input.id],
+        );
+      });
+      if (!row) throw new HubError("task_not_queued", 409);
+      const result = await this.engine.createTask(
+        owner,
+        {
+          inboxId: input.id,
+          requestId: "inbox_" + input.id,
+          prompt: row.text,
+          targetBotId: input.botId,
+          autoStart: true,
+        },
+        async () => {
+          await validate();
+          await this.checkRevision(owner, input.id, input.revision);
+        },
+      );
+      if (!result.created) throw new HubError("task_not_queued", 409);
+      return;
+    }
+    return this.db.transaction(async () => {
       await validate();
       await this.store.requireOwner(owner);
-    });
-    const workspacePath = input.op === "dispatch" ? await this.workspace(input.botId) : undefined;
-    const sent = await this.db.transaction(async () => {
-      await validate();
-      await this.store.requireOwner(owner);
-      if (input.op === "create") {
-        await this.insert(owner, "manual", "manual", { id: input.requestId, text: input.text });
+      if (input.op === "update") {
+        await this.updateDetails(owner, input);
         return;
       }
-      const row = await this.db.get<{ text: string }>(
-        "SELECT text FROM task_plugin_items WHERE owner_id=? AND id=? AND state='queued'",
-        [owner, input.id],
-      );
-      if (!row) throw new HubError("task_not_queued", 409);
-      if (input.op === "dismiss") {
-        await this.db.run("UPDATE task_plugin_items SET state='dismissed',finished_at=? WHERE id=?", [
-          Date.now(),
-          input.id,
+      if (input.op === "check" || input.op === "dismiss" || input.op === "restore")
+        await this.checkRevision(owner, input.id, input.revision);
+      if (input.op === "check") {
+        const done = input.done === "yes";
+        const row = await this.db.get<{ state: string }>(
+          "SELECT state FROM task_plugin_items WHERE id=? AND owner_id=?",
+          [input.id, owner],
+        );
+        if (!row || !["queued", "checked"].includes(row.state)) throw new HubError("task_not_editable", 409);
+        const target = done ? "checked" : "queued";
+        if (row.state !== target) await this.changePersonal(owner, input.id, target);
+        return;
+      }
+      if (input.op === "capture") {
+        await this.db.run("INSERT OR REPLACE INTO task_plugin_settings(owner_id,capture) VALUES(?,?)", [
+          owner,
+          input.mode,
         ]);
         return;
       }
-      const bot = await this.db.get<{ name: string }>(
-        "SELECT name FROM bots WHERE id=? AND deleted_at IS NULL AND online=1 AND role NOT IN ('worker','dispatcher')",
-        [input.botId],
-      );
-      if (!bot) throw new HubError("bot_unavailable", 409);
-      const cid = randomUUID();
-      const c = await this.store.createConversationInTransaction(
-        owner,
-        [input.botId],
-        "任务 · " + row.text.replace(/\s+/g, " ").slice(0, 48),
-        cid,
-        { type: "direct", workspacePath },
-      );
-      const { message, event } = await this.store.sendMessageInTransaction(owner, {
-        conversationId: c.id,
-        clientMsgId: randomUUID(),
-        text: row.text,
-        attachments: [],
-      });
-      await this.db.run(
-        "UPDATE task_plugin_items SET state='active',bot_id=?,bot_name=?,conversation_id=?,message_id=?,started_at=? WHERE id=?",
-        [input.botId, bot.name, c.id, message.id, Date.now(), input.id],
-      );
-      return { event, c };
-    });
-    if (sent) {
-      try {
-        await this.announce(sent.c, owner);
-      } finally {
-        if (sent.event) this.store.emitCommitted([sent.event]);
+      if (input.op === "chat") {
+        // Re-read the live message, including membership and deletion checks.
+        // Never accept a pasted body or forward hidden tools and attachments.
+        const m = await this.store.messageForUserInTransaction(owner, input.messageId);
+        if (m.status !== "complete" || m.conversationId !== input.conversationId)
+          throw new HubError("message_not_available", 409);
+        const text = m.blocks
+          .flatMap((b) => (b.type === "text" ? [b.text] : []))
+          .join("\n")
+          .trim();
+        if (!text || text.length > 4000) throw new HubError("invalid_task_message", 400);
+        const id = await this.insert(owner, "chat", m.conversationId, {
+          id: m.id,
+          text,
+          deadline: messageDeadline(text, m.createdAt),
+        });
+        if (
+          id &&
+          (await this.db.get(
+            "SELECT 1 FROM task_plugin_items WHERE id=? AND owner_id=? AND state='dismissed'",
+            [id, owner],
+          ))
+        )
+          await this.changePersonal(owner, id, "queued");
+        return id;
       }
-    }
+      if (input.op === "create") {
+        return this.insert(
+          owner,
+          "manual",
+          "manual",
+          { id: input.requestId, text: input.text, notes: input.notes, deadline: input.deadline },
+          input.criteria,
+        );
+      }
+      const undo = input.op === "restore";
+      const row = await this.db.get(
+        "SELECT id FROM task_plugin_items WHERE owner_id=? AND id=? AND state=?",
+        [owner, input.id, undo ? "dismissed" : "queued"],
+      );
+      if (!row) throw new HubError("task_not_queued", 409);
+      const saved = await this.changePersonal(owner, input.id, undo ? "queued" : "dismissed");
+      if (!undo && saved) return { dismissed: { id: input.id, revision: saved.revision } };
+    });
   }
+  // Only previously dispatched standalone records still use this receipt path.
   async reconcile() {
     const ready = await this.db.serial(() =>
       this.db

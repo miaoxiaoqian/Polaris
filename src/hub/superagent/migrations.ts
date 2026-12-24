@@ -128,6 +128,22 @@ export const SUPERAGENT_MIGRATIONS: readonly SuperAgentMigration[] = [
     up: ["ALTER TABLE sa_tasks ADD COLUMN required_tools_json TEXT NOT NULL DEFAULT '[]'"],
     down: ["ALTER TABLE sa_tasks DROP COLUMN required_tools_json"],
   },
+  {
+    version: 3, name: "owner_acceptance",
+    up: [
+      // NULL opts older API clients out. An empty string still requests sign-off.
+      "ALTER TABLE sa_tasks ADD COLUMN acceptance_criteria TEXT",
+      "ALTER TABLE sa_tasks ADD COLUMN user_accepted_at INTEGER",
+      "CREATE INDEX sa_tasks_owner_recent ON sa_tasks(owner_id,updated_at DESC,id)",
+      "CREATE INDEX sa_tasks_inbox ON sa_tasks(owner_id,updated_at DESC,id) WHERE parent_id IS NULL",
+    ],
+    down: [
+      "DROP INDEX sa_tasks_inbox",
+      "DROP INDEX sa_tasks_owner_recent",
+      "ALTER TABLE sa_tasks DROP COLUMN user_accepted_at",
+      "ALTER TABLE sa_tasks DROP COLUMN acceptance_criteria",
+    ],
+  },
 ];
 
 export function migrationChecksum(migration: SuperAgentMigration): string {

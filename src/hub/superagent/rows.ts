@@ -67,6 +67,8 @@ export function rowToTask(row: Record<string, unknown>): SuperAgentTask {
     reviewerTaskId: str("reviewer_task_id"),
     lastReview: parseJson<ReviewReport | null>(str("last_review_json"), null),
     result: str("result"),
+    acceptanceCriteria: str("acceptance_criteria"),
+    userAcceptedAt: nullableNum("user_accepted_at"),
     deliverables: parseJson<TaskArtifact[]>(str("deliverables_json"), []),
     error: str("error"),
     nextAttemptAt: nullableNum("next_attempt_at"),

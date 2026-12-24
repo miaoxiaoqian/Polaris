@@ -1,0 +1,123 @@
+import { randomUUID } from "node:crypto";
+import { mkdtemp } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { expect, it, vi } from "vitest";
+import { runHostCli } from "../src/host-cli/cli.js";
+import { LocalHostClient } from "../src/host-cli/client.js";
+import { initializeHost } from "../src/host-cli/setup.js";
+import { runSuperAgentCommand } from "../src/host-cli/superagent.js";
+import { startHubControl } from "../src/hub/service.js";
+import { HubServer } from "../src/hub/server.js";
+import { localDay } from "../src/task-deadline.js";
+import { removeTempRoot } from "./helpers/temp-files.js";
+
+it("keeps a paired owner's CLI, todo list and agent workflow on the same record", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "polaris-todo-cli-"));
+  await initializeHost(root, "Polaris CLI fixture");
+  const hub = await HubServer.start({ stateDir: root, host: "127.0.0.1", port: 0 });
+  let stopControl: (() => Promise<void>) | undefined, client: LocalHostClient | undefined;
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const err = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    stopControl = await startHubControl(
+      root,
+      {
+        running: true,
+        pid: process.pid,
+        url: hub.url,
+        instanceUrl: hub.instanceUrl,
+        publicKey: hub.auth.publicKey,
+      },
+      () => {},
+      {
+        enrollController: (value) => hub.enrollLocalController(value),
+      },
+    );
+    client = await LocalHostClient.connect(root, { enroll: true });
+    const cli = async (...args: string[]) => {
+      log.mockClear();
+      await runHostCli(["superagent", ...args, "--state-dir", root, "--json"]);
+      return JSON.parse(log.mock.calls.at(-1)![0] as string);
+    };
+    const requestId = randomUUID();
+    const create = ["todo", "--text", "整理会议纪要", "--criteria", "附行动清单", "--request-id", requestId];
+    const id = (await cli(...create)).createdId;
+    expect(id).toBeTruthy();
+    expect((await cli(...create)).createdId).toBe(id);
+    expect(await cli("item", id)).toMatchObject({
+      text: "整理会议纪要",
+      criteria: "附行动清单",
+      revision: 0,
+      deadline: "",
+      notes: "",
+    });
+    const memo = "本机备注".repeat(80);
+    await cli("edit", id, "--revision", "0", "--notes", memo);
+    const today = localDay(new Date());
+    await cli("edit", id, "--revision", "1", "--due", today);
+    expect(await cli("item", id)).toMatchObject({ notes: memo, revision: 2, deadline: today });
+    await expect(cli("edit", id, "--revision", "1", "--notes", "旧页面")).rejects.toThrow(/revision/);
+    await expect(cli("assign", id, "--bot", "worker", "--revision", "2")).rejects.toThrow(/--yes/);
+    const filtered = await cli(
+      "inbox",
+      "--state",
+      "today",
+      "--match",
+      "行动清单",
+      "--source",
+      "manual",
+      "--page",
+      "1",
+    );
+    expect(filtered.items).toHaveLength(1);
+    expect(filtered.items[0]).toMatchObject({ id, revision: 2, more_notes: 1 });
+    await cli("check", id, "--revision", "2");
+    expect((await cli("inbox", "--state", "today")).items).toHaveLength(0);
+    const checked = (await cli("item", id)).revision;
+    await cli("reopen", id, "--revision", String(checked));
+    expect((await cli("inbox", "--state", "todo")).items[0].id).toBe(id);
+    expect((await cli("capture", "--mode", "requests")).capture).toBe("requests");
+    expect((await cli("capture", "--mode", "marked")).capture).toBe("marked");
+    expect((await client.request<{ items: unknown[] }>("/api/task-panel?view=unified")).items).toHaveLength(
+      1,
+    );
+    await expect(cli("todo", "--text", "示例", "--bot", "worker")).rejects.toThrow();
+    await expect(cli("inbox", "--state", "unknown")).rejects.toThrow();
+    await expect(cli("edit", id, "--revision", "0", "--due", "2030-02-29")).rejects.toThrow(/--due/);
+    await expect(cli("revise", id, "--text", "补充链接")).rejects.toThrow(/expected-version/);
+    await expect(cli("check", id)).rejects.toThrow(/revision/);
+    const rev = String((await cli("item", id)).revision);
+    const { dismissed } = await cli("dismiss", id, "--revision", rev, "--yes");
+    expect((await cli("inbox")).items).toHaveLength(0);
+    await expect(cli("item", id)).rejects.toThrow();
+    await cli("restore", id, "--revision", String(dismissed.revision));
+    expect(await cli("item", id)).toMatchObject({ notes: memo, deadline: today });
+    await expect(cli("restore", id, "--revision", String(dismissed.revision))).rejects.toThrow();
+  } finally {
+    log.mockRestore();
+    err.mockRestore();
+    client?.close();
+    await stopControl?.();
+    await hub.close();
+    await removeTempRoot(root);
+  }
+}, 30000);
+
+it("binds acceptance to the result version and does not auto-run a revision", async () => {
+  const request = vi.fn(async () => ({}));
+  const client = { request };
+  await runSuperAgentCommand(client, "accept", "a", { "expected-version": "7" });
+  expect(request).toHaveBeenLastCalledWith("/api/superagent/tasks/a/accept", "POST", { expectedVersion: 7 });
+  await runSuperAgentCommand(client, "revise", "a", { text: "补充出处", "expected-version": "8" });
+  expect(request).toHaveBeenLastCalledWith("/api/superagent/tasks/a/revise", "POST", {
+    expectedVersion: 8,
+    feedback: "补充出处",
+  });
+  await runSuperAgentCommand(client, "chat", undefined, { conversation: "c", message: "m" });
+  expect(request).toHaveBeenLastCalledWith("/api/task-panel?view=unified", "POST", {
+    op: "chat",
+    messageId: "m",
+    conversationId: "c",
+  });
+});

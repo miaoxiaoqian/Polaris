@@ -198,7 +198,7 @@ export async function desktopNotification(payload: PushPayload, resolve: () => P
       const notification = await import("@tauri-apps/plugin-notification");
     if (await notification.isPermissionGranted() && !pending.cancelled) {
       const current = resolve();
-      if (current) notification.sendNotification({ title: "TaroBird", body: current.body, extra: current });
+      if (current) notification.sendNotification({ title: "Polaris", body: current.body, extra: current });
     }
   } finally { pendingDesktopSends.delete(pending); }
 }

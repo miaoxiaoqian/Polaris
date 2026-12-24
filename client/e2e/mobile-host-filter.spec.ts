@@ -162,7 +162,7 @@ test('phone header Host filter scopes Messages list, filters, swipe, search, ove
     await expect(pendingChip().locator('.sidebar-pending-total')).toHaveText('1');
     await expect(workingChip().locator('.sidebar-working-total')).toHaveText('3');
     await expect(navBadge()).toHaveText('2');
-    await expect(page).toHaveTitle('(2) TaroBird');
+    await expect(page).toHaveTitle('(2) Polaris');
 
     // Pick Fixture Alpha from header dropdown.
     await selectHostFilter(page, 'Fixture Alpha');
@@ -179,7 +179,7 @@ test('phone header Host filter scopes Messages list, filters, swipe, search, ove
     await expect(pendingChip().locator('.sidebar-pending-total')).toHaveText('1');
     await expect(workingChip().locator('.sidebar-working-total')).toHaveText('2');
     await expect(navBadge()).toHaveText('2');
-    await expect(page).toHaveTitle('(2) TaroBird');
+    await expect(page).toHaveTitle('(2) Polaris');
 
     // Tapping filters keeps Fixture Alpha.
     await unreadChip().click();
@@ -288,7 +288,7 @@ test('phone header Host filter scopes Messages list, filters, swipe, search, ove
     await selectHostFilter(page, 'Fixture Bravo');
     await expect(unreadChip().locator('.sidebar-unread-total')).toHaveCount(0);
     await expect(navBadge()).toHaveText('1');
-    await expect(page).toHaveTitle('(1) TaroBird');
+    await expect(page).toHaveTitle('(1) Polaris');
     await unreadChip().click();
     await expectSelectedHost(page, 'Fixture Bravo');
     await expect(home(page).locator('.mh-empty')).toContainText('没有未读会话');

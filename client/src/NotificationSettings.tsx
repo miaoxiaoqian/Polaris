@@ -65,7 +65,7 @@ export function enableBlocker(platform: Platform, state: NotificationState, unif
 /** Windows support data: the failing step's HRESULT and a path-free copy. */
 export function NotificationDiagnostics({ value }: { value: DesktopNotificationDiagnostics }) {
   const [status, setStatus] = useState("");
-  const text = JSON.stringify({ app: "TaroBird", version, ...value }, null, 2);
+  const text = JSON.stringify({ app: "Polaris", version, ...value }, null, 2);
   return <div className="notification-diagnostics">
     {value.failure && <p className="muted">{t("代码 {0} · {1}", value.failure.code, value.failure.stage)}</p>}
     <button type="button" className="secondary" onClick={async () => {

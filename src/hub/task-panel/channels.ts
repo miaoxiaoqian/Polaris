@@ -1,3 +1,4 @@
+import { localDay } from "../../task-deadline.js";
 import { randomBytes, createHash } from "node:crypto";
 import { z } from "zod";
 import { feishuPage, weixinPage, parsePacket } from "./inbox.js";
@@ -28,7 +29,12 @@ const wxConfig = z
   })
   .strict();
 export const configSchema = z
-  .object({ feishu: fsConfig.optional(), tasklist: listConfig.optional(), weixin: wxConfig.optional() })
+  .object({
+    capture: z.enum(["marked", "requests"]).optional(),
+    feishu: fsConfig.optional(),
+    tasklist: listConfig.optional(),
+    weixin: wxConfig.optional(),
+  })
   .strict();
 function key(...data: string[]) {
   return createHash("sha256").update(JSON.stringify(data)).digest("hex");
@@ -45,7 +51,13 @@ async function call(
     redirect: "error",
     signal: AbortSignal.any([signal, AbortSignal.timeout(ms)]),
   });
-  if (!response.ok) throw Error("request_failed");
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    if (response.status === 401) throw Error("expired");
+    if (response.status === 403) throw Error("permissions");
+    if (response.status === 429) throw Error("rate_limit");
+    throw Error("request_failed");
+  }
   const raw = await response.text();
   if (raw.length > 8_000_000) throw Error("response_size");
   return parsePacket(raw);
@@ -62,7 +74,15 @@ export class Feishu {
     this.kind = "listId" in conf ? "tasklist" : "feishu";
     this.scope = key(conf.appId, "listId" in conf ? conf.listId : conf.chatId);
   }
-  async poll(pos: string | undefined, signal: AbortSignal) {
+  async poll(pos: string | undefined, signal: AbortSignal, infer = true) {
+    try {
+      return await this.readPage(pos, signal, infer);
+    } catch (e) {
+      if (e instanceof Error && ["expired", "permissions"].includes(e.message)) this.until = 0;
+      throw e;
+    }
+  }
+  private async readPage(pos: string | undefined, signal: AbortSignal, infer: boolean) {
     const base = "https://open.feishu.cn/open-apis/";
     const c = this.conf;
     if (Date.now() >= this.until) {
@@ -91,19 +111,36 @@ export class Feishu {
       const { has_more, page_token, items } = data.data;
       if (has_more && (!page_token || page_token === pos)) throw Error("page");
       const open = (items ?? []).flatMap(
-        (item: { guid?: string; summary?: string; completed_at?: string }) => {
+        (item: {
+          guid?: string;
+          summary?: string;
+          completed_at?: string;
+          description?: string;
+          due?: { timestamp?: string; is_all_day?: boolean };
+        }) => {
           const text = item.summary?.trim();
+          const notes = item.description?.trim().slice(0, 4000);
+          const ts = Number(item.due?.timestamp);
+          const deadline =
+            ts > 0 && ts <= 253402300799999
+              ? item.due?.is_all_day
+                ? localDay(new Date(ts))
+                : new Date(ts).toISOString()
+              : "";
           return item.guid && text && text.length <= 4000 && Number(item.completed_at ?? 0) === 0
-            ? [{ id: item.guid, text }]
+            ? [{ id: item.guid, text, ...(notes ? { notes } : {}), ...(deadline ? { deadline } : {}) }]
             : [];
         },
       );
       return { items: open, pos: has_more ? page_token : "", delay: has_more ? 1200 : 120000 };
     }
-    const prior = pos ? JSON.parse(pos) : {};
+    // The cursor is scoped to an app and chat, which may be re-authorized.
+    // A page token is only valid for its original start/end window.
+    const saved = pos ? JSON.parse(pos) : undefined;
+    const prior = Number.isSafeInteger(saved?.start) && saved.start >= c.since ? saved : {};
     const start = prior.start ?? c.since;
     const end = prior.end ?? Math.min(start + 86400, Math.floor(Date.now() / 1000) - 2);
-    if (end <= start) return { items: [], pos: pos ?? JSON.stringify({ start }), delay: 3000 };
+    if (end <= start) return { items: [], pos: JSON.stringify({ start }), delay: 3000 };
     const params = new URLSearchParams({
       container_id_type: "chat",
       container_id: c.chatId,
@@ -125,7 +162,7 @@ export class Feishu {
     if (has_more && (!page_token || page_token === prior.page)) throw Error("page");
     const next = has_more ? { start, end, page: page_token } : { start: Math.max(c.since, end - 30) };
     return {
-      items: feishuPage(items ?? [], c.chatId, c.users),
+      items: feishuPage(items ?? [], c.chatId, c.users, infer, c.since * 1000),
       pos: JSON.stringify(next),
       delay: has_more || end + 60 < Date.now() / 1000 ? 1200 : 20000,
     };
@@ -149,7 +186,7 @@ export class Weixin {
   ) {
     this.scope = key(conf.bot, conf.user);
   }
-  async poll(pos: string | undefined, signal: AbortSignal) {
+  async poll(pos: string | undefined, signal: AbortSignal, infer = true) {
     const c = this.conf;
     const data = await call(
       this.transport,
@@ -160,7 +197,7 @@ export class Weixin {
         headers: { ...weixinHeaders(), Authorization: "Bearer " + c.token },
         body: JSON.stringify({
           get_updates_buf: pos ?? "",
-          base_info: { channel_version: "2.4.10", bot_agent: "TaroBirdTasks/1.0.0" },
+          base_info: { channel_version: "2.4.10", bot_agent: "PolarisTasks/1.0.0" },
         }),
       },
       40000,
@@ -168,7 +205,7 @@ export class Weixin {
     if (data.ret === -14 || data.errcode === -14) throw Error("expired");
     if (data.ret || data.errcode || (!data.get_updates_buf && data.msgs?.length)) throw Error("getupdates");
     return {
-      items: weixinPage(data.msgs ?? [], c.user),
+      items: weixinPage(data.msgs ?? [], c.user, infer),
       pos: data.get_updates_buf || pos || "",
       delay: 1000,
     };

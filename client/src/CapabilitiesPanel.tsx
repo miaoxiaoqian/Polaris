@@ -28,7 +28,7 @@ type Props = {
 const PAGE_SIZE = 30;
 // Warnings that change how far the list can be trusted stay inline; the rest fold under 读取范围与限制.
 const prominent = new Set<Warning>(["config_unreadable", "workspace_unknown", "offline_workspace_only", "scan_limited"]);
-const scopes = () => ({ user: t("用户共享"), workspace: t("工作区"), plugin: t("插件"), bridge: "TaroBird", system: t("系统"), bot: t("Bot 私有") });
+const scopes = () => ({ user: t("用户共享"), workspace: t("工作区"), plugin: t("插件"), bridge: "Polaris", system: t("系统"), bot: t("Bot 私有") });
 const statuses = () => ({ discovered: t("已发现"), configured: t("已配置"), disabled: t("配置已禁用"), "partial-disabled": t("部分禁用"), mixed: t("状态不同") });
 const stateFilters = () => ({ all: t("全部"), active: t("已发现/配置"), disabled: t("已禁用") });
 const transports = () => ({ stdio: t("本地进程"), http: t("远程服务"), sse: t("远程服务"), ws: t("远程服务"), sdk: t("内置 SDK"), unknown: t("未知") });

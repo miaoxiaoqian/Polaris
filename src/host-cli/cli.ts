@@ -40,7 +40,7 @@ import { LocalHostClient, resetCliController } from "./client.js";
 import { withHostManagement } from "./management.js";
 import { runQueueCommand } from "./queue.js";
 import { runTasksCommand } from "./tasks.js";
-import { runSuperAgentCommand } from "./superagent.js";
+import { runSuperAgentCommand, superAgentFlags } from "./superagent.js";
 import { runSteeringCommand, steeringReceiptHint, steeringCommandFailure, steeringCommandNotice } from "./steering.js";
 import { runSideCommand } from "./side.js";
 import { runChangesCommand } from "./changes.js";
@@ -72,19 +72,19 @@ import { hostBrowserPairingLink, hostPairingLink, isBrowserTrustedRoute, termina
 import { assertHostRuntimeCompatible } from "./schema-guard.js";
 import { stageHostUpdate, preflightHostUpdate, hostUpdateStatus, resolveHostRuntime, activateHostUpdate, rollbackHostUpdate, markHostUpdateHealthy, inspectHostUpdateRecovery, pruneHostUpdates } from "./update.js";
 
-export const HOST_CLI_HELP = `TaroBird — 同一台主机，桌面与命令行共用
+export const HOST_CLI_HELP = `Polaris · 桌面与命令行共用同一台任务主机
 
 首次使用
-  tarobot init --name "Mac mini"        设置主机名，不会启动或加入网络
-  tarobot service install               安装当前用户的后台服务
-  tarobot start                         启动主机，登记本机 CLI 控制器
-  tarobot pair --browser                生成本机浏览器一次性配对链接（无需安装原生 App）
-  tarobot pair --browser --url HTTPS    为其他设备生成受信任 HTTPS 浏览器配对链接（需在 config.json 配置 origins）
-  tarobot pair --lan                    开启局域网 HTTPS 并显示连接二维码（供手机或电脑扫描）
-  tarobot devices pending               查看等待批准的设备
-  tarobot devices approve 12345678      核对新设备显示的 8 位码后批准
+  polaris init --name "Mac mini"        设置主机名，不会启动或加入网络
+  polaris service install               安装当前用户的后台服务
+  polaris start                         启动主机，登记本机 CLI 控制器
+  polaris pair --browser                生成本机浏览器一次性配对链接（无需安装原生 App）
+  polaris pair --browser --url HTTPS    为其他设备生成受信任 HTTPS 浏览器配对链接（需在 config.json 配置 origins）
+  polaris pair --lan                    开启局域网 HTTPS 并显示连接二维码（供手机或电脑扫描）
+  polaris devices pending               查看等待批准的设备
+  polaris devices approve 12345678      核对新设备显示的 8 位码后批准
 
-日常管理（也可写为 tarobot host <命令>）
+日常管理（也可写为 polaris host <命令>）
   run | start | stop | restart | status | logs | doctor | enroll [--reset --yes]
   managed-relay --config FILE [--apply [--watch] | --verify-replacement]
   managed-relay --stop-watch
@@ -230,9 +230,21 @@ export const HOST_CLI_HELP = `TaroBird — 同一台主机，桌面与命令行�
                                         Claude 原生待处理消息：立即发送或原子撤回
     只补充指定当前任务；结果未确认时用原编号和原内容核对，不会排成下一轮。
     拒绝、未采纳或结果未确认时退出码为 1，原回执仍输出为 JSON；Bot 常规协作补充请用 messages send。
+  superagent inbox [--match 关键词] [--state all|today|todo|active|closed] [--source 来源] [--page 1]
+  superagent todo --text 内容 [--due YYYY-MM-DD] [--notes 备注] [--criteria 验收要求] [--request-id UUID]
+  superagent chat --conversation ID --message ID     将指定聊天消息加入清单
+  superagent item ID                       读取完整备注、截止时间和 revision
+  superagent edit ID --revision N [--text 内容] [--due 日期] [--notes 备注] [--criteria 验收要求]
+  superagent check|reopen ID --revision N    勾选或重新打开个人待办
+  superagent dismiss ID --revision N --yes
+  superagent restore ID --revision N      按移除回执中的 dismissed.revision 恢复
+  superagent assign ID --bot BOT --revision N --yes
+  superagent capture --mode marked|requests     只收带标记消息或同时识别明确请求
+  superagent accept ID --expected-version N
+  superagent revise ID --expected-version N --text 修改意见
   superagent overview|capabilities|list    Polaris 持久任务、审批与执行智能体能力视图
   superagent projects|memories [--project-id ID]    项目与项目记忆
-  superagent create --text 文本 [--request-id ID] [--bot BOT] [--project-id ID] [--decompose] [--independent-review]
+  superagent create --text 文本 [--criteria 验收要求] [--request-id ID] [--bot BOT] [--project-id ID] [--decompose] [--independent-review]
   superagent detail|dispatch|approve|pause|resume|cancel TASK_ID
     高风险操作仍需在 Polaris 中完成审批；暂停执行不支持时如实返回引擎限制。
   tasks list CONVERSATION --bot BOT    查看原生子代理与后台任务
@@ -322,7 +334,7 @@ export const HOST_CLI_HELP = `TaroBird — 同一台主机，桌面与命令行�
                                       撤销已入网设备会同步全网，不会让主机退出组网
   pair [--lan | --tailscale | --cloudflare | --routes FILE] [--address IP] [--v2] [--new-port] [--out FILE] [--wait SECONDS]
   pair --browser [--url ORIGIN | --cloudflare | --routes FILE] [--out FILE] [--json]
-    需运行新版主机并登记 CLI 控制器（tarobot enroll）；生成 5 分钟有效、仅限一台新设备的邀请。
+    需运行新版主机并登记 CLI 控制器（polaris enroll）；生成 5 分钟有效、仅限一台新设备的邀请。
     --browser 输出一次性浏览器配对链接（#pair=...&invite=...）：省略 --url 时使用本机回环地址（仅限当前主机上的浏览器）；
     其他设备浏览器请传受信任 HTTPS 地址 --url https://<host>[:port]（并在 config.json 的 origins 中加入该精确来源）或 --cloudflare。
     默认生成只含一个直连地址的 v1 连接码，所有版本的 App 都能识别；电脑有多个地址时用 --address IP 选择。
@@ -355,7 +367,7 @@ export const HOST_CLI_HELP = `TaroBird — 同一台主机，桌面与命令行�
     自动数据库快照默认保留 1 天；0 关闭并清理自动快照，手动备份不受影响
   backup NEW_DIRECTORY | restore BACKUP --state-dir ORIGINAL_DIRECTORY
 
-Google 文档工具：tarobot gdocs --help（导入 OAuth 配置、授权、查看状态及创建/更新文档）
+Google 文档工具：polaris gdocs --help（导入 OAuth 配置、授权、查看状态及创建/更新文档）
 通用选项：--state-dir PATH（显式选择独立主机） --json --help
 默认与桌面版共用数据目录；不会自动合并旧 ~/.cctb/hub。
 引擎：codex、claude、antigravity、kimi、deepseek、pi、omp、opencode；须在此主机同一用户下安装并登录。
@@ -413,6 +425,8 @@ export async function runHostCli(argv: string[]): Promise<void> {
     coordinator: { type: "string" }, members: { type: "string" },
     participants: { type: "string" }, supersedes: { type: "string" }, then: { type: "string" }, "if-running": { type: "boolean" }, recover: { type: "boolean" },
     member: { type: "string" }, history: { type: "string" }, "new-session": { type: "boolean" }, "needs-you": { type: "boolean" },
+    criteria: { type: "string" }, notes: { type: "string" }, due: { type: "string" }, "expected-version": { type: "string" },
+    source: { type: "string" }, page: { type: "string" },
     "project-id": {type:"string"}, decompose: {type:"boolean"}, "independent-review": {type:"boolean"},
     state: { type: "string" }, scope: { type: "string" }, auto: { type: "boolean" }, "confirm-side-effect": { type: "boolean" },
   } });
@@ -446,7 +460,7 @@ export async function runHostCli(argv: string[]): Promise<void> {
     messages: sub === "mesh" ? ["enabled"] : ["ids", "before", "through", "yes", "to", "source-bot", "text-file", "file", "new-conversation", "message", "timeout", "out", "request-id", "from", "bot", "context-message", "cross-host", "delivery", "follow-up-to", "enabled", ...(sub === "send" ? ["host", "engine", "model"] : sub === "pair" ? ["host"] : [])],
     queue: ["bot", "message", "before", "last", "text", "text-file", "revision", "request-id"],
     tasks: ["bot", "task", "token", "yes", "request-id"],
-    superagent: ["project-id","decompose","independent-review","bot", "task", "text", "text-file", "title", "workspace", "role", "state", "scope", "request-id", "yes", "auto", "confirm-side-effect"],
+    superagent: superAgentFlags(sub),
     attachments: ["conversation", "ids", "sort", "offset", "yes"],
     steer: ["bot", "target", "text", "request-id", "mode", "message"],
     side: ["bot", "text", "text-file", "file", "timeout", "request-id"],
@@ -480,6 +494,7 @@ export async function runHostCli(argv: string[]): Promise<void> {
   }
   const positionalLimit: Record<string, number> = { superagent: 3, history: 3, screens: 3, cloudflare: 3, workbench: 3, engines: 2, backups: 2, integrations: 3, directory: 2, name: 2, bots: 3, queue: 3, tasks: 3, steer: 3, side: 3, changes: 3, bus: 3, teamwork: 3, groups: 3, messages: 3, tickets: 3, widgets: 3, folders: 3, conversations: 2, devices: 3, service: 2, network: 3, update: 3, backup: 2, restore: 2 };
   if (command === "conversations" && (sub === "pi-session" || sub === "pin")) positionalLimit.conversations = 3;
+  if (command === "superagent" && ["inbox", "todo", "chat", "capture"].includes(sub ?? "")) positionalLimit.superagent = 2;
   if (command === "bus" && ["list", "create", "prepare"].includes(sub ?? "")) positionalLimit.bus = 2;
   if (command === "teamwork" && ["list", "create"].includes(sub ?? "")) positionalLimit.teamwork = 2;
   if (command === "bots" && ["list", "catalog", "create"].includes(sub ?? "") || command === "devices" && ["list", "pending", "invites"].includes(sub ?? "") || command === "network" && !["remove", "reinstate"].includes(sub ?? "") || command === "update" && sub !== "apply") positionalLimit[command] = 2;
@@ -1163,7 +1178,11 @@ export async function runHostCli(argv: string[]): Promise<void> {
       else { const notice = steeringCommandNotice(sub, result); if (notice) console.error(notice); }
       return;
     }
-    if (command === "superagent") { await output(await runSuperAgentCommand(management.client, sub, argument, { "project-id": v["project-id"],decompose:v.decompose,"independent-review":v["independent-review"],bot: v.bot, task: v.task, text: v.text, "text-file": v["text-file"], title: v.title, workspace: v.workspace, role: v.role, state: v.state, scope: v.scope, "request-id": v["request-id"], yes: v.yes, auto: v.auto, "confirm-side-effect": v["confirm-side-effect"] }, id => console.error(`SuperAgent 请求编号：${id}。未确认结果时使用同一 --request-id ${id} 重试，不会重复执行。`))); return; }
+    if (command === "superagent") {
+      await output(await runSuperAgentCommand(management.client, sub, argument, v, id =>
+        console.error(`Polaris 请求编号 ${id}。未确认结果时使用同一 --request-id ${id} 重试。`)));
+      return;
+    }
     if (command === "tasks") { await output(await runTasksCommand(management.client, sub, argument, { bot: v.bot, task: v.task, token: v.token, yes: v.yes, "request-id": v["request-id"] }, id => console.error(`任务操作编号：${id}。结果未确认时使用原编号核对，不会自动重发。`))); return; }
     if (command === "side") {
       const abort = new AbortController(), stop = () => abort.abort(); process.once("SIGINT", stop); process.once("SIGTERM", stop);

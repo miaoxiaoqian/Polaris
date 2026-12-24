@@ -1,16 +1,16 @@
 {
   "name": "tarobot",
   "version": "1.11.6",
-  "description": "TaroBird: desktop and mobile AI workspace with a self-hosted Hub, multi-engine Bots and optional VPS relay.",
+  "description": "Polaris keeps personal tasks, message intake, agent delegation and review together on your own host.",
   "private": true,
   "license": "AGPL-3.0-only",
-  "homepage": "https://github.com/cloveric/tarobird#readme",
+  "homepage": "https://github.com/miaoxiaoqian/Polaris#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/cloveric/tarobird.git"
+    "url": "git+https://github.com/miaoxiaoqian/Polaris.git"
   },
   "bugs": {
-    "url": "https://github.com/cloveric/tarobird/issues"
+    "url": "https://github.com/miaoxiaoqian/Polaris/issues"
   },
   "keywords": [
     "codex",
@@ -24,6 +24,7 @@
   ],
   "type": "module",
   "bin": {
+    "polaris": "bin/polaris.mjs",
     "tarobot": "bin/tarobot.mjs",
     "tarobird": "bin/tarobot.mjs"
   },
@@ -147,6 +148,17 @@
     "docs/integrations.md",
     "docs/search-mcp.md",
     "README.zh-CN.md",
+    "README.en.md",
+    "README.ja.md",
+    "ROADMAP.md",
+    "client/src/brand/relay-mark-180.png",
+    "docs/polaris-technical-report.md",
+    "docs/polaris/*.md",
+    "task-plugin/README.md",
+    "task-plugin/start.mjs",
+    "task-plugin/setup.mjs",
+    "task-plugin/config.mjs",
+    "task-plugin/host-directory.mjs",
     "docs/client/web-client.md",
     "docs/client/web-client.zh-CN.md",
     "docs/client/host-deployment.md",

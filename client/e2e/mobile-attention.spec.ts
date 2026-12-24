@@ -118,6 +118,9 @@ test('phone attention keeps hosts separate, includes live topics and opens the e
     const next = await a.store.createConversation('owner', [], '回答话题', 'next', { parentId: group.id });
     const approvalMessage = await a.store.publishBotMessage('alpha', { conversationId: topic.id, blocks: approval('话题中的审批'), status: 'complete' });
     const nextQuestion = await a.store.publishBotMessage('alpha', { conversationId: next.id, blocks: question('话题中的提问'), status: 'complete' });
+    // The inbox orders requests by time, then by ID. Back-to-back inserts can
+    // share a millisecond and a generated ID must not choose which opens first.
+    await a.store.db.run('UPDATE messages SET created_at=? WHERE id=?', [nextQuestion.createdAt - 1, approvalMessage.id]);
     const archived = await a.store.createConversation('owner', ['alpha'], '归档群', 'archive', { type: 'group' });
     const archivedTopic = await a.store.createConversation('owner', [], '归档群里的提问', 'archived-topic', { parentId: archived.id });
     await a.store.publishBotMessage('alpha', { conversationId: archivedTopic.id, blocks: question('不能显示的提问'), status: 'complete' });
@@ -176,7 +179,11 @@ test('phone attention keeps hosts separate, includes live topics and opens the e
     expect(filterBounds.every(rect => rect.left >= 0 && rect.right <= 320 && rect.width >= 44 && rect.height >= 44)).toBe(true);
     await page.screenshot({ path: info.outputPath('attention-two-hosts-phone-en.png') });
     await page.evaluate(async () => { const source = '/src/i18n.ts'; const i18n = await import(source); i18n.setLocale('zh'); });
-    const rowA = home(page).locator('.mh-row').filter({ hasText: '主机 A' }), rowB = home(page).locator('.mh-row').filter({ hasText: '主机 B' });
+    const inFolder = (name: string) => home(page).locator('.mh-folder-host')
+      .filter({ has: page.getByText(name, { exact: true }) }).locator('.mh-row');
+    const rowA = inFolder('主机 A'), rowB = inFolder('主机 B');
+    await expect(rowA).toHaveCount(1);
+    await expect(rowB).toHaveCount(1);
     await rowA.click(); await expect(page.locator('.host-workspace:not([hidden]) [data-message-id="same_question"].focused-message')).toBeInViewport();
     await expect(page.locator('.host-workspace:not([hidden])').getByRole('radio', { name: '继续', exact: true })).toBeVisible();
     await expect(page.locator('.host-workspace:not([hidden]) .rich-card').getByText('A 的旧问题', { exact: true }).first()).toBeVisible();

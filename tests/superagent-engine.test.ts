@@ -69,6 +69,62 @@ describe("SuperAgent 主机引擎集成测试（真实 Hub SQLite 持久化与�
     await rm(root, { recursive: true, force: true });
   });
 
+  it("does not spend the queue budget on pinned offline agents or send their tasks elsewhere", async () => {
+    await store.db.run("UPDATE bots SET online=0 WHERE id='bot_a'");
+    for (let i = 0; i < 20; i++) {
+      await engine.createTask(OWNER, { requestId: "off_" + i, prompt: "整理要点 " + i,
+        targetBotId: "bot_offline", autoStart: true, priority: 9 });
+    }
+    const { task } = await engine.createTask(OWNER, { requestId: "next", prompt: "汇总记录",
+      targetBotId: "bot_a", autoStart: true, priority: 1 });
+    expect(task.state).toBe("queued");
+    await store.db.run("UPDATE bots SET online=1 WHERE id='bot_a'");
+    await engine["tickAutoDispatch"]();
+    expect((await engine.getTask(OWNER,task.id)).state).toBe("accepted");
+    expect(await store.pendingForBot("bot_a")).toHaveLength(1);
+    expect(await store.pendingForBot("bot_offline")).toHaveLength(0);
+    expect(await countRows("SELECT count(*) AS n FROM sa_tasks WHERE state='queued'")).toBe(20);
+  });
+
+  it.each(["queued", "retrying"])("scans beyond a blocked %s page with equal priorities and timestamps", async state => {
+    await store.db.run("UPDATE bots SET online=0");
+    for (let i = 0; i < 42; i++) {
+      await engine.createTask(OWNER, { requestId: "blocked_" + i, prompt: "检查文件 " + i,
+        targetBotId: "bot_a", autoStart: true, priority: 9 });
+    }
+    // The first 42 have the same priority and timestamp. Only the last task can run.
+    await engine.createTask(OWNER, { requestId: "available", prompt: "汇总记录",
+      targetBotId: "bot_b", autoStart: true, priority: 1 });
+    await store.db.run("UPDATE sa_tasks SET updated_at=42,state=?,next_attempt_at=1", [state]);
+    await store.db.run("UPDATE bots SET online=1,workspace_path='/nonexistent-dir' WHERE id='bot_a'");
+    await store.db.run("UPDATE bots SET online=1 WHERE id='bot_b'");
+    const seen = vi.spyOn(engine, "dispatchTask");
+    for (let i = 0; i < 3; i++) {
+      seen.mockClear();
+      await engine["tickAutoDispatch"]();
+      expect(seen.mock.calls.length).toBeLessThanOrEqual(20);
+      expect(await store.pendingForBot("bot_b")).toHaveLength(i === 2 ? 1 : 0);
+    }
+    await engine["tickAutoDispatch"]();
+    expect(await store.pendingForBot("bot_a")).toHaveLength(0);
+    expect(await store.pendingForBot("bot_b")).toHaveLength(1);
+  });
+
+  it("does not dispatch an item edited after its queue scan", async () => {
+    await store.db.run("UPDATE bots SET online=0 WHERE id='bot_a'");
+    const { task } = await engine.createTask(OWNER, { requestId: "queue_edit", prompt: "汇总记录",
+      targetBotId: "bot_a", autoStart: true });
+    await store.db.run("UPDATE bots SET online=1 WHERE id='bot_a'");
+    const dispatch = engine.dispatchTask.bind(engine);
+    const sent = vi.spyOn(engine,"dispatchTask").mockImplementationOnce(async (owner,id,options) => {
+      await engine.updateTask(owner, id, { prompt: "核对记录" });
+      return dispatch(owner, id, options);
+    });
+    await engine["tickAutoDispatch"]();
+    expect(sent).toHaveBeenCalledWith(OWNER, task.id, { expectedVersion: task.version });
+    expect(await store.pendingForBot("bot_a")).toHaveLength(0);
+  });
+
   it("rejects stale approvals and dispatches after another window edits the task", async () => {
     const { task } = await engine.createTask(OWNER, {requestId: "revision", prompt: "删除临时文件", targetBotId: "bot_a"});
     const updated = await engine.updateTask(OWNER, task.id, {prompt: "删除生产数据"});
@@ -328,14 +384,14 @@ describe("SuperAgent 主机引擎集成测试（真实 Hub SQLite 持久化与�
     await engine.resources.saveMemory(OWNER, { scope: "global", kind: "preference", content: "用户偏好简体中文回复" });
     await engine.createTask(OWNER, { requestId: "mig-task", prompt: "验证迁移保护", targetBotId: "bot_a" });
     const migrations = await engine.listMigrations();
-    expect(migrations).toHaveLength(2);
+    expect(migrations).toHaveLength(3);
     // Re-running migrations is idempotent and verifies checksum.
     const rerun = await runSuperAgentMigrations(store.db as never);
     expect(rerun.applied).toEqual([]);
 
     const backupPath = path.join(root, "before-rollback.sqlite");
     const rb = await engine.rollback(0, backupPath);
-    expect(rb.rolledBack).toEqual([2, 1]);
+    expect(rb.rolledBack).toEqual([3, 2, 1]);
     expect(await countRows("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name GLOB 'sa_*'")).toBe(0);
     // Core hub tables survive.
     expect(await countRows("SELECT COUNT(*) AS n FROM bots")).toBe(3);

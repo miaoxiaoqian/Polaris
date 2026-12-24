@@ -38,7 +38,7 @@ test('remote-only never starts a local host',async ({page})=>{
     f.renderPairing();
   });
   await page.getByRole('button',{name:'仅连接远程主机',exact:true}).click({timeout:2500});
-  await expect(page.getByRole('heading',{name:'连接你的 TaroBird'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'连接你的 Polaris'})).toBeVisible();
   expect(await page.evaluate(()=>(window as any).starts)).toBe(0);
 });
 
@@ -66,7 +66,7 @@ test('retry preserves join intent, name and limits diagnostics to safe reasons',
   await expect(page.getByRole('alert')).toContainText('数据库正忙',{timeout:1800});
   await expect(page.locator('body')).not.toContainText('private-test');
   await page.getByRole('button',{name:'重试',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'连接你的 TaroBird'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'连接你的 Polaris'})).toBeVisible();
   await expect(page.locator('.pairing-journey')).toBeVisible();
   expect(await page.evaluate(()=>(window as any).calls)).toEqual(['本机测试','本机测试']);
 });

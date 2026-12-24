@@ -1,20 +1,10 @@
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { copyIntegrationAssets, integrationAssets } from './integration-assets.mjs';
 import { verifyHostLauncher } from './verify-host-launcher.mjs';
 import { verifyWebGuideLinks } from './verify-web-guide-links.mjs';
 
-const packagedDocs = [
- 'README.zh-CN.md',
- 'docs/host-cli.md',
- 'docs/host-cli-update.md',
- 'docs/client/web-client.md',
- 'docs/client/web-client.zh-CN.md',
- 'docs/client/host-deployment.md',
- 'docs/client/vps-relay-manual.md',
- 'docs/client/vps-relay-manual.zh-CN.md',
-];
 const output = path.resolve('dist/standalone-package');
 await rm(output, { recursive: true, force: true }); await mkdir(output, { recursive: true });
 const graph = JSON.parse(await readFile('dist/standalone-graph.json', 'utf8'));
@@ -32,7 +22,28 @@ await cp('bin', path.join(output, 'bin'), { recursive: true });
 // packaging; a platform-independent npm archive may be installed on Windows.
 execFileSync(process.execPath, ['scripts/build-host-launcher.mjs', '--output', path.join(output, 'bin')], { stdio: 'inherit' });
 await verifyHostLauncher(output);
-for (const name of ['README.md', 'LICENSE', 'LICENSING.md', 'deepseek-harness-plugin/LICENSE', 'third-party/licenses/microsoft-conpty-mit.txt', ...packagedDocs]) {
+const source = JSON.parse(await readFile('package.json', 'utf8'));
+// Include only the task launcher and setup files selected by the package manifest.
+// Channel configuration and the test fixtures are never part of the archive.
+const taskFiles = source.files.filter(name => /^task-plugin\/(?:README\.md|[a-z-]+\.mjs)$/.test(name));
+const packagedDocs = [
+ 'README.en.md',
+ 'README.ja.md',
+ 'ROADMAP.md',
+ 'client/src/brand/relay-mark-180.png',
+ 'docs/polaris-technical-report.md',
+ ...(await readdir('docs/polaris')).filter(name => /^\d\d-[a-z-]+\.md$/.test(name)).map(name => 'docs/polaris/' + name),
+ 'README.zh-CN.md',
+ 'docs/host-cli.md',
+ 'docs/host-cli-update.md',
+ 'docs/client/web-client.md',
+ 'docs/client/web-client.zh-CN.md',
+ 'docs/client/host-deployment.md',
+ 'docs/client/vps-relay-manual.md',
+ 'docs/client/vps-relay-manual.zh-CN.md',
+];
+
+for (const name of ['README.md', 'LICENSE', 'LICENSING.md', 'deepseek-harness-plugin/LICENSE', 'third-party/licenses/microsoft-conpty-mit.txt', ...packagedDocs, ...taskFiles]) {
  const destination = path.join(output, name);
  await mkdir(path.dirname(destination), { recursive: true });
  await cp(name, destination);
@@ -41,7 +52,6 @@ await copyIntegrationAssets(process.cwd(), output);
 for (const script of ['verify-host-launcher.mjs', 'verify-standalone-pty.mjs']) {
  await cp(path.join('scripts', script), path.join(output, 'scripts', script));
 }
-const source = JSON.parse(await readFile('package.json', 'utf8'));
 const manifest = { name: source.name, version: source.version, license: source.license, private: true, type: 'module', bin: source.bin, tarobotHostUpdate: source.tarobotHostUpdate, tarobotHubSchema: source.tarobotHubSchema, tarobotHostCapabilities: source.tarobotHostCapabilities, engines: source.engines, description: source.description, dependencies: source.dependencies, optionalDependencies: source.optionalDependencies, overrides: Object.fromEntries(Object.entries(source.overrides ?? {}).filter(([key]) => key !== 'vite')), files: ['bin', 'dist', 'client/dist', 'standalone-graph.json', 'npm-shrinkwrap.json', 'LICENSING.md', 'deepseek-harness-plugin/LICENSE', 'third-party/licenses/microsoft-conpty-mit.txt', ...packagedDocs, 'scripts/verify-host-launcher.mjs', 'scripts/verify-standalone-pty.mjs', ...integrationAssets], scripts: { start: 'node dist/src/index.js', prepack: 'node scripts/verify-host-launcher.mjs' } };
 await writeFile(path.join(output, 'package.json'), JSON.stringify(manifest, null, 2)+'\n');
 const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));

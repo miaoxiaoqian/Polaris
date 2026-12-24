@@ -4,19 +4,20 @@
 
 [简体中文](README.md) · [English](README.en.md) · [日本語](README.ja.md)
 
-Choose an AI agent on a connected computer, approve the assignment and follow the conversation from one desktop workspace.
+Open **Tasks** in the desktop sidebar or in the bottom navigation on a phone to see your to-do list, deadlines and notes. Check off a personal item yourself or open its details to assign an agent. Approvals, execution conversations, results and requests for changes all belong to the same task.
 
-## Try a handoff
+## Try it
 
-Open **SuperAgent** from the desktop sidebar (⌘5 or Ctrl+5). In the default observation mode, ask `@codex List the tests for this project without changing files`. Check the suggested host and agent, select another target if needed, then queue the ticket for approval. Open the resulting conversation to verify the reply.
+1. Add a task with Enter. Use Shift + Enter to add a date, time and private notes before saving. Personal tasks work without an AI engine.
+2. Edit the task to add acceptance criteria. The agent receives the task and those criteria. Your private notes stay on the host.
+3. Choose an online agent or send the task to **SuperAgent** for routing, optional decomposition and review. Manual confirmation is the default. HIGH and CRITICAL risks require approval even in automatic mode.
+4. Inspect the result, accept it or request changes. A revision keeps the previous result and requires a new dispatch decision.
 
-Start with one online agent. Check permissions, tools and capacity before dispatch. For a second opinion on a completed task, send a summary to another paired host. It receives a pending request with source identifiers. Files stay on the original host. Use the task panel for manual entries and channel imports.
+Right-click or long-press a completed text message to add it to Tasks. Optional channel intake supports an authorized Feishu chat, open items from a Feishu task list, and direct messages sent to the linked WeChat bot. Choose explicit markers or local request detection. Incoming messages wait for your decision. Deadlines affect sorting and overdue labels only.
 
-**Host policy requires approval for HIGH and CRITICAL tasks even in automatic mode.** Verify the output in the conversation. Registered tasks live in host SQLite. The browser also keeps pending drafts, up to 120 history items and 200 audit entries. Keep secrets out of prompts.
+## Run the local browser app on macOS
 
-## Local browser build on macOS
-
-Use Node.js 24, npm and Git.
+Use Git, Node.js 24 and npm. Native dependencies may need Xcode Command Line Tools.
 
 ```bash
 git clone https://github.com/miaoxiaoqian/Polaris.git
@@ -25,12 +26,14 @@ npm ci
 npm ci --prefix client
 node node_modules/typescript/bin/tsc -p tsconfig.app.json
 npm --prefix client run build
-node --import tsx --test task-plugin/tests/*.test.mjs
 node task-plugin/start.mjs --smoke
+node task-plugin/start.mjs
 ```
 
-The smoke test uses temporary state. To run a persistent host, execute `node task-plugin/start.mjs` in an interactive terminal. Press Enter to skip optional channels. Pair only your own browser using the one-time link and confirm its code locally. This launcher can reuse an existing task host. Stop with Ctrl+C.
+The smoke test uses temporary state. In the interactive launcher, press Enter to skip optional channel setup. Open the one-time link in your own browser and confirm its pairing code in the terminal. Keep the host running until you press Ctrl+C. The launcher can reuse an existing task host and leaves installed applications untouched.
 
-[Technical report in Chinese](docs/polaris-technical-report.md) · [Routing implementation](client/src/superagent-store.ts)
+Each host keeps its own tasks in SQLite. For a second opinion, explicitly share a summary and source identifiers with another paired host. It receives a pending review task. Files stay on the original computer. Model traffic depends on the selected engine and provider.
+
+[Browser pairing](docs/client/web-client.md) · [Channel setup](task-plugin/README.md) · [Technical report](docs/polaris-technical-report.md) · [Verification](docs/polaris/10-testing.md) · [Known limits](docs/polaris/13-known-issues.md) (Chinese)
 
 [License](LICENSE) · [Notices](LICENSING.md)

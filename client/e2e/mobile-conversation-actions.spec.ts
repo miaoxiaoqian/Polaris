@@ -34,7 +34,7 @@ const down = (target: Locator, extra = {}) => target.dispatchEvent("pointerdown"
 const up = (target: Locator) => target.dispatchEvent("pointerup", { pointerId: 7, pointerType: "touch", isPrimary: true, button: 0 });
 async function hold(page: Page, target: Locator) { await down(target); await expect(sheet(page)).toBeVisible(); await up(target); }
 
-test("phone hold opens real actions, suppresses release click, pins durably and confirms deletion", async ({ page, browser }, info) => {
+test("phone hold opens real actions, suppresses release click, pins durably and confirms recoverable archiving", async ({ page, browser }, info) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "phone-actions-"));
   const hub = await HubServer.start({ stateDir: root, clientDir: path.resolve("dist") });
   try {
@@ -49,7 +49,7 @@ test("phone hold opens real actions, suppresses release click, pins durably and 
       await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
       await cdp.detach();
     } else await hold(page, target);
-    await expect(sheet(page).getByRole("button")).toHaveText(["", "多选", "全局置顶", "分组置顶", "移至分组", "设置对话头像", "重命名", "删除对话"]);
+    await expect(sheet(page).getByRole("button")).toHaveText(["", "多选", "全局置顶", "分组置顶", "移至分组", "设置对话头像", "重命名", "归档对话"]);
     expect(await page.evaluate(() => getSelection()?.toString())).toBe("");
     await expect(mobileHome(page)).toBeVisible();
     await page.screenshot({ path: info.outputPath("phone-conversation-actions.png") });
@@ -69,13 +69,13 @@ test("phone hold opens real actions, suppresses release click, pins durably and 
     await expect(target.getByLabel("已分组置顶", { exact: true })).toBeVisible();
     await hold(page, target); await sheet(page).getByRole("button", { name: "取消分组置顶", exact: true }).tap();
     await expect(target.getByLabel("已分组置顶", { exact: true })).toHaveCount(0);
-    await target.press("Shift+F10"); await sheet(page).getByRole("button", { name: "删除对话", exact: true }).tap();
-    const confirm = page.getByRole("dialog", { name: "删除对话", exact: true });
+    await target.press("Shift+F10"); await sheet(page).getByRole("button", { name: "归档对话", exact: true }).tap();
+    const confirm = page.getByRole("dialog", { name: "归档对话", exact: true });
     await expect(confirm.getByRole("button", { name: "取消", exact: true })).toBeFocused();
     expect((await hub.store.conversations("owner")).find(c => c.id === chat.id)!.archived).toBe(false);
     await confirm.getByRole("button", { name: "取消", exact: true }).tap(); await expect(target).toBeFocused();
-    await hold(page, target); await sheet(page).getByRole("button", { name: "删除对话", exact: true }).tap();
-    await confirm.getByRole("button", { name: "删除对话", exact: true }).tap();
+    await hold(page, target); await sheet(page).getByRole("button", { name: "归档对话", exact: true }).tap();
+    await confirm.getByRole("button", { name: "归档对话", exact: true }).tap();
     await expect(confirm).toHaveCount(0); await expect(target).toHaveCount(0);
     expect((await hub.store.conversations("owner")).find(c => c.id === chat.id)!.archived).toBe(true);
     expect(await hub.store.db.get("SELECT COUNT(*) AS count FROM messages WHERE conversation_id=?", [chat.id])).toEqual({ count: 1 });
@@ -110,23 +110,25 @@ test("scroll, short taps, cancellation and switching tabs never fire a delayed h
   } finally { await page.close(); await hub.close(); await rm(root, { recursive: true, force: true }); }
 });
 
-test("group dissolution confirms scope, hides topics and keeps history restorable; offline pin still works", async ({ page }, info) => {
+test("group archiving confirms scope, hides topics and keeps history restorable; offline pin still works", async ({ page }, info) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "phone-group-actions-"));
   const hub = await HubServer.start({ stateDir: root, clientDir: path.resolve("dist") });
   try {
     const { group, topic } = await seed(hub); await page.goto(hub.url); await pair(page, hub);
     await hold(page, row(page, "旅行群组"));
-    await sheet(page).getByRole("button", { name: "解散群组", exact: true }).tap();
-    const confirm = page.getByRole("dialog", { name: "解散群组", exact: true });
+    await sheet(page).getByRole("button", { name: "归档群组", exact: true }).tap();
+    const confirm = page.getByRole("dialog", { name: "归档群组", exact: true });
     await expect(confirm).toContainText("我的 / 工作台 → 已归档对话");
+    await expect(confirm).toContainText("继续执行，不会停止。");
+    await expect(confirm).toContainText("恢复群组后重新显示。");
     await page.setViewportSize({ width: 320, height: 740 });
     // Let visualViewport-driven layout settle before recording the smaller
     // screen. WebKit can otherwise capture the pre-resize top-layer frame.
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await expect(confirm).toBeInViewport();
-    await page.screenshot({ path: info.outputPath("phone-dissolve-confirm.png"), animations: "disabled" });
+    await page.screenshot({ path: info.outputPath("phone-archive-confirm.png"), animations: "disabled" });
     expect(await confirm.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-    await confirm.getByRole("button", { name: "解散群组", exact: true }).tap();
+    await confirm.getByRole("button", { name: "归档群组", exact: true }).tap();
     await expect(confirm).toHaveCount(0); await expect(row(page, "旅行群组")).toHaveCount(0);
     expect((await hub.store.conversations("owner")).find(c => c.id === topic.id)).toBeDefined();
     await mobileHome(page).getByRole("button", { name: "我的", exact: true }).tap();
@@ -140,7 +142,7 @@ test("group dissolution confirms scope, hides topics and keeps history restorabl
     await hub.close();
     await expect(page.locator(".host-workspace:not([hidden]) .connection-pill.online")).toHaveCount(0);
     await hold(page, row(page, "周末计划"));
-    await expect(sheet(page).getByRole("button", { name: "删除对话", exact: true })).toBeDisabled();
+    await expect(sheet(page).getByRole("button", { name: "归档对话", exact: true })).toBeDisabled();
     await expect(sheet(page).getByRole("button", { name: "重命名", exact: true })).toBeDisabled();
     await sheet(page).getByRole("button", { name: "分组置顶", exact: true }).tap();
     await expect(row(page, "周末计划").getByLabel("已分组置顶", { exact: true })).toBeVisible();
@@ -180,15 +182,18 @@ test("mobile actions target the held host even with matching conversation IDs", 
     await mobileHome(page).getByRole("button", { name: "设备与网络", exact: true }).tap();
     await page.getByRole("dialog", { name: "设备与网络", exact: true }).getByRole("button", { name: /^此设备连接另一台主机/ }).tap();
     await pair(page, b, "主机乙");
-    const target = row(page, "周末计划").filter({ hasText: "主机甲" });
-    const other = row(page, "周末计划").filter({ hasText: "主机乙" });
+    // In the grouped list the Host badge belongs to the folder header.
+    const plan = (host: string) => mobileHome(page).locator(".mh-folder-host")
+      .filter({ has: page.getByText(host, { exact: true }) }).locator(".mh-row")
+      .filter({ has: page.getByText("周末计划", { exact: true }) });
+    const target = plan("主机甲"), other = plan("主机乙");
     await hold(page, target);
     await expect(sheet(page)).toContainText("运行于 主机甲");
     await sheet(page).getByRole("button", { name: "分组置顶", exact: true }).tap();
     await expect(target.getByLabel("已分组置顶", { exact: true })).toBeVisible();
     await expect(other.getByLabel("已分组置顶", { exact: true })).toHaveCount(0);
-    await hold(page, target); await sheet(page).getByRole("button", { name: "删除对话", exact: true }).tap();
-    await page.getByRole("dialog", { name: "删除对话", exact: true }).getByRole("button", { name: "删除对话", exact: true }).tap();
+    await hold(page, target); await sheet(page).getByRole("button", { name: "归档对话", exact: true }).tap();
+    await page.getByRole("dialog", { name: "归档对话", exact: true }).getByRole("button", { name: "归档对话", exact: true }).tap();
     await expect(target).toHaveCount(0); await expect(other).toBeVisible();
     expect((await a.store.conversations("owner")).find(c => c.id === chat.id)!.archived).toBe(true);
     expect((await b.store.conversations("owner")).find(c => c.title === "周末计划")!.archived).toBe(false);

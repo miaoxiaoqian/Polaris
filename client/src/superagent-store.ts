@@ -38,6 +38,9 @@ export type SuperAgentTicket = {
   modeAtCreate: SuperAgentMode;
   decision: SuperAgentRouterDecision;
   submission?: { hostId: string; botId: string; hub: string; owner: string; autoStart: boolean };
+  taskId?: string;
+  acceptanceCriteria?: string;
+  inbox?: { taskId: string; hub: string; owner: string };
   projectId?: string;
   decompose?: boolean;
   independentReview?: boolean;
@@ -118,7 +121,7 @@ function writeSnapshot(next: SuperAgentSnapshot): void {
   const raw = JSON.stringify(trimmed);
   if (typeof localStorage !== "undefined") {
     try { localStorage.setItem(STORAGE_KEY, raw); }
-    catch { throw new Error("本地存储不可用，无法保存工单。请检查空间和浏览器权限。"); }
+    catch { throw new Error("本地存储不可用，无法保存草稿。请检查空间和浏览器权限。"); }
   }
   cachedRaw = raw;
   cachedSnapshot = trimmed;
@@ -138,6 +141,28 @@ function subscribe(listener: () => void): () => void {
     listeners.delete(listener);
     if (typeof window !== "undefined") window.removeEventListener("storage", onStorage);
   };
+}
+
+type DraftHost = { id: string; connection?: HubConnection };
+type OwnerScope = { hub: string; owner: string };
+
+export function hasTaskOwner(hosts: readonly DraftHost[], id: string, binding: OwnerScope) {
+  return hosts.some(({ id: hostId, connection }) =>
+    hostId === id && connection?.identity.hubPublicKey === binding.hub &&
+    connection.state.user?.role === "owner" && connection.state.user.id === binding.owner);
+}
+
+// A host picker ID can be reused after re-pairing. Filter inbox drafts and
+// submission receipts by the actual paired host and owner, including the badge.
+export function ticketVisible(ticket: SuperAgentTicket, hosts: readonly DraftHost[]) {
+  if (ticket.inbox && !hasTaskOwner(hosts, ticket.decision.targetHostId, ticket.inbox)) return false;
+  return !ticket.submission || hasTaskOwner(hosts, ticket.submission.hostId, ticket.submission);
+}
+
+export function ownerSnapshot(snapshot: SuperAgentSnapshot, hosts: readonly DraftHost[]): SuperAgentSnapshot {
+  const tickets = snapshot.tickets.filter(ticket => ticketVisible(ticket, hosts));
+  const ids = new Set(tickets.map(ticket => ticket.id));
+  return { ...snapshot, tickets, audit: snapshot.audit.filter(entry => !entry.ticketId || ids.has(entry.ticketId)) };
 }
 
 export function useSuperAgentState(): SuperAgentSnapshot {
@@ -160,7 +185,7 @@ function makeAudit(
 }
 
 const MODE_LABELS: Record<SuperAgentMode, string> = {
-  observe: "观察模式",
+  observe: "手动确认",
   auto: "自动托管",
   off: "已暂停",
 };
@@ -183,9 +208,10 @@ export function appendSuperAgentAudit(entry: Omit<SuperAgentAuditEntry, "id" | "
   });
 }
 
-export function clearSuperAgentAudit(): void {
+export function clearSuperAgentAudit(visible: readonly SuperAgentAuditEntry[]): void {
   const current = readSnapshot();
-  writeSnapshot({ ...current, audit: [] });
+  const ids = new Set(visible.map(entry => entry.id));
+  writeSnapshot({ ...current, audit: current.audit.filter(entry => !ids.has(entry.id)) });
 }
 
 export function createSuperAgentTicket(
@@ -193,7 +219,7 @@ export function createSuperAgentTicket(
   decision: SuperAgentRouterDecision,
   state: SuperAgentTicket["state"],
   modeAtCreate: SuperAgentMode,
-  options: Pick<SuperAgentTicket, "decompose" | "independentReview" | "projectId"> = {},
+  options: Pick<SuperAgentTicket, "decompose" | "independentReview" | "projectId" | "inbox" | "acceptanceCriteria"> = {},
 ): SuperAgentTicket {
   const now = Date.now();
   const ticket: SuperAgentTicket = {
@@ -214,7 +240,7 @@ export function createSuperAgentTicket(
         kind: "observe",
         ticketId: ticket.id,
         targetLabel,
-        summary: `已收录观察工单「${ticket.title}」，等待批准派发至 ${targetLabel}`,
+        summary: `已保存草稿「${ticket.title}」，建议交给 ${targetLabel}`,
       })
     : undefined;
   writeSnapshot({
@@ -248,7 +274,7 @@ export function dismissSuperAgentTicket(ticket: SuperAgentTicket): void {
     {
       kind: "dismiss",
       ticketId: ticket.id,
-      summary: `已驳回/关闭观察工单「${ticket.title}」`,
+      summary: `已关闭草稿「${ticket.title}」`,
     },
   );
 }
@@ -275,9 +301,8 @@ export function analyzeSuperAgentTask(
   let manual = target;
   const explicit = /^@([^\s，,。:：]+)/u.exec(prompt.trim())?.[1]?.toLowerCase();
   if (!manual && explicit) {
-    const matches = eligible.filter(p => explicit === "跨机复核"
-      ? /book/i.test(p.hostName) && /neon/i.test(p.name)
-      : p.name.toLowerCase().includes(explicit) || p.botId.toLowerCase() === explicit);
+    const exact = eligible.filter(p => p.name.toLowerCase()===explicit || p.botId.toLowerCase()===explicit);
+    const matches = exact.length ? exact : eligible.filter(p => p.name.toLowerCase().includes(explicit));
     if (matches.length !== 1) return undefined;
     manual = matches[0];
   }
@@ -297,9 +322,9 @@ export async function submitTicket(
 ) {
   const submit = async () => {
     const saved = readSnapshot().tickets.find(t => t.id === ticket.id);
-    if (!saved || saved.state !== "observing") throw Error("工单已处理，请刷新主机任务");
+    if (!saved || saved.state !== "observing") throw Error("该草稿已提交或关闭，请在任务中核对");
     const hostId = saved.submission?.hostId ?? override?.hostId ?? saved.decision.targetHostId;
-    if (saved.projectId && hostId !== saved.decision.targetHostId) throw Error("请先在项目所在的主机处理此工单");
+    if ((saved.projectId || saved.inbox) && hostId !== saved.decision.targetHostId) throw Error("请在原主机提交这份草稿");
     const botId = saved.submission?.botId ?? override?.botId ?? saved.decision.targetBotId;
     const host = hosts.find(h => h.id === hostId);
     if (!host || !writableHost(host)) throw Error("目标主机离线、只读或当前账号没有管理权限");
@@ -308,6 +333,7 @@ export async function submitTicket(
     const hub = host.connection.identity.hubPublicKey;
     if (!hub) throw Error("请先验证主机身份");
     const owner = host.connection.state.user!.id;
+    if (saved.inbox && (hub !== saved.inbox.hub || owner !== saved.inbox.owner)) throw Error("请在原收件主机和账号处理此任务");
     const submission = saved.submission ?? { hostId, botId, hub, owner, autoStart };
     if (hub !== submission.hub || owner !== submission.owner) throw Error("主机或账号已变更，请在原主机核对任务");
     updateSuperAgentTicket(saved.id, { submission });
@@ -315,14 +341,18 @@ export async function submitTicket(
       task: SuperAgentTask; dispatch?: { reason?: string };
     }>("tasks", {
       requestId: saved.id, targetBotId: botId, prompt: saved.prompt,
+      // Bind the requirements the owner actually saw, including an empty field.
+      // A second device may have changed only the criteria while this draft was open.
+      acceptanceCriteria: saved.acceptanceCriteria ?? "",
+      ...(saved.inbox ? { inboxId: saved.inbox.taskId } : {}),
       projectId: saved.projectId, autoStart: submission.autoStart, independentReview: saved.independentReview, decompose: saved.decompose,
     });
-    if (!task?.id || task.requestId !== saved.id || task.ownerId !== owner) throw Error("主机回执未匹配，请核对任务");
+    if (!task?.id || (saved.inbox && task.id !== saved.inbox.taskId) || task.requestId !== saved.id || task.ownerId !== owner) throw Error("主机回执未匹配，请核对任务");
     updateSuperAgentTicket(saved.id, {
-      state: "dispatched", hostId, botId, botName: bot?.name, conversationId: task.conversationId ?? undefined,
+      state: "dispatched", taskId: task.id, hostId, botId, botName: bot?.name, conversationId: task.conversationId ?? undefined,
     }, { kind: submission.autoStart ? "auto_dispatch" : "observe", ticketId: saved.id,
       summary: `主机已登记「${saved.title}」· ${host.name} · ${task.state}` });
-    return { hostId, task, reason: dispatch?.reason };
+    return { hostId, hub, owner, task, reason: dispatch?.reason };
   };
   return globalThis.navigator?.locks
     ? navigator.locks.request("polaris.submit." + ticket.id, submit) : submit();

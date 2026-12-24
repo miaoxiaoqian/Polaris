@@ -1086,9 +1086,6 @@
   .mobile-home[data-tab=bots] .mh-bot-main .mh-row-top { gap:6px;justify-content:flex-start; }
   .mobile-home[data-tab=bots] .mh-bot-main .mh-row-title { font-size:16px;font-weight:570; }
   .mobile-home[data-tab=bots] .mh-row-bottom { margin-top:4px; }
-  .mobile-home[data-tab=bots] .mh-list li+li::before {
-    content:"";position:absolute;top:0;right:12px;left:67px;height:1px;background:var(--rule-soft,var(--border));pointer-events:none;
-  }
   .mobile-home[data-tab=bots] .mh-bot-settings { margin-left:2px; }
   .mobile-home .mh-bot-state { flex:none;color:var(--muted);font-size:11px;font-weight:500; }
   .mobile-home .mh-bot-state[data-state=working] { color:#195fca; }
@@ -1317,14 +1314,11 @@
   .mobile-home .mh-tabbar {
     display: grid;
     flex: none;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
     padding: 0 var(--app-safe-right) var(--app-safe-bottom) var(--app-safe-left);
     border-top: 1px solid var(--border);
     background: var(--bg);
-  }
-
-  .mobile-home .mh-tabbar[data-teamwork] {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
   .mobile-home .mh-tab {

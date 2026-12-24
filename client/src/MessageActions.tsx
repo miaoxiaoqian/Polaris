@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { CircleStop, Copy, ExternalLink, FileText, Forward, LoaderCircle, MessageSquare, Reply, TextSelect, RotateCcw, ListChecks, Trash2 } from "lucide-react";
+import { CircleStop, CirclePlus, Copy, ExternalLink, FileText, Forward, LoaderCircle, MessageSquare, Reply, TextSelect, RotateCcw, ListChecks, Trash2 } from "lucide-react";
 import { blocksText, type Block, type Message } from "../../src/client-protocol/index.js";
 import type { HubConnection } from "./connection.js";
 import { useMessageExport } from "./message-export.js";
@@ -20,6 +20,7 @@ export type MessageSheetActions = {
   /** Receives the sheet so the composer can take focus inside the same tap. */
   quote: (dialog: HTMLDialogElement | null) => void;
   forward: () => void;
+  addTask?:()=>void;
   retry: () => void;
   select: () => void;
   delete: () => void;
@@ -72,6 +73,8 @@ export function MessageActionSheet({ connection, message, meta, quoteBlocked, ca
       <div className="message-sheet-preview"><small>{meta}</small><p><ReferencePreview text={messageExcerpt(message)}/></p></div>
       <div className="mobile-chat-action-list message-sheet-list">
         <button type="button" onClick={actions.copy}><Copy size={20}/><span className="action-label">{t("复制消息")}</span></button>
+        {actions.addTask && message.status==="complete" && message.blocks.some(b=>b.type==="text" && b.text.trim()) &&
+          <button type="button" onClick={actions.addTask}><CirclePlus size={20}/><span className="action-label">加入待办</span></button>}
         <button type="button" ref={selectTrigger} onClick={() => { if (shown && shown.text === undefined) { setPrepared(undefined); setAttempt(value => value + 1); } setSelecting(true); }}><TextSelect size={20}/><span className="action-label">{t("选择文本")}</span></button>
         <button type="button" className={quoteBlocked ? "action-with-note" : undefined} aria-label={t("引用回复")} aria-describedby={quoteBlocked ? `${note}-quote` : undefined} disabled={quoteBlocked} onClick={(event) => actions.quote(event.currentTarget.closest("dialog"))}><MessageSquare size={20}/><span className="action-text"><span>{t("引用回复")}</span>{quoteBlocked && <small id={`${note}-quote`}>{t("对话已归档，恢复后可引用")}</small>}</span></button>
         {actions.member && <button type="button" className="action-with-note" aria-label={actions.member.reply.label} aria-describedby={actions.member.reply.disabledReason ? `${note}-member` : undefined} disabled={!!actions.member.reply.disabledReason}

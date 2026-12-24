@@ -255,7 +255,7 @@ export function AboutSettings({
       <div ref={rootRef} className="about-settings">
         <div className="about-hero">
           <div className="about-hero-title">
-            <strong>TaroBird</strong>
+            <strong>Polaris</strong>
             <span className="about-version">v{pkg.version}</span>
           </div>
           <p className="about-hero-summary">

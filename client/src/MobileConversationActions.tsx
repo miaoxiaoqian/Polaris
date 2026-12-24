@@ -4,11 +4,11 @@ import { MoveToFolder } from "./ConversationFolders.js";
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { AvatarProvider, canEditConversationAvatar } from "./Avatar.js";
 import { ConversationAvatarDialog } from "./ConversationAvatarDialog.js";
-import { ListChecks, Camera, FolderInput, Pencil, Pin, PinOff, Settings2, Trash2, UsersRound } from "lucide-react";
+import { ListChecks, Camera, FolderInput, Pencil, Pin, PinOff, Settings2, Archive } from "lucide-react";
 import { CreationDialog } from "./CreationDialog.js";
 import { RenameConversation } from "./RenameConversation.js";
 import { GroupSettings } from "./GroupSettings.js";
-import { RemoveConversation } from "./RemoveConversation.js";
+import { archiveLabel, RemoveConversation } from "./RemoveConversation.js";
 import { RuntimeHostContext } from "./RuntimeHost.js";
 import type { MobileHost } from "./MobileHome.js";
 import { t, useLocale } from "./i18n.js";
@@ -32,7 +32,7 @@ export function MobileConversationActions({ host, conversationId, returnFocus, c
   const group = conversation.type === "group" && !conversation.parentId;
   const pinned = host.pins.includes(conversation.id);
   const globallyPinned = host.globalPins?.includes(conversation.id) ?? false;
-  const allowed = state.status === "online" && state.user?.id === conversation.ownerId;
+  const allowed = state.status === "online" && !connection.isReadOnly && state.user?.id === conversation.ownerId;
   const pin = async (scope: "group" | "global" = "group") => {
     if (saving.current) return;
     saving.current = true; setBusy(true); setError("");
@@ -44,7 +44,7 @@ export function MobileConversationActions({ host, conversationId, returnFocus, c
     finally { saving.current = false; if (alive.current) setBusy(false); }
   };
   return <RuntimeHostContext.Provider value={host.name}><AvatarProvider connection={connection} conversations={host.conversations} directory={host.bots}>
-    {view === "settings" && group ? <GroupSettings connection={connection} group={conversation} bots={state.bots} returnFocus={returnFocus} close={close}/> : view === "avatar" ? <ConversationAvatarDialog conversation={conversation} returnFocus={returnFocus} close={close}/> : view === "move" ? <MoveToFolder connection={connection} conversationId={conversation.id} returnFocus={returnFocus} close={close}/> : view === "remove" ? <RemoveConversation connection={connection} conversation={conversation} dissolve={group} returnFocus={returnFocus} close={close} removed={close}/> : view === "rename" ? <RenameConversation connection={connection} conversation={conversation} returnFocus={returnFocus} close={close}/> :
+    {view === "settings" && group ? <GroupSettings connection={connection} group={conversation} bots={state.bots} returnFocus={returnFocus} close={close}/> : view === "avatar" ? <ConversationAvatarDialog conversation={conversation} returnFocus={returnFocus} close={close}/> : view === "move" ? <MoveToFolder connection={connection} conversationId={conversation.id} returnFocus={returnFocus} close={close}/> : view === "remove" ? <RemoveConversation connection={connection} conversation={conversation} returnFocus={returnFocus} close={close} removed={close}/> : view === "rename" ? <RenameConversation connection={connection} conversation={conversation} returnFocus={returnFocus} close={close}/> :
       <CreationDialog title={group ? t("群组操作") : t("对话操作")} closeLabel={t("关闭对话操作")} className="mobile-conversation-actions" busy={busy} returnFocus={returnFocus} close={close}>
         <p className="mobile-conversation-action-title">{conversation.title}</p>
         <div className="mobile-chat-action-list">
@@ -55,10 +55,10 @@ export function MobileConversationActions({ host, conversationId, returnFocus, c
           {!conversation.parentId && <button type="button" disabled={busy || state.status !== "online" || !state.foldersAvailable} onClick={() => setView("move")}><FolderInput size={20}/><span>{t("移至分组")}</span></button>}
           {!conversation.parentId && <button type="button" disabled={busy || !canEditConversationAvatar(state, conversation)} title={!group && !state.conversationAvatarsAvailable ? t("升级此主机后即可设置对话头像") : undefined} onClick={() => setView("avatar")}><Camera size={20}/><span>{t("设置{0}", group ? t("群头像") : t("对话头像"))}</span></button>}
           <button type="button" disabled={busy || !allowed} onClick={() => setView("rename")}><Pencil size={20}/><span>{t("重命名")}</span></button>
-          <button type="button" disabled={busy || !allowed} className="text-danger" onClick={() => setView("remove")}>{group ? <UsersRound size={20}/> : <Trash2 size={20}/>}<span>{group ? t("解散群组") : conversation.parentId ? t("删除话题") : t("删除对话")}</span></button>
+          <button type="button" disabled={busy || !allowed} onClick={() => setView("remove")}><Archive size={20}/><span>{archiveLabel(conversation)}</span></button>
         </div>
         {!group && state.status === "online" && !state.conversationAvatarsAvailable && <p className="muted">{t("升级此主机后即可设置对话头像")}</p>}
-        {!allowed && <p className="muted">{state.status !== "online" ? t("连接恢复后可重命名或删除；置顶仍可使用。") : t("仅对话创建者可修改或删除此对话。")}</p>}
+        {!allowed && <p className="muted">{state.status !== "online" ? t("离线时可置顶，重连后可重命名或归档。") : connection.isReadOnly ? t("当前连接为只读模式，无法操作。") : t("仅创建者可以重命名或归档。")}</p>}
         {error && <p role="alert" className="error-text">{error}</p>}
       </CreationDialog>}
   </AvatarProvider></RuntimeHostContext.Provider>;

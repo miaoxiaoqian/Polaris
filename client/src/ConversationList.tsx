@@ -32,7 +32,7 @@ import type { ConversationActivity, SidebarLayout } from "./storage.js";
 import { DesktopMenu } from "./DesktopMenu.js";
 import { DesktopConversationShortcutsContext } from "./desktop-conversation-shortcuts.js";
 import { RenameConversation } from "./RenameConversation.js";
-import { RemoveConversation } from "./RemoveConversation.js";
+import { archiveLabel, RemoveConversation } from "./RemoveConversation.js";
 import { GroupSettings } from "./GroupSettings.js";
 import { SidebarBotDialog, useSidebarBotSettings } from "./SidebarBotSettings.js";
 import { findSidebarBotSettingsReturnTarget, isLiveConversation, resolveConversationSettingsBots, resolveSidebarBotSettingsTargets, type HostedSidebarBotSettingsRequest, type SidebarBotSettingsRequest } from "./conversation-bot-settings.js";
@@ -231,7 +231,7 @@ export const ConversationList = memo(function ConversationList({ connection, hos
     // Nested rows show a preview only when there is one: the parent row already
     // carries the Bot's model/engine, so children do not repeat it (or "独立话题").
     const draftPreview = listDraftPreview(c, conversations, drafts, !recent && (!!inbox || !effectiveFiltered && !!topicFolds.collapsed.has(c.id)));
-    const detail = draftPreview ? <DraftPreviewText text={draftPreview}/> : inbox ? (inbox.preview ? <ReferencePreview text={inbox.previewTopic ? t("{0}：{1}", inbox.previewTopic, inbox.preview) : inbox.preview}/> : t("暂无消息")) : activity[c.id]?.preview ? <ReferencePreview text={conversationPreview(conversationActivityPreview(activity[c.id]))}/> : nested ? undefined : c.parentId ? t("独立话题") : c.type === "group" ? t("{0} 个话题 · {1} 个 Bot", children.length, c.botIds.length + (c.remoteMemberCount ?? c.remoteAvatarMembers?.length ?? 0)) : bot?.model || bot?.engine || "TaroBird";
+    const detail = draftPreview ? <DraftPreviewText text={draftPreview}/> : inbox ? (inbox.preview ? <ReferencePreview text={inbox.previewTopic ? t("{0}：{1}", inbox.previewTopic, inbox.preview) : inbox.preview}/> : t("暂无消息")) : activity[c.id]?.preview ? <ReferencePreview text={conversationPreview(conversationActivityPreview(activity[c.id]))}/> : nested ? undefined : c.parentId ? t("独立话题") : c.type === "group" ? t("{0} 个话题 · {1} 个 Bot", children.length, c.botIds.length + (c.remoteMemberCount ?? c.remoteAvatarMembers?.length ?? 0)) : bot?.model || bot?.engine || "Polaris";
     // Inbox rows put the host label on this preview line, so it never narrows the title line.
     const preview = (parentName || detail) && <small>{parentName && `${parentName} · `}{detail}</small>;
     // A folded ADHD group must still expose requests in its hidden topics.
@@ -365,7 +365,7 @@ export const ConversationList = memo(function ConversationList({ connection, hos
       {layout === "conversations" && !menuTarget.parentId && <button type="button" role="menuitem" disabled={!canEditConversationAvatar(state, menuTarget)} title={menuTarget.type === "direct" && !state.conversationAvatarsAvailable ? t("升级此主机后即可设置对话头像") : undefined} onClick={() => setEditingAvatar(menuTarget.id)}><Camera size={16}/>{t("设置{0}", menuTarget.type === "group" ? t("群头像") : t("对话头像"))}</button>}
       <button type="button" role="menuitem" disabled={!canEdit(menuTarget)} onClick={() => setRenaming(menuTarget)}><Pencil size={16} aria-hidden="true"/>{isGroup(menuTarget) ? t("重命名群组") : t("重命名")}<kbd>F2</kbd></button>
       <hr/>
-      <button type="button" role="menuitem" disabled={!canEdit(menuTarget)} onClick={() => setRemoving({ conversation: menuTarget, mode: "archive" })}><Archive size={16}/>{menuTarget.parentId ? "归档话题" : isGroup(menuTarget) ? "归档群组" : "归档对话"}</button>
+      <button type="button" role="menuitem" disabled={!canEdit(menuTarget)} onClick={() => setRemoving({ conversation: menuTarget, mode: "archive" })}><Archive size={16}/>{archiveLabel(menuTarget)}</button>
       <button type="button" role="menuitem" className="text-danger" disabled={!canEdit(menuTarget)} onClick={() => setRemoving({ conversation: menuTarget, mode: "delete" })}><Trash2 size={16}/>{menuTarget.parentId ? "彻底删除话题" : isGroup(menuTarget) ? "彻底删除群组" : "彻底删除"}</button>
       {!canEdit(menuTarget) && <p className="desktop-menu-note">{state.status !== "online" ? t("连接恢复后即可操作") : t("仅对话创建者可修改或删除此对话。")}</p>}
     </DesktopMenu>}

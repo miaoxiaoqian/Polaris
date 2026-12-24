@@ -1,77 +1,106 @@
-import { join } from "node:path";
-import { lstat, readFile } from "node:fs/promises";
 import { setTimeout as wait } from "node:timers/promises";
 import { TaskBoard } from "./board.js";
-import { Feishu, Weixin, configSchema } from "./channels.js";
+import { Feishu, Weixin } from "./channels.js";
+import { readChannelConfig } from "./channel-config.js";
+
+function channelStatus(error: unknown) {
+  switch (error instanceof Error && error.message) {
+    case "expired":
+      return "需重新授权";
+    case "permissions":
+      return "请检查访问权限";
+    case "rate_limit":
+      return "服务限流，稍后重试";
+    default:
+      return "重连中";
+  }
+}
 
 export class TaskPanelPlugin {
   private root = new AbortController();
-  private jobs: Promise<void>[] = [];
+  private subscriptions = new AbortController();
+  private jobs = new Set<Promise<void>>();
+  private revision?: string;
   private channels = { feishu: "未配置", tasklist: "未配置", weixin: "未配置" };
   private error = false;
+  private defaultCapture: "marked" | "requests" = "marked";
+  private synced: Partial<Record<"feishu" | "tasklist" | "weixin", number>> = {};
+
   constructor(
     readonly board: TaskBoard,
     private dir: string,
+    private transport: typeof fetch = fetch,
   ) {}
   async start() {
     await this.board.init();
-    this.jobs.push(
-      this.loop(
-        async () => {
-          await this.board.reconcile();
-          this.error = false;
-          return 3000;
-        },
-        () => {
-          this.error = true;
-        },
-      ),
+    await this.reloadChannels();
+    this.run(
+      this.root.signal,
+      async () => {
+        await this.reloadChannels();
+        await this.board.reconcile();
+        this.error = false;
+        return 3000;
+      },
+      () => {
+        this.error = true;
+      },
     );
-    const file = join(this.dir, "task-channels.json");
-    try {
-      const stat = await lstat(file);
-      if (
-        !stat.isFile() ||
-        stat.size > 32768 ||
-        stat.mode & 0o077 ||
-        (process.getuid && stat.uid !== process.getuid())
-      )
-        throw Error("unsafe");
-      const config = configSchema.parse(JSON.parse(await readFile(file, "utf8")));
-      if (config.feishu) this.connect(new Feishu(config.feishu));
-      if (config.tasklist) this.connect(new Feishu(config.tasklist));
-      if (config.weixin) this.connect(new Weixin(config.weixin));
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT")
-        this.channels = { feishu: "配置或权限有误", tasklist: "配置或权限有误", weixin: "配置或权限有误" };
-    }
   }
+
+  async reloadChannels() {
+    const previous = this.revision;
+    const state = await readChannelConfig(this.dir, previous).catch(() => ({
+      revision: "invalid",
+      config: undefined,
+    }));
+    if (!state || this.root.signal.aborted || previous !== this.revision || state.revision === previous)
+      return;
+    this.revision = state.revision;
+    // An old long poll must not import items, save its cursor or turn the
+    // status green after the user changes accounts or removes access.
+    this.subscriptions.abort();
+    this.subscriptions = new AbortController();
+    this.synced = {};
+    const { config } = state;
+    const status = config ? "未配置" : "配置或权限有误";
+    this.channels = { feishu: status, tasklist: status, weixin: status };
+    this.defaultCapture = config?.capture ?? "marked";
+    if (config?.feishu) this.connect(new Feishu(config.feishu, this.transport));
+    if (config?.tasklist) this.connect(new Feishu(config.tasklist, this.transport));
+    if (config?.weixin) this.connect(new Weixin(config.weixin, this.transport));
+  }
+
   private connect(channel: Feishu | Weixin) {
     const { kind, scope } = channel;
+    const signal = AbortSignal.any([this.root.signal, this.subscriptions.signal]);
     this.channels[kind] = "连接中";
-    this.jobs.push(
-      this.loop(
-        async () => {
-          const pos = await this.board.cursor(kind, scope);
-          const page = await channel.poll(pos, this.root.signal);
-          if (!this.root.signal.aborted && (page.items.length || pos !== page.pos))
-            await this.board.importPage(kind, scope, page.items, page.pos);
-          this.channels[kind] = "已连接";
-          return page.delay;
-        },
-        (e) => {
-          this.channels[kind] =
-            e instanceof Error && e.message === "expired"
-              ? "需重新授权"
-              : e instanceof Error && e.message === "permissions"
-                ? "请检查会话权限"
-                : "重连中";
-        },
-      ),
+    this.run(
+      signal,
+      async () => {
+        const pos = await this.board.cursor(kind, scope);
+        const capture = (await this.board.capture("owner")) ?? this.defaultCapture;
+        signal.throwIfAborted();
+        const page = await channel.poll(pos, signal, capture === "requests");
+        signal.throwIfAborted();
+        if (page.items.length || pos !== page.pos)
+          await this.board.importPage(kind, scope, page.items, page.pos, signal);
+        signal.throwIfAborted();
+        this.synced[kind] = Date.now();
+        this.channels[kind] = "已连接";
+        return page.delay;
+      },
+      (e) => {
+        this.channels[kind] = channelStatus(e);
+      },
     );
   }
-  private async loop(run: () => Promise<number>, error: (e: unknown) => void) {
-    const { signal } = this.root;
+  private run(signal: AbortSignal, run: () => Promise<number>, error: (e: unknown) => void) {
+    const job = this.loop(signal, run, error);
+    this.jobs.add(job);
+    void job.finally(() => this.jobs.delete(job));
+  }
+  private async loop(signal: AbortSignal, run: () => Promise<number>, error: (e: unknown) => void) {
     let backoff = 5000;
     while (!signal.aborted) {
       let delay: number;
@@ -79,6 +108,7 @@ export class TaskPanelPlugin {
         delay = await run();
         backoff = 5000;
       } catch (e) {
+        if (signal.aborted) return;
         error(e);
         delay = backoff;
         backoff = Math.min(300000, backoff * 2);
@@ -86,8 +116,14 @@ export class TaskPanelPlugin {
       await wait(delay, undefined, { signal, ref: false }).catch(() => {});
     }
   }
-  async read(owner: string) {
-    return { ...(await this.board.read(owner)), channels: { ...this.channels }, receiptError: this.error };
+  async read(owner: string, view?: Parameters<TaskBoard["read"]>[1]) {
+    return {
+      ...(await this.board.read(owner, view)),
+      channels: { ...this.channels },
+      receiptError: this.error,
+      capture: (await this.board.capture(owner)) ?? this.defaultCapture,
+      synced: { ...this.synced },
+    };
   }
   stop() {
     this.root.abort();

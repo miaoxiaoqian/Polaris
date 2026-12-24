@@ -273,7 +273,7 @@ function ResourceTreeBody({
       <section className="resources-card" aria-label={t("TaroBird 自身占用")}>
         <header className="resources-card-head">
           <div>
-            <strong>TaroBird</strong>
+            <strong>Polaris</strong>
             <span className="resources-card-sub">
               {t("{0} 个进程 · {1} 个运行中任务", snapshot.summary.processCount, snapshot.summary.activeTasks)}
             </span>

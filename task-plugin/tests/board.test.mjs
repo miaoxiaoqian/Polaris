@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HubStore } from "../../src/hub/store.ts";
+import { SuperAgentEngine } from "../../src/hub/superagent/engine.ts";
 import { TaskBoard } from "../../src/hub/task-panel/board.ts";
 async function env(t) {
   const dir = await mkdtemp(join(tmpdir(), "tb-board-"));
@@ -17,15 +18,13 @@ async function env(t) {
       "INSERT INTO bots(id,name,secret_hash,online) VALUES('agent_test','自动调度','unused',1),('offline_bot','离线','unused',0)",
     ),
   );
-  const board = new TaskBoard(
-    store,
-    async () => undefined,
-    async () => {},
-  );
+  const engine = new SuperAgentEngine(store, { hostId: "lab" });
+  await engine.init();
+  const board = new TaskBoard(store, engine);
   await board.init();
   const read = () => board.read("owner");
   const act = (input) => board.act("owner", input, async () => {});
-  return { board, store, read, act };
+  return { board, engine, store, read, act, dir };
 }
 test("inbox replay, owner, atomic cursor, rollback and double dispatch", async (t) => {
   const { board, store, read, act } = await env(t);
@@ -51,6 +50,30 @@ test("inbox replay, owner, atomic cursor, rollback and double dispatch", async (
   assert.equal(messages[0].blocks[0].text, "检查构建");
   assert.equal((await read()).items[0].state, "active");
 });
+// Construct a pre-unification delivery to exercise recovery of existing user history.
+// Only this fixture creates a standalone message. New work goes through the engine.
+async function legacyDelivery(store, id) {
+  await store.db.transaction(async () => {
+    const c = await store.createConversationInTransaction(
+      "owner",
+      ["agent_test"],
+      "旧任务",
+      crypto.randomUUID(),
+      { type: "direct" },
+    );
+    const { message } = await store.sendMessageInTransaction("owner", {
+      conversationId: c.id,
+      clientMsgId: crypto.randomUUID(),
+      text: "测试任务",
+      attachments: [],
+    });
+    await store.db.run(
+      "UPDATE task_plugin_items SET state='active',bot_id='agent_test',bot_name='自动调度',conversation_id=?,message_id=?,started_at=? WHERE id=?",
+      [c.id, message.id, Date.now(), id],
+    );
+  });
+}
+
 for (const [answer, outcome, state] of [
   ["【审阅 · mini】\n检查通过", "completed", "done"],
   ["【审阅 · mini】已提交，尚未拿到最终答复", "completed", "review"],
@@ -60,13 +83,13 @@ for (const [answer, outcome, state] of [
   ["【审阅 · mini】未完成（异常）", "completed", "failed"],
 ]) {
   test("real Hub receipt " + answer + " → " + state, async (t) => {
-    const { store, act, read, board } = await env(t);
+    const { store, act, read, board, engine } = await env(t);
     const input = { op: "create", requestId: crypto.randomUUID(), text: "测试任务" };
     await act(input);
     await act(input);
     const { items } = await read();
     assert.equal(items.length, 1);
-    await act({ op: "dispatch", id: items[0].id, botId: "agent_test" });
+    await legacyDelivery(store, items[0].id);
     const [m] = await store.pendingForBot("agent_test");
     const fields = { conversationId: m.conversationId, replyTo: m.id };
     await store.publishBotMessage("agent_test", {
@@ -90,11 +113,7 @@ for (const [answer, outcome, state] of [
     await board.reconcile();
     assert.equal((await read()).items[0].state, "active");
     await store.acknowledgeDelivery("agent_test", m.id, { outcome });
-    const reopened = new TaskBoard(
-      store,
-      async () => undefined,
-      async () => {},
-    );
+    const reopened = new TaskBoard(store, engine);
     await reopened.init();
     await reopened.reconcile();
     const r = (await read()).items[0];
@@ -105,9 +124,9 @@ for (const [answer, outcome, state] of [
   });
 }
 test("delayed submission over 24 hours still receives its matching final result", async (t) => {
-  const { store, act, read, board } = await env(t);
+  const { store, act, read, board, engine } = await env(t);
   await act({ op: "create", requestId: crypto.randomUUID(), text: "检查较长的任务" });
-  await act({ op: "dispatch", id: (await read()).items[0].id, botId: "agent_test" });
+  await legacyDelivery(store, (await read()).items[0].id);
   const [m] = await store.pendingForBot("agent_test");
   await store.db.serial(() => store.db.run("UPDATE task_plugin_items SET started_at=1"));
   await board.reconcile();
@@ -123,4 +142,562 @@ test("delayed submission over 24 hours still receives its matching final result"
   const row = (await read()).items[0];
   assert.equal(row.state, "done");
   assert.equal(row.result, "延迟回执");
+});
+
+test("one inbox identity, one approval, one execution and a searchable receipt across both entry points", async (t) => {
+  const { board, engine, store, act, read } = await env(t);
+  const incoming = { id: "sample", text: "删除临时文件" };
+  await board.importPage("feishu", "lab", [incoming], "one");
+  const [{ id }] = (await read()).items;
+  await act({ op: "dispatch", id, botId: "agent_test" });
+  await board.importPage("feishu", "lab", [incoming], "two");
+  const list = (opts = {}) => board.read("owner", opts).then((r) => r.items);
+  const [row] = await list();
+  assert.equal((await list()).length, 1);
+  assert.equal(row.id, id);
+  assert.equal(row.source, "feishu");
+  assert.equal(row.state, "review");
+  assert.equal(row.task_state, "awaiting_approval");
+  assert.equal((await store.pendingForBot("agent_test")).length, 0);
+  await assert.rejects(act({ op: "dispatch", id, botId: "agent_test" }), /task_not_queued/);
+  await engine.approveTask("owner", id, { expectedVersion: row.version });
+  const pending = await store.pendingForBot("agent_test");
+  assert.equal(pending.length, 1);
+  const [m] = pending;
+  await store.publishBotMessage("agent_test", {
+    conversationId: m.conversationId,
+    replyTo: m.id,
+    status: "complete",
+    blocks: [{ type: "text", text: "这是模拟回执 ABC" }],
+  });
+  await store.acknowledgeDelivery("agent_test", m.id, { outcome: "completed" });
+  await engine.reconcile("owner");
+  const completed = await list({ search: "abc 临时文件" });
+  assert.equal(completed.length, 1);
+  assert.equal(completed[0].state, "review");
+  assert.equal(completed[0].needs_acceptance, 1);
+  await assert.rejects(engine.decideDelivery("owner", id, "accept", row.version), /version_conflict/);
+  const accepted = await engine.decideDelivery("owner", id, "accept", completed[0].version);
+  assert.ok(accepted.userAcceptedAt);
+  assert.equal((await list())[0].state, "done");
+  await assert.rejects(engine.decideDelivery("owner", id, "accept", accepted.version), /not_awaiting/);
+  await assert.rejects(engine.retryTask("owner", id), /use_delivery_decision/);
+  assert.equal(completed[0].result, undefined);
+  assert.equal((await engine.taskDetail("owner", id)).task.result, "这是模拟回执 ABC");
+  assert.equal((await read()).items[0].result, "这是模拟回执 ABC");
+  assert.equal((await list({ search: "%" })).length, 0);
+});
+
+test("handoff to the center claims the exact original once and leaves children inside the parent", async (t) => {
+  const { board, engine, store, act, read } = await env(t);
+  await act({ op: "create", requestId: crypto.randomUUID(), text: "检查文档" });
+  const [{ id, text }] = (await read()).items;
+  const input = {
+    inboxId: id,
+    requestId: "from_center",
+    prompt: text,
+    decompose: true,
+    autoStart: false,
+    targetBotId: "agent_test",
+  };
+  await assert.rejects(engine.createTask("owner", { ...input, prompt: "意外编辑" }), /task_not_queued/);
+  await assert.rejects(
+    engine.createTask("owner", { ...input, acceptanceCriteria: "另一份要求" }),
+    /task_not_queued/,
+  );
+  await assert.rejects(
+    engine.createTask("owner", input, async () => {
+      throw Error("expired");
+    }),
+    /expired/,
+  );
+  assert.equal((await read()).items[0].state, "queued");
+  const first = await engine.createTask("owner", input);
+  assert.equal(first.task.id, id);
+  assert.equal((await engine.createTask("owner", input)).created, false);
+  await assert.rejects(act({ op: "dismiss", id }), /task_not_queued/);
+  await assert.rejects(engine.createTask("owner", { ...input, requestId: "second" }), /task_not_queued/);
+  assert.equal((await engine.taskDetail("owner", id)).children.length, 2);
+  assert.equal((await board.read("owner", {})).items.length, 1);
+  assert.equal((await store.pendingForBot("agent_test")).length, 0);
+  await engine.createTask("owner", { requestId: "same_text", prompt: text, autoStart: false });
+  const tasks = (await board.read("owner", {})).items;
+  assert.deepEqual(tasks.map((t) => t.source).sort(), ["manual", "superagent"]);
+  assert.equal((await read()).items.length, 1);
+});
+
+test("personal todos keep dates and full private notes across checks, edits, a replay and an agent assignment", async (t) => {
+  const { board, store, act, engine } = await env(t);
+  const read = async () => (await board.read("owner", {})).items;
+  const create = {
+    op: "create",
+    text: "整理访谈记录",
+    deadline: "2028-02-29",
+    notes: "保留归档链接".repeat(50),
+    requestId: crypto.randomUUID(),
+  };
+  await assert.rejects(act({ ...create, deadline: "2029-02-29" }), /invalid_task/);
+  const id = await act(create);
+  assert.equal(await act(create), id);
+  assert.equal((await read()).length, 1);
+  const [first] = await read();
+  assert.equal(first.revision, 1);
+  assert.equal(first.more_notes, 1);
+  assert.equal(first.notes.length, 120);
+  assert.equal((await board.details("owner", id)).notes, create.notes);
+  await assert.rejects(board.details("guest", id));
+  await act({ op: "check", id, done: "yes", revision: "1" });
+  assert.equal((await read())[0].state, "done");
+  await assert.rejects(act({ op: "dispatch", id, botId: "agent_test" }), /not_queued/);
+  assert.equal((await store.pendingForBot("agent_test")).length, 0);
+  await act({ op: "check", id, done: "no", revision: "2" });
+  const update = {
+    op: "update",
+    id,
+    notes: "个人会议地址",
+    deadline: "2028-03-01T09:00:00.000Z",
+    text: "整理用户访谈记录",
+    revision: "3",
+  };
+  const changes = await Promise.allSettled([act(update), act(update)]);
+  assert.equal(changes.filter((r) => r.status === "fulfilled").length, 1);
+  assert.equal((await board.read("owner", { search: "访谈 会议地址" })).items.length, 1);
+  await assert.rejects(act({ op: "check", id, done: "yes", revision: "1" }), /conflict/);
+  await assert.rejects(act({ op: "dismiss", id, revision: "1" }), /conflict/);
+  await assert.rejects(act({ op: "dispatch", id, botId: "agent_test", revision: "1" }), /conflict/);
+  assert.equal(await act(create), id);
+  await board.init();
+  assert.deepEqual(await board.details("owner", id), {
+    notes: update.notes,
+    deadline: update.deadline,
+    revision: 4,
+    text: update.text,
+    criteria: "",
+  });
+  await act({ op: "dispatch", id, botId: "agent_test", revision: "4" });
+  assert.equal((await store.pendingForBot("agent_test"))[0].blocks[0].text, update.text);
+  await assert.rejects(act({ op: "check", id, done: "yes" }), /not_editable/);
+  await assert.rejects(act({ ...update, revision: "4" }), /not_editable/);
+  await act({ op: "update", id, notes: "另一条笔记", deadline: "", revision: "4" });
+  assert.equal((await engine.taskDetail("owner", id)).task.prompt, update.text);
+  assert.equal((await read())[0].notes, "另一条笔记");
+  assert.equal((await read())[0].deadline, "");
+});
+
+test("inbox capture mode changes stop a pending request and leave explicit items intact", async (t) => {
+  const { board, store, act } = await env(t);
+  const items = [
+    { id: "a", text: "请核对文档", inferred: true },
+    { id: "b", text: "已标记任务" },
+  ];
+  await act({ op: "capture", mode: "marked" });
+  await board.importPage("weixin", "account", items, "1");
+  assert.equal((await board.read("owner", {})).items.length, 1);
+  assert.equal(await board.cursor("weixin", "account"), "1");
+  await act({ op: "capture", mode: "requests" });
+  assert.equal(await board.capture("owner"), "requests");
+  await board.importPage("weixin", "account", items, "2");
+  const first = (await board.read("owner", {})).items.find((r) => r.inferred);
+  assert.ok(first);
+  await act({ op: "update", id: first.id, notes: "我的笔记", revision: "0", deadline: "2027-04-01" });
+  await board.importPage(
+    "weixin",
+    "account",
+    items.map((i) => ({ ...i, notes: "旧内容" })),
+    "3",
+  );
+  assert.equal((await board.read("owner", {})).items.length, 2);
+  assert.equal((await board.details("owner", first.id)).notes, "我的笔记");
+  assert.equal((await store.pendingForBot("agent_test")).length, 0);
+});
+
+async function deliver(store, engine, text) {
+  const messages = await store.pendingForBot("agent_test");
+  assert.equal(messages.length, 1);
+  const [m] = messages;
+  await store.publishBotMessage("agent_test", {
+    conversationId: m.conversationId,
+    replyTo: m.id,
+    status: "complete",
+    blocks: [{ type: "text", text }],
+  });
+  await store.acknowledgeDelivery("agent_test", m.id, { outcome: "completed" });
+  await engine.reconcile("owner");
+  return m;
+}
+
+test("owner corrections stay on one task, keep earlier results and require a new approval for sensitive changes", async (t) => {
+  const { board, store, engine, act } = await env(t);
+  const id = await act({
+    op: "create",
+    requestId: crypto.randomUUID(),
+    text: "整理文件清单",
+    criteria: "按名称排序",
+  });
+  await act({ op: "dispatch", id, botId: "agent_test" });
+  const original = await deliver(store, engine, "首版清单");
+  assert.match(original.blocks[0].text, /按名称排序/);
+  const found = await board.read("owner", { search: "按名称排序 首版清单" });
+  assert.deepEqual(
+    found.items.map((r) => r.id),
+    [id],
+  );
+  const version = async () => (await engine.taskDetail("owner", id)).task.version;
+  const v = await version();
+  await assert.rejects(engine.decideDelivery("owner", id, "revise", v, "  "), /invalid_task_feedback/);
+  await assert.rejects(engine.decideDelivery("owner", id, "accept", undefined), /invalid_task_version/);
+  await assert.rejects(
+    engine.decideDelivery("owner", id, "accept", v, undefined, async () => {
+      throw Error("expired");
+    }),
+    /expired/,
+  );
+  await assert.rejects(engine.decideDelivery("guest", id, "accept", v));
+  const next = await engine.decideDelivery("owner", id, "revise", v, "删除临时文件");
+  assert.equal(next.state, "awaiting_approval");
+  assert.equal(next.id, id);
+  assert.equal(next.result, null);
+  assert.equal(next.messageId, null);
+  assert.equal(next.startedAt, null);
+  assert.equal(next.finishedAt, null);
+  assert.ok(next.deliverables.some((a) => a.text === "首版清单"));
+  await assert.rejects(engine.decideDelivery("owner", id, "accept", v), /conflict/);
+  assert.equal((await store.pendingForBot("agent_test")).length, 0);
+  await engine.approveTask("owner", id, { expectedVersion: next.version });
+  const correction = await deliver(store, engine, "修订版清单");
+  assert.notEqual(original.id, correction.id);
+  assert.match(correction.blocks[0].text, /删除临时文件/);
+  const version2 = await version();
+  const accepted = await Promise.allSettled([
+    engine.decideDelivery("owner", id, "accept", version2),
+    engine.decideDelivery("owner", id, "revise", version2, "补充说明"),
+  ]);
+  assert.equal(accepted.filter((r) => r.status === "fulfilled").length, 1);
+  assert.equal((await board.read("owner", {})).items.length, 1);
+  assert.equal((await board.read("owner", {})).items[0].state, "done");
+  const detail = await engine.taskDetail("owner", id);
+  assert.equal(detail.task.result, "修订版清单");
+  assert.ok(detail.task.userAcceptedAt);
+  assert.equal(detail.events.filter((e) => e.reason === "用户验收通过").length, 1);
+});
+
+test("criteria are assessed with the goal, while older clients do not gain an unexpected acceptance gate", async (t) => {
+  const { board, store, engine, act } = await env(t);
+  const id = await act({
+    op: "create",
+    requestId: crypto.randomUUID(),
+    text: "检查文件",
+    criteria: "删除临时文件",
+  });
+  await act({ op: "dispatch", id, botId: "agent_test" });
+  assert.equal((await store.pendingForBot("agent_test")).length, 0);
+  assert.equal((await engine.taskDetail("owner", id)).task.state, "awaiting_approval");
+  const { task } = await engine.createTask("owner", {
+    requestId: "older-client",
+    prompt: "总结访谈",
+    targetBotId: "agent_test",
+    autoStart: true,
+  });
+  await deliver(store, engine, "旧版回执");
+  const old = (await board.read("owner", {})).items.find((i) => i.id === task.id);
+  assert.equal(old.state, "done");
+  assert.equal(old.needs_acceptance, 0);
+  await assert.rejects(engine.decideDelivery("owner", old.id, "accept", old.version), /not_awaiting/);
+});
+
+test("sort deadlines before paging and count every personal and delegated task in the viewer's local day", async (t) => {
+  const { board, store, act, engine } = await env(t);
+  const clock = { day: "2028-02-29", start: "2028-02-28T16:00:00.000Z", end: "2028-02-29T16:00:00.000Z" };
+  const read = (options) => board.read("owner", { ...clock, ...options });
+  await store.db.transaction(async () => {
+    await store.db.run(`WITH RECURSIVE records(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM records WHERE i<605)
+      INSERT INTO task_plugin_items(id,owner_id,source,scope,external_id,text,received_at)
+      SELECT 'fixture_'||i,'owner','feishu','qa', i, '样例任务 '||i,i FROM records`);
+  });
+  const a = await act({
+    op: "create",
+    text: "今天结束",
+    requestId: crypto.randomUUID(),
+    deadline: clock.start,
+  });
+  const b = await act({
+    op: "create",
+    text: "明天结束",
+    requestId: crypto.randomUUID(),
+    deadline: clock.end,
+  });
+  const c = await act({
+    op: "create",
+    text: "全天安排",
+    requestId: crypto.randomUUID(),
+    deadline: clock.day,
+  });
+  const { task } = await engine.createTask("owner", {
+    requestId: "old",
+    prompt: "查阅旧资料",
+    autoStart: false,
+  });
+  await act({ op: "update", id: task.id, notes: "较早", deadline: "2028-02-28", revision: "0" });
+  const first = await read(),
+    second = await read({ page: 1 }),
+    third = await read({ page: 2 });
+  assert.equal(first.counts.all, 609);
+  assert.equal(first.items.length, 300);
+  assert.equal(first.more, true);
+  assert.equal(third.more, false);
+  assert.equal(new Set([...first.items, ...second.items, ...third.items].map((row) => row.id)).size, 609);
+  assert.equal(first.items[0].id, task.id);
+  assert.deepEqual(
+    first.items.slice(1, 4).map((r) => r.id),
+    [a, c, b],
+  );
+  const today = await read({ filter: "today" });
+  assert.equal(today.counts.today, 2);
+  assert.deepEqual(
+    today.items.map((r) => r.id),
+    [a, c],
+  );
+  const manual = await read({ source: "manual", filter: "todo" });
+  assert.equal(manual.counts.all, 3);
+  assert.deepEqual(
+    manual.items.map((r) => r.id),
+    [a, c, b],
+  );
+  const last = third.items.at(-1);
+  const pinned = await read({ focus: last.id });
+  assert.equal(pinned.items.at(-1).id, last.id);
+  assert.equal(pinned.focusOnly, last.id);
+  assert.equal(pinned.items.length, 301);
+  assert.deepEqual(pinned.counts, first.counts);
+  assert.equal((await read({ focus: first.items[0].id })).focusOnly, undefined);
+  assert.equal(pinned.items[0].id, task.id);
+  const byName = await read({ search: "样例任务 2" });
+  assert.ok(byName.items.some((i) => i.id === "fixture_2"));
+});
+
+test("chat capture uses live membership and exact message ids, never a client supplied body or a title", async (t) => {
+  const { board, store, act, engine } = await env(t);
+  const { task } = await engine.createTask("owner", {
+    requestId: "origin",
+    prompt: "整理发布记录",
+    targetBotId: "agent_test",
+    autoStart: true,
+  });
+  const links = await engine.conversationLinks("owner", task.id);
+  assert.equal(links.current.id, task.id);
+  assert.deepEqual(links.links, [{ conversationId: task.conversationId, rootId: task.id }]);
+  assert.equal(links.current.prompt, undefined);
+  await assert.rejects(engine.conversationLinks("guest"));
+  const capture = { op: "chat", conversationId: task.conversationId, messageId: task.messageId };
+  await assert.rejects(act({ ...capture, conversationId: "elsewhere" }), /not_available/);
+  await assert.rejects(act({ ...capture, text: "not the actual message" }), /invalid_task/);
+  const id = await act(capture);
+  assert.equal(await act(capture), id);
+  const [origin] = (await board.read("owner", { source: "chat" })).items;
+  assert.equal(origin.text, task.prompt);
+  assert.equal(origin.origin_conversation_id, task.conversationId);
+  assert.equal(origin.origin_message_id, task.messageId);
+  assert.equal(origin.id, id);
+  assert.equal(origin.state, "queued");
+  assert.equal((await store.pendingForBot("agent_test")).length, 1);
+  await store.db.serial(() =>
+    store.db.run("UPDATE messages SET status='deleted' WHERE id=?", [task.messageId]),
+  );
+  await assert.rejects(act(capture), /not_available/);
+});
+
+test("removal is reversible once and old devices cannot replay writes against a restored task", async (t) => {
+  const { board, act } = await env(t);
+  const id = await act({ op: "create", text: "稍后阅读", requestId: crypto.randomUUID(), notes: "保持原样" });
+  const old = { id, revision: "1" };
+  const remove = await act({ op: "dismiss", ...old });
+  assert.deepEqual(remove, { dismissed: { id, revision: 2 } });
+  assert.equal((await board.read("owner", {})).items.length, 0);
+  await assert.rejects(board.details("owner", id), /not_found/);
+  const undo = { op: "restore", id, revision: "2" };
+  await assert.rejects(board.act("guest", undo, async () => {}));
+  await act(undo);
+  assert.equal((await board.details("owner", id)).notes, "保持原样");
+  await assert.rejects(act(undo), /conflict/);
+  await assert.rejects(act({ op: "check", ...old, done: "yes" }), /conflict/);
+  await assert.rejects(act({ op: "dispatch", ...old, botId: "agent_test" }), /conflict/);
+  await act({ op: "check", id, revision: "3", done: "yes" });
+  await assert.rejects(act({ op: "check", id, revision: "3", done: "no" }), /conflict/);
+  assert.equal((await board.read("owner", {})).items[0].state, "done");
+});
+
+test(
+  "a running host reloads owner-only channel settings, cancels old polls and preserves prior receipts",
+  { timeout: 14000 },
+  async (t) => {
+    const { dir, board, store } = await env(t);
+    const { setTimeout: wait } = await import("node:timers/promises");
+    const { chmod } = await import("node:fs/promises");
+    const { TaskPanelPlugin } = await import("../../src/hub/task-panel/plugin.ts");
+    const { saveConfig } = await import("../config.mjs");
+    const { Weixin } = await import("../../src/hub/task-panel/channels.ts");
+    const conf = { user: "fixture", bot: "first", token: "offline", base: "https://ilinkai.weixin.qq.com" };
+    const first = new Weixin(conf).scope;
+    let release;
+    const held = new Promise((resolve) => {
+      release = resolve;
+    });
+    const calls = [];
+    const plugin = new TaskPanelPlugin(board, dir, async (_url, init) => {
+      const n = calls.push(init.signal);
+      if (n === 1) await held;
+      return Response.json({
+        ret: 0,
+        get_updates_buf: "offset-" + n,
+        msgs: [
+          {
+            message_id: "example-" + n,
+            message_type: 1,
+            from_user_id: "fixture",
+            item_list: [{ type: 1, text_item: { text: "请帮我汇总本周数据 " + n } }],
+          },
+        ],
+      });
+    });
+    const until = async (fn) => {
+      for (let i = 0; i < 120; i++) {
+        if (await fn()) return;
+        await wait(50);
+      }
+      assert.fail("channel state did not settle");
+    };
+    const status = () => plugin.read("owner", {});
+    try {
+      await plugin.start();
+      assert.equal((await status()).channels.weixin, "未配置");
+      await saveConfig(dir, { weixin: conf, capture: "requests" });
+      await until(() => calls.length === 1);
+      await plugin.reloadChannels();
+      assert.equal(calls.length, 1);
+      await saveConfig(dir, { weixin: { ...conf, bot: "second" }, capture: "requests" });
+      await plugin.reloadChannels();
+      assert.equal(calls[0].aborted, true);
+      release();
+      await until(async () => (await status()).synced.weixin);
+      const connected = await status();
+      assert.equal(connected.channels.weixin, "已连接");
+      assert.deepEqual(
+        connected.items.map((i) => i.text),
+        ["请帮我汇总本周数据 2"],
+      );
+      assert.equal(await board.cursor("weixin", first), undefined);
+      assert.equal((await store.pendingForBot("agent_test")).length, 0);
+      await chmod(join(dir, "task-channels.json"), 0o644);
+      await plugin.reloadChannels();
+      assert.equal(calls[1].aborted, true);
+      assert.equal((await status()).channels.weixin, "配置或权限有误");
+      await saveConfig(dir, {});
+      await plugin.reloadChannels();
+      assert.equal((await status()).channels.weixin, "未配置");
+      assert.equal((await status()).synced.weixin, undefined);
+      assert.equal((await status()).items.length, 1);
+    } finally {
+      release();
+      await plugin.close();
+    }
+  },
+);
+
+test("editing an imported todo keeps its body intact and gates new acceptance criteria before dispatch", async (t) => {
+  const { board, act, engine, store } = await env(t);
+  await board.importPage("feishu", "chat", [{ id: "msg", text: "核对文档" }], "a");
+  const [{ id }] = (await board.read("owner", {})).items;
+  const edit = {
+    op: "update",
+    id,
+    revision: "0",
+    deadline: "2028-06-01",
+    notes: "仅本人可见",
+    criteria: "删除临时文件",
+  };
+  await assert.rejects(act({ ...edit, text: "篡改外部原文" }), /not_editable/);
+  assert.equal((await board.details("owner", id)).criteria, "");
+  await act(edit);
+  const external = await board.details("owner", id);
+  assert.equal(external.text, "核对文档");
+  assert.equal(external.criteria, edit.criteria);
+  await assert.rejects(
+    engine.createTask("owner", {
+      inboxId: id,
+      requestId: "inbox_" + id,
+      prompt: external.text,
+      acceptanceCriteria: "",
+      targetBotId: "agent_test",
+      autoStart: true,
+    }),
+    /not_queued/,
+  );
+  await act({ op: "dispatch", id, botId: "agent_test", revision: "1" });
+  const task = await engine.getTask("owner", id);
+  assert.equal(task.state, "awaiting_approval");
+  assert.match(task.prompt, /删除临时文件/);
+  assert.doesNotMatch(task.prompt, /仅本人可见/);
+  assert.equal((await store.pendingForBot("agent_test")).length, 0);
+  await assert.rejects(act({ ...edit, revision: "1", criteria: "" }), /not_editable/);
+});
+
+test("large personal tasks use searchable previews and lossless detail", async (t) => {
+  const { board, store, read } = await env(t);
+  const goal = "整理会议材料。".repeat(600).slice(0, 4000);
+  const criteria = "附上来源。".repeat(400);
+  const notes = "仅供本人查阅。".repeat(600).slice(0, 4000);
+  await store.db.transaction(async () => {
+    await store.db.run(
+      `WITH RECURSIVE series(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM series WHERE n<300)
+       INSERT INTO task_plugin_items(id,owner_id,source,scope,external_id,text,criteria,received_at)
+       SELECT 'test_'||n,'owner','manual','manual',n,?,?,n FROM series`,
+      [goal, criteria],
+    );
+    await store.db.run(
+      "INSERT INTO task_plugin_details(owner_id,task_id,notes,deadline,revision) SELECT owner_id,id,?,'',1 FROM task_plugin_items",
+      [notes],
+    );
+  });
+  const page = await board.read("owner", {});
+  const bytes = Buffer.byteLength(JSON.stringify(page));
+  assert.equal(page.items.length, 300);
+  assert.ok(bytes < 500000, "unexpected payload size " + bytes);
+  t.diagnostic("300 long tasks, unified view bytes " + bytes);
+  const [row] = page.items;
+  assert.equal(row.more_content, 1);
+  assert.equal(row.more_notes, 1);
+  assert.equal(row.text, goal.slice(0, 200));
+  assert.equal(row.criteria, criteria.slice(0, 80));
+  assert.equal(row.notes, notes.slice(0, 120));
+  assert.deepEqual(await board.details("owner", row.id), {
+    text: goal,
+    criteria,
+    notes,
+    deadline: "",
+    revision: 1,
+  });
+  const result = "交付记录".repeat(100) + "原始回执";
+  await store.db.transaction(async () => {
+    await store.db.run("UPDATE task_plugin_items SET text=?,criteria=?,result=? WHERE id=?", [
+      goal.slice(0, 300) + "文末提纲",
+      criteria.slice(0, 100) + "资料出处",
+      result,
+      row.id,
+    ]);
+    await store.db.run("UPDATE task_plugin_details SET notes=? WHERE task_id=?", [
+      notes.slice(0, 150) + "内部进展",
+      row.id,
+    ]);
+  });
+  const { items } = await board.read("owner", { search: "文末提纲 资料出处 内部进展 原始回执" });
+  assert.deepEqual(
+    items.map((item) => item.id),
+    [row.id],
+  );
+  assert.equal(items[0].result, result.slice(0, 200));
+  assert.equal((await board.details("owner", row.id)).result, result);
+  const original = (await read()).items.find((item) => item.id === row.id);
+  assert.equal(original.text, goal.slice(0, 300) + "文末提纲");
+  assert.equal(original.criteria, criteria.slice(0, 100) + "资料出处");
+  assert.equal(original.result, result);
 });

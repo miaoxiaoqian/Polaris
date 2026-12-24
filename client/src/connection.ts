@@ -1,3 +1,4 @@
+import { dayBounds } from "../../src/task-deadline.js";
 import { ENGINE_TASK_DETAILS_CAPABILITY } from "../../src/client-protocol/engine-tasks.js";
 import { TEAMWORK_CAPABILITY } from "../../src/client-protocol/teamwork.js";
 import { CODEX_PICKER_CATALOG_CAPABILITY } from "../../src/client-protocol/model.js";
@@ -2468,10 +2469,30 @@ export class HubConnection {
     });
   }
 
-  taskPanel(input?: Record<string, string>) {
-    return this.httpRequest<import("./TaskPanel.js").TaskData>("/api/task-panel", input ? {
+  taskFields(id: string, signal: AbortSignal) {
+    return this.httpRequest<import("./task-edit.js").TaskFields & { id: string; revision: number; result?: string }>(
+      "/api/task-panel?item=" + encodeURIComponent(id), { signal }, { ms: 12000, code: "task_request_timeout" },
+    );
+  }
+  async taskPanel(input?: Record<string, string>, options: {
+    search?:string; focus?:string; page?:number; filter?:string; source?:string;
+    previous?:import("./TaskPanel.js").TaskData;
+  }={},signal?:AbortSignal) {
+    const params = new URLSearchParams({ view: "unified", ...dayBounds() });
+    if (options.search) params.set("q",options.search);
+    if (options.focus) params.set("focus",options.focus);
+    if (options.page) params.set("page",String(options.page));
+    if (options.filter) params.set("filter",options.filter);
+    if (options.source) params.set("source",options.source);
+    if (!input && options.previous?.signature) params.set("known",options.previous.signature);
+    const response = await this.httpRequest<import("./TaskPanel.js").TaskData>("/api/task-panel?" + params, input ? {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
-    } : {}, { ms: 12000, code: "task_request_timeout" });
+    } : { signal }, { ms: 12000, code: "task_request_timeout" });
+    if (response.unchanged && options.previous && response.signature===options.previous.signature) {
+      return JSON.stringify(options.previous.synced)===JSON.stringify(response.synced) ? options.previous : {...options.previous,synced:response.synced};
+    }
+    if(!Array.isArray(response.items)) throw new Error("task_response_mismatch");
+    return response;
   }
   private async httpRequest<T = unknown>(route: string, init: RequestInit = {}, bound?: { ms: number; code: string }): Promise<T> {
     if (!this.token || !this.state.route || this.closed) throw new HubHttpError(0, t("连接恢复后即可操作"));

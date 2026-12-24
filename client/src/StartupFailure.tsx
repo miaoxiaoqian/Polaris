@@ -11,7 +11,7 @@ import "./startup-failure.css";
 /** Available before the workspace loads, including failed native startup. */
 export function StartupFailure({ message, attempts }: { message: string; attempts?: StartupAttempt[] }) {
   const [copyStatus, setCopyStatus] = useState("");
-  const diagnostics = JSON.stringify({ app: "TaroBird", version, platform: nativePlatform(),
+  const diagnostics = JSON.stringify({ app: "Polaris", version, platform: nativePlatform(),
     stage: attempts ? "local_controller" : "local_data", ...(attempts ? { attempts } : {}) }, null, 2);
   return <main className="startup-failure"><section className="startup-failure-card" aria-labelledby="startup-failure-title">
     <BrandMark/>

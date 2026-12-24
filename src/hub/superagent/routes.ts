@@ -76,6 +76,14 @@ export async function handleSuperAgentRoute(ctx: SuperAgentRouteContext): Promis
     return true;
   }
 
+  if (head === "conversations" && seg.length === 1) {
+    await ctx.requireOwner();
+    if (method !== "GET") throw new HubError("method_not_allowed",405);
+    const focus = ctx.query.get("focus");
+    await ctx.reply(200,await engine.conversationLinks(ctx.userId,focus ? idFromParam(focus) : undefined));
+    return true;
+  }
+
   if (head === "tasks") {
     await ctx.requireOwner();
     if (seg.length === 1) {
@@ -123,6 +131,10 @@ export async function handleSuperAgentRoute(ctx: SuperAgentRouteContext): Promis
     if (body.expectedVersion !== undefined && !Number.isSafeInteger(body.expectedVersion))
       throw new HubError("invalid_task_version", 400);
     switch (action) {
+      case "accept":
+      case "revise":
+        await ctx.reply(200, { task: await engine.decideDelivery(ctx.userId, taskId, action, body.expectedVersion, body.feedback, ctx.validateInQueue) });
+        return true;
       case "dispatch":
         await ctx.reply(200, await engine.dispatchTask(ctx.userId, taskId, body as DispatchOptions, ctx.validateInQueue));
         return true;

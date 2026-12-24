@@ -46,6 +46,14 @@ try {
  const env = { PATH: windows ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32') : '/usr/bin:/bin', HOME: home, TMPDIR: state,
   ...(windows ? { SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR, USERPROFILE: home, TEMP: state, TMP: state } : {}) };
  const entry = path.join(root, 'dist/src/index.js');
+ for (const file of ['bin/polaris.mjs', 'task-plugin/start.mjs', 'task-plugin/setup.mjs', 'task-plugin/config.mjs', 'task-plugin/host-directory.mjs']) {
+  await access(path.join(root, file));
+ }
+ // Exercise the task launcher from the installed production directory, where
+ // repo-level dev dependencies and a source checkout cannot mask missing files.
+ if (!windows) {
+  await promisify(execFile)(process.execPath, [path.join(root, 'task-plugin/start.mjs'), '--smoke'], { cwd: root, env, timeout: 60000 });
+ }
  // Startup deliberately refuses an uninitialized directory. Exercise the
  // public first-install flow instead of bypassing the identity safety gate.
  await promisify(execFile)(process.execPath, [entry,'init','--state-dir',state,'--name','Package validation','--json'], { cwd:root, env, timeout:15000 });

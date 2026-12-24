@@ -36,7 +36,7 @@ import {
   type RefObject,
   useId,
 } from 'react';
-import { Bot as BotViewIcon, MessageCircle, BarChart3, CalendarClock, Archive as ArchiveIcon, ArrowLeft, ChevronDown, Cpu, Globe, History, LayoutGrid, Settings, Bell, ShieldCheck, Wifi, WifiOff, RefreshCw, MonitorCog, Puzzle, Workflow, Check } from 'lucide-react';
+import { Bot as BotViewIcon, MessageCircle, BarChart3, CalendarClock, ListChecks, Archive as ArchiveIcon, ArrowLeft, ChevronDown, Cpu, Globe, History, LayoutGrid, Settings, Bell, ShieldCheck, Wifi, WifiOff, RefreshCw, MonitorCog, Puzzle, Workflow, Check } from 'lucide-react';
 import type { Conversation } from '../../src/client-protocol/index.js';
 import { Avatar, AvatarProvider, ConversationAvatar } from './Avatar.js';
 import { BotReferences, ReferencePreview } from './BotReferences.js';
@@ -69,7 +69,7 @@ type InboxView = 'chats' | 'byBot' | 'recent' | 'overview';
 type MobileScrollKey = MobileTab | Exclude<InboxView, 'chats'>;
 export type MobileScrollPositions = Record<MobileScrollKey, number> & { messageListConditions?: string };
 export type MobileCreateKind = 'bot' | 'group' | 'direct' | 'schedule';
-export type MobileOpenTarget = 'settings' | 'connection' | 'screen' | 'devices' | 'notifications' | 'files' | 'capabilities' | 'operations' | 'usage' | 'resources' | 'schedules' | 'hosts' | 'archives' | 'plugins';
+export type MobileOpenTarget = 'tasks' | 'settings' | 'connection' | 'screen' | 'devices' | 'notifications' | 'files' | 'capabilities' | 'operations' | 'usage' | 'resources' | 'schedules' | 'hosts' | 'archives' | 'plugins';
 type Locale = ReturnType<typeof useLocale>;
 
 export type MobileHomeProps = {
@@ -451,7 +451,7 @@ const MobileHomeContent = memo(function MobileHome(props: MobileHomeProps & { in
         {tab === 'teamwork' && props.teamwork && <MobileTeamworkList data={workflows} open={props.teamwork.open}/>}
         {tab === 'me' && <>{header}<MePane {...pane} /></>}
       </div>
-      {bulk?.active ? <ConversationBulkActions/> : <TabBar tab={tab} teamwork={props.teamwork && workflows.counts} setTab={(next) => { if (next === 'messages' && tab === 'messages' && (overview || recent)) returnToList(); else setTab(next); }} unread={totalUnread} />}
+      {bulk?.active ? <ConversationBulkActions/> : <TabBar tab={tab} openTasks={() => props.open('tasks')} teamwork={props.teamwork && workflows.counts} setTab={(next) => { if (next === 'messages' && tab === 'messages' && (overview || recent)) returnToList(); else setTab(next); }} unread={totalUnread} />}
       {visible && actionTarget && actionHost && <MobileConversationActions key={`${actionTarget.hostId}\0${actionTarget.conversationId}`} host={actionHost} conversationId={actionTarget.conversationId} returnFocus={actionTrigger} close={() => setActionTarget(undefined)}/>}
     </div></ListAvatarSize.Provider>
   );
@@ -980,6 +980,7 @@ function MePane({ hosts, activeHost, selectHost, open, usageOverviewAvailable = 
   const pluginRegistry = getPluginRegistry(DEVICE_PLUGIN_SCOPE);
   useSyncExternalStore(pluginRegistry.subscribe, pluginRegistry.getSnapshot);
   const phoneSidePlugins = activeHost ? pluginRegistry.enabledContributions('phone', 'side-panel') : [];
+  const placeholderName = (name?: string) => !name || name === '我的主机' || name === 'My host';
   const computerNames = hosts.map((host) => {
     const state = host.connection.state;
     // Shared names identify the computer; older pairings may only have the
@@ -988,9 +989,9 @@ function MePane({ hosts, activeHost, selectHost, open, usageOverviewAvailable = 
     const suffix = ` · ${host.id.slice(4, 12)}`;
     const savedName = host.name.endsWith(suffix) ? host.name.slice(0, -suffix.length) : host.name;
     // A host that has not approved this device is identified by its key, never as a paired computer.
-    if (pairingState(host.connection.identity) && ['我的主机', 'My host'].includes(savedName)) return t('公钥尾号 {0}', (host.connection.identity.hubPublicKey ?? '').slice(-8));
-    return ['我的主机', 'My host'].includes(savedName)
-      ? state.hostProfile?.name ?? state.network?.host.name ?? t('已配对电脑') : savedName;
+    if (!placeholderName(savedName)) return savedName;
+    if (pairingState(host.connection.identity)) return t('公钥尾号 {0}', (host.connection.identity.hubPublicKey ?? '').slice(-8));
+    return [state.hostProfile?.name, state.network?.host.name].find(name => !placeholderName(name)) ?? t('已配对电脑');
   });
   const nameCounts = new Map<string, number>();
   for (const name of computerNames) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
@@ -1443,15 +1444,17 @@ function workflowBadge(counts: WorkflowCounts) {
   if (counts.completed) return { kind: 'completed', content: <Check size={11} strokeWidth={3}/>, label: t('{0} 个工作流已完成', counts.completed) };
 }
 
-function TabBar({ tab, setTab, unread, teamwork }: { tab: MobileTab; setTab: (value: MobileTab) => void; unread: number; teamwork?: WorkflowCounts }) {
+function TabBar({ tab, setTab, openTasks, unread, teamwork }: { tab: MobileTab; openTasks: () => void; setTab: (value: MobileTab) => void; unread: number; teamwork?: WorkflowCounts }) {
   const hint = teamwork && workflowBadge(teamwork);
   const description = useId();
-  const items: Array<{ id: MobileTab; label: string; icon: ReactNode }> = [
+  // Tasks opens its own full-screen workspace. Keep the previous tab for Back.
+  const items: Array<{ id: MobileTab | 'tasks'; label: string; icon: ReactNode }> = [
     { id: 'messages', label: t('消息'), icon: <MessageTabIcon size={22} /> },
+    { id: 'tasks', label: t('任务'), icon: <ListChecks size={22} /> },
     { id: 'bots', label: t('Bot'), icon: <BotIcon size={22} /> },
     { id: 'me', label: t('我的'), icon: <UserIcon size={22} /> },
   ];
-  if (teamwork) items.splice(2, 0, { id: 'teamwork', label: t('工作流'), icon: <Workflow size={22}/> });
+  if (teamwork) items.splice(3, 0, { id: 'teamwork', label: t('工作流'), icon: <Workflow size={22}/> });
   return (
     <nav className="mh-tabbar" data-teamwork={teamwork ? true : undefined} aria-label={t('主导航')}>
       {items.map((item) => {
@@ -1464,7 +1467,7 @@ function TabBar({ tab, setTab, unread, teamwork }: { tab: MobileTab; setTab: (va
             className="mh-tab"
             aria-current={tab === item.id ? 'page' : undefined}
             aria-describedby={workflow ? description : undefined}
-            onClick={() => setTab(item.id)}
+            onClick={() => item.id === 'tasks' ? openTasks() : setTab(item.id)}
           >
             <span className="mh-tab-icon" aria-hidden="true">
               {item.icon}

@@ -64,3 +64,95 @@ test("Feishu Tasks v2: only open summaries from configured tasklist and page", a
   assert.deepEqual(page.items, [{ id: "one", text: "第一项" }]);
   assert.equal(page.pos, "");
 });
+
+test("an HTTP auth failure refreshes the Feishu token without skipping the failed page", async () => {
+  const requests = [];
+  let count = 0;
+  const list = new Feishu(
+    { appId: "cli_demo", secret: "offline", listId: "fixture_list" },
+    async (url, init) => {
+      if (init.method === "POST")
+        return Response.json({ code: 0, tenant_access_token: "fixture-" + ++count });
+      requests.push([new URL(url).searchParams.get("page_token"), init.headers.Authorization]);
+      if (count === 1) return new Response("no access", { status: 401 });
+      return Response.json({
+        code: 0,
+        data: {
+          has_more: false,
+          items: [
+            {
+              guid: "t",
+              summary: "整理会议资料",
+              description: "准备三份",
+              due: { timestamp: "1885550400000", is_all_day: false },
+            },
+            {
+              guid: "d",
+              summary: "月底统计",
+              due: { timestamp: String(new Date(2029, 2, 31).getTime()), is_all_day: true },
+            },
+          ],
+        },
+      });
+    },
+  );
+  await assert.rejects(list.poll("same", signal), /expired/);
+  const data = await list.poll("same", signal);
+  assert.deepEqual(requests, [
+    ["same", "Bearer fixture-1"],
+    ["same", "Bearer fixture-2"],
+  ]);
+  assert.deepEqual(data.items, [
+    { id: "t", text: "整理会议资料", notes: "准备三份", deadline: new Date(1885550400000).toISOString() },
+    { id: "d", text: "月底统计", deadline: "2029-03-31" },
+  ]);
+  for (const [status, message] of [
+    [401, "expired"],
+    [403, "permissions"],
+    [429, "rate_limit"],
+    [503, "request_failed"],
+  ]) {
+    const wx = new Weixin(
+      { user: "u", bot: "b", token: "offline", base: "https://ilinkai.weixin.qq.com" },
+      async () => new Response("offline", { status }),
+    );
+    await assert.rejects(wx.poll("same", signal), new RegExp(message));
+  }
+});
+
+test("Feishu reconfiguration discards older windows and ignores pre-authorization messages", async () => {
+  const since = 1701000000;
+  const config = { appId: "cli_test", secret: "offline", chatId: "oc_test", users: ["ou_1"], since };
+  const msg = {
+    msg_type: "text",
+    chat_id: config.chatId,
+    sender: { id: "ou_1", sender_type: "user" },
+    body: { content: JSON.stringify({ text: "待办：核对文件" }) },
+  };
+  const requests = [];
+  const transport = async (url, init) => {
+    if (init.method === "POST") return Response.json({ code: 0, tenant_access_token: "fixture" });
+    requests.push(new URL(url).searchParams);
+    return Response.json({
+      code: 0,
+      data: {
+        items: [
+          { ...msg, message_id: "om_expired", create_time: String(since * 1000 - 1) },
+          { ...msg, message_id: "om_unknown" },
+          { ...msg, message_id: "om_new", create_time: String(since * 1000) },
+        ],
+        has_more: false,
+      },
+    });
+  };
+  const old = JSON.stringify({ start: since - 86400, end: since + 1, page: "expired" });
+  const page = await new Feishu(config, transport).poll(old, signal);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].get("start_time"), String(since));
+  assert.equal(requests[0].has("page_token"), false);
+  assert.deepEqual(page.items, [{ id: "om_new", text: "核对文件" }]);
+  const fresh = Math.floor(Date.now() / 1000) + 60;
+  const wait = await new Feishu({ ...config, since: fresh }, transport).poll(old, signal);
+  assert.deepEqual(JSON.parse(wait.pos), { start: fresh });
+  assert.equal(requests.length, 1);
+});

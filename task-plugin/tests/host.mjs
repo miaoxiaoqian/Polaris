@@ -30,20 +30,24 @@ export async function host() {
       ip,
     );
     await hub.auth.approve(p.code, "local-owner");
-    const nonce = randomBytes(32).toString("base64url");
-    const c = await hub.auth.challenge("board_qa", deviceId, nonce, ip);
-    const session = await hub.auth.authenticate(
-      "board_qa",
-      sign(null, deviceProof(deviceId, c.nonce, nonce), keys.privateKey).toString("base64"),
-    );
+    const authenticate = async () => {
+      const nonce = randomBytes(32).toString("base64url");
+      const c = await hub.auth.challenge("board_qa", deviceId, nonce, ip);
+      return hub.auth.authenticate(
+        "board_qa",
+        sign(null, deviceProof(deviceId, c.nonce, nonce), keys.privateKey).toString("base64"),
+      );
+    };
+    const session = await authenticate();
+    const renew = async () => Object.assign(session, await authenticate());
     const url = hub.url + "/api/task-panel";
-    const request = (data) =>
-      fetch(url, {
+    const request = (data, params = {}) =>
+      fetch(url + "?" + new URLSearchParams(params), {
         method: data ? "POST" : "GET",
         headers: { authorization: `Bearer ${session.token}`, "content-type": "application/json" },
         body: data ? JSON.stringify(data) : undefined,
       });
-    return { hub, request, url, close, session };
+    return { hub, request, url, close, session, renew, stateDir };
   } catch (e) {
     await close();
     throw e;

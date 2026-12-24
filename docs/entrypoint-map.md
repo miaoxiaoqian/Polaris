@@ -952,6 +952,18 @@ and the existing network/run/delete suites listed in that audit.
   Mini guidance and retained protocol/state compatibility. Regressions:
   `core-bus-transport`, `gateway-bus`, shared command and Markdown tests.
 
+## Polaris tasks and delegation
+
+Start with [product responsibilities](polaris/00-product.md), the
+[implementation map](polaris/01-architecture.md) and the
+[verification guide](polaris/10-testing.md). The sidebar list lives in
+`client/src/TaskPanel.tsx`. SuperAgent delegates through
+`client/src/SuperAgentWorkspace.tsx` and follows the same host record.
+The host owns the inbox, personal fields and read model under
+`src/hub/task-panel/`. Execution, approval and acceptance use
+`src/hub/superagent/`. CLI operations enter through
+`src/host-cli/superagent.ts` and use the same authenticated routes.
+
 ## Main Entrypoints
 
 - macOS and Windows overlay title bars: `client/src/desktop-window-chrome.ts` and its CSS

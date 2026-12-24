@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useId, useRef, useState, type RefObject } from "react";
-import { Copy, Forward, Reply, TextSelect, ListChecks, Trash2 } from "lucide-react";
+import { Copy, CirclePlus, Forward, Reply, TextSelect, ListChecks, Trash2 } from "lucide-react";
 import type { Message } from "../../src/client-protocol/index.js";
 import { messageActionTarget } from "./message-action-target.js";
 import { DesktopMenu } from "./DesktopMenu.js";
@@ -11,12 +11,13 @@ import type { HistoryMessageActions } from "./conversation-history-state.js";
 type Target = { scope: string; id: string; point: { x: number; y: number }; selection?: MessageSelectionCopy };
 /** Delegated desktop actions, keyed to the live message rather than a recycled
  * virtual row. Phone long-press and editable-field menus retain their owners. */
-export function MessageContextMenu({ root, scope, enabled, messages, quoteBlocked, quote, forward, copy, copyMessage, opened, select, remove, deletionAvailable, historyActions }: {
+export function MessageContextMenu({ root, scope, enabled, messages, quoteBlocked, quote, addTask, forward, copy, copyMessage, opened, select, remove, deletionAvailable, historyActions }: {
   root: RefObject<HTMLElement | null>; scope: string; enabled: boolean; messages: Message[]; quoteBlocked: boolean;
   quote: (message: Message) => void; forward: (message: Message, trigger: HTMLElement | null) => void;
   copy: (text: string, html?: string) => void; opened: (message: Message) => void;
   /** Whole-message copy. The App chooses the Markdown source or the readable text by platform. */
   copyMessage: (message: Message) => void;
+  addTask?: (message:Message)=>void;
   select: (message: Message, trigger: HTMLElement | null) => void; remove: (message: Message, trigger: HTMLElement | null) => void; deletionAvailable: boolean;
   historyActions?: (message: Message) => HistoryMessageActions | undefined;
 }) {
@@ -76,6 +77,8 @@ export function MessageContextMenu({ root, scope, enabled, messages, quoteBlocke
     <button type="button" role="menuitem" disabled={!forwardReady} title={!forwardReady ? t("生成完成后可转发") : undefined} onClick={() => { trigger.current?.focus({ preventScroll: true }); forward(message, trigger.current); }}><Forward size={16}/>{t("转发")}</button>
     <button type="button" role="menuitem" onClick={() => { trigger.current?.focus({ preventScroll: true }); copyMessage(message); }}><Copy size={16}/>{t("复制消息")}</button>
     {target.selection && <button type="button" role="menuitem" onClick={() => copyText(target.selection!.text, target.selection!.html)}><TextSelect size={16}/>{t("复制所选文本")}</button>}
+    {addTask && message.status==="complete" && message.blocks.some(b=>b.type==="text" && b.text.trim()) &&
+      <button type="button" role="menuitem" onClick={()=>addTask(message)}><CirclePlus size={16}/>加入待办</button>}
     <HistoryMessageMenu actions={historyActions?.(message)} trigger={() => trigger.current}/>
     <button type="button" role="menuitem" disabled={!deletionAvailable} aria-describedby={!deletionAvailable ? `${id}-deletion-unavailable` : undefined} title={!deletionAvailable ? t("请更新主机后使用消息删除。") : undefined} onClick={() => select(message, trigger.current)}><ListChecks size={16}/>{t("多选消息")}</button>
     <hr/>

@@ -37,12 +37,12 @@ describe("SuperAgent 独立数据库迁移/备份/回滚 CLI 脚本", () => {
     expect(s0.currentVersion).toBe(0);
 
     const m1 = await cli("migrate", "--db", dbFile);
-    expect(m1.applied).toEqual([1, 2]);
+    expect(m1.applied).toEqual([1, 2, 3]);
     const m2 = await cli("migrate", "--db", dbFile);
     expect(m2.applied).toEqual([]); // idempotent
 
     const s1 = await cli("status", "--db", dbFile);
-    expect(s1.currentVersion).toBe(2);
+    expect(s1.currentVersion).toBe(3);
 
     await new Promise<void>((resolve, reject) => {
       const db = new sqlite3.Database(dbFile, e => {
@@ -65,7 +65,7 @@ describe("SuperAgent 独立数据库迁移/备份/回滚 CLI 脚本", () => {
     await expect(run(process.execPath, ["--import", "tsx", "scripts/superagent-db.mjs", "rollback", "--db", dbFile, "--to", "0"], { cwd: process.cwd(), timeout: 30_000 })).rejects.toBeDefined();
 
     const rb = await cli("rollback", "--db", dbFile, "--to", "0", "--backup", backupPath);
-    expect(rb.rolledBack).toEqual([2, 1]);
+    expect(rb.rolledBack).toEqual([3, 2, 1]);
     expect(await queryDb(dbFile, "SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'sa_*'")).toEqual([]);
     expect(await queryDb(dbFile, "SELECT v FROM user_keep")).toEqual([{ v: "keep-me" }]);
     expect(await queryDb(backupPath, "SELECT content FROM sa_memories")).toEqual([{ content: "重要决策内容" }]);

@@ -1,4 +1,4 @@
-import { setListOption, showDisconnectedBots } from './fixtures/mobile.js';
+import { showDisconnectedBots } from './fixtures/mobile.js';
 import { preparePairing } from "./fixtures/pairing-invite.js";
 import { HOST_PROFILE_KEY } from "../../src/hub/host-profile.js";
 import { openMobileSearch } from "./fixtures/mobile.js";
@@ -239,7 +239,8 @@ test('mobile Bot scope isolates identical IDs across hosts and restores the scop
     expect(await back(page)).toBe(false);
     await page.setViewportSize({ width: 1360, height: 900 });
     const active = page.locator('.host-workspace:not([hidden])');
-    await setListOption(page, '按主机分组', true);
+    // Modern desktop groups by Host by default, including after a phone resize.
+    await expect(page.locator('html')).toHaveAttribute('data-desktop-layout', 'modern');
     for (const [host, brand] of [['台式机', 'gemini'], ['笔记本', 'claude']]) {
       await expect(active.getByRole('region', { name: `主机：${host}`, exact: true }).locator('[data-bot-name="alpha"]')).toHaveAttribute('data-model-brand', brand);
     }

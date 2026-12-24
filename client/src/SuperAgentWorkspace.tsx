@@ -8,7 +8,6 @@ import {
   Eye,
   LoaderCircle,
   Orbit,
-  PauseCircle,
   ScrollText,
   Send,
   ShieldAlert,
@@ -17,6 +16,7 @@ import {
   XCircle,
   Zap,
 } from "lucide-react";
+import { useBackAction } from "./back-navigation.js";
 import { agentSignal } from "./agent-state.js";
 import { Avatar } from "./Avatar.js";
 import { BotReferences } from "./BotReferences.js";
@@ -39,14 +39,17 @@ import {
   removeSuperAgentTicket,
   setSuperAgentMode,
   useSuperAgentState,
+  hasTaskOwner,
+  ownerSnapshot,
   type SuperAgentHostSource,
   type SuperAgentMode,
   type SuperAgentRisk,
   type SuperAgentTicket,
 } from "./superagent-store.js";
 import { assessRisk } from "../../src/superagent/risk.js";
+import { DispatcherShortcut, RecentStatus, matchesHost, useTaskLinks } from "./TaskLinks.js";
 import { ProjectNotes } from "./PolarisContext.js";
-import { PolarisTasks, useProfiles } from "./PolarisTasks.js";
+import { type TaskFocus, type InboxGoal, useProfiles } from "./PolarisTasks.js";
 import "./superagent-workspace.css";
 
 type QueueTab = "attention" | "running" | "all" | "audit";
@@ -66,6 +69,7 @@ type WorkerEntry = {
   sortAt: number;
   archived: boolean;
   ticket?: SuperAgentTicket;
+  focus?:TaskFocus;
 };
 
 type TicketEntry = {
@@ -75,8 +79,6 @@ type TicketEntry = {
 };
 
 type QueueEntry = TicketEntry | WorkerEntry;
-
-const WORKER_TITLE_RE = /^(?:SuperAgent|调度)\s*[·:：]/i;
 
 const RISK_LABEL: Record<SuperAgentRisk, string> = {
   low: "低风险",
@@ -95,8 +97,6 @@ const WORKER_STATUS_LABEL: Record<WorkerEntry["status"], string> = {
 };
 
 function shortHostName(name: string): string {
-  if (/macbook/i.test(name)) return "MacBook";
-  if (/mini/i.test(name)) return "Mac mini";
   return name.replace(/\.local$/i, "");
 }
 
@@ -113,12 +113,16 @@ function workerPriority(status: WorkerEntry["status"]): number {
 
 export function SuperAgentWorkspace({
   hosts,
+  inbox: requested, clearInbox, openTask,
   active,
   close,
   sidebarToggle,
   openConversation,
 }: {
   hosts: SuperAgentHostSource[];
+  inbox?: InboxGoal;
+  clearInbox: () => void;
+  openTask: (target?: TaskFocus) => void;
   active: boolean;
   close: () => void;
   sidebarToggle?: ReactNode;
@@ -126,19 +130,23 @@ export function SuperAgentWorkspace({
 }) {
   const locale = useLocale();
   useLocalDay();
-  const sa = useSuperAgentState();
+  const local = useSuperAgentState();
+  const sa = useMemo(() => ownerSnapshot(local, hosts), [local, hosts]);
+  const inbox = requested && hasTaskOwner(hosts, requested.hostId, requested) ? requested : undefined;
   const deleted = useDeletedConversations();
 
   const catalog = useProfiles(hosts, active);
-  const [dashboard, showDashboard] = useState(true);
-  const [focus, setFocus] = useState<{ hostId: string; taskId: string }>();
+
   const [expanded,setExpanded] = useState(false);
   const [project,setProject] = useState<{hostId:string;id:string}>();
   const [decompose, setDecompose] = useState(false);
   const [review, setReview] = useState(false);
   const inFlight = useRef(false);
   const [tab, setTab] = useState<QueueTab>("attention");
-  const [prompt, setPrompt] = useState("");
+  const [draft, setPrompt] = useState("");
+  const [criteria,setCriteria]=useState("");
+  const requirements = inbox ? inbox.criteria : criteria;
+  const prompt = inbox?.text ?? draft;
   const [overrideTarget, setOverrideTarget] = useState(""); // `${hostId}::${botId}`
   const [botFilter, setBotFilter] = useState(""); // `${hostId}::${botId}`
   const [selectedKey, setSelectedKey] = useState<string>();
@@ -175,23 +183,46 @@ export function SuperAgentWorkspace({
     return { hostId, botId };
   }, [overrideTarget]);
 
-  const previewDecision = useMemo(() => prompt.trim() && catalog
-    ? analyzeSuperAgentTask(prompt, catalog.profiles, resolvedOverride) : undefined,
-    [prompt, catalog, resolvedOverride]);
+  const inboxHost = inbox && hosts.find(h => h.id === inbox.hostId);
+  const [assignment,setAssignment]=useState<{id:string;botId?:string;review?:boolean;split?:boolean}>();
+  const scopeKey=JSON.stringify([inbox?.hub,inbox?.owner,inbox?.taskId]);
+  const assigned=assignment?.id===scopeKey?assignment:undefined;
+  const target=useMemo(()=>inbox ? assigned?.botId?{hostId:inbox.hostId,botId:assigned.botId}:undefined:resolvedOverride,
+    [inbox,assigned?.botId,resolvedOverride]);
+  const scopedHostId = inbox?.hostId ?? project?.hostId;
+  const previewDecision = useMemo(() => {
+    if (!prompt.trim() || !catalog || (inbox && !inboxHost)) return undefined;
+    const profiles = scopedHostId ? catalog.profiles.filter(p => p.hostId === scopedHostId) : catalog.profiles;
+    return analyzeSuperAgentTask(requirements?.trim() ? prompt+"\n\n【验收要求】\n"+requirements.trim() : prompt, profiles, target);
+  }, [prompt, requirements, catalog, target, scopedHostId, inbox, inboxHost]);
 
-  const selectedHost = hosts.find(h=>h.id===(resolvedOverride?.hostId ?? previewDecision?.targetHostId)) ??
+  const unavailableReason = (() => {
+    if (!prompt.trim() || previewDecision) return "";
+    if (!catalog) return "正在检查可用的 Agent…";
+    const inScope = hosts.filter(h => !scopedHostId || h.id === scopedHostId);
+    if (!inScope.some(writableHost)) return "请先用所有者账号连接可写主机。";
+    if (inScope.some(h => catalog.unavailable.includes(h.name))) return "暂时无法读取 Agent 能力，请检查主机连接。";
+    if (!hostOptions.some(o => o.online && (!scopedHostId || o.host.id === scopedHostId)))
+      return inbox ? "原主机暂无在线 Agent。待办已保留，稍后可以再分配。" : "暂无在线 Agent，请先启动一个执行者。";
+    if (target) return "所选 Agent 当前无法执行这项任务，请更换目标。";
+    return "没有匹配的 Agent。请检查 @名称、所需工具或执行权限。";
+  })();
+
+  const selectedHost = inboxHost ?? hosts.find(h=>h.id===(target?.hostId ?? project?.hostId ?? previewDecision?.targetHostId)) ??
     (hosts.length===1 ? hosts[0] : undefined);
+  const lastSubmission = sa.tickets.find(t=>t.taskId && hosts.some(h=>matchesHost(h,t)));
+  const links = useTaskLinks(hosts,active,lastSubmission);
   const ticketsByConvKey = useMemo(() => {
     const map = new Map<string, SuperAgentTicket>();
     for (const ticket of sa.tickets) {
-      if (ticket.hostId && ticket.conversationId) {
+      if (ticket.hostId && ticket.conversationId && hosts.some(h=>matchesHost(h,ticket))) {
         map.set(`${ticket.hostId}:${ticket.conversationId}`, ticket);
       }
     }
     return map;
-  }, [sa.tickets]);
+  }, [sa.tickets,hosts]);
 
-  // Build unified cross-host worker list (all active conversations with attention/working/failed OR SuperAgent/调度 sessions)
+  // Conversation names are editable, so never use them for task identity.
   const workerEntries = useMemo<WorkerEntry[]>(() => {
     const entries: WorkerEntry[] = [];
     for (const host of hosts) {
@@ -206,13 +237,12 @@ export function SuperAgentWorkspace({
         const sig = agentSignal([act]);
         const attentionCount = Object.keys(act?.attention ?? {}).length;
         const unreadCount = Object.keys(act?.unread ?? {}).length;
-        const isManagedWorker = !!ticket || !!conv.ticket || WORKER_TITLE_RE.test(conv.title.trim());
-        const needsAttention = attentionCount > 0 || sig.state === "ask" || sig.state === "failed";
-        const isWorking = sig.state === "working";
-        if (!isManagedWorker && !needsAttention && !isWorking) continue;
-
         const botId = conv.botIds[0] ?? ticket?.botId ?? "";
         const bot = bots.get(botId);
+        const taskId=links?.byHost.get(host.id)?.get(conv.id) ?? ticket?.taskId;
+        if(!taskId && !conv.ticket && !(bot?.role==="dispatcher" && conv.type==="direct")) continue;
+        const focus=taskId && writableHost(host) ? {hostId:host.id,hub:host.connection.identity.hubPublicKey!,
+          owner:host.connection.state.user!.id,taskId}:undefined;
         const botName = bot?.name ?? ticket?.botName ?? "Agent";
 
         let status: WorkerEntry["status"] = "done";
@@ -236,13 +266,13 @@ export function SuperAgentWorkspace({
           preview: conversationActivityPreview(act) || (conv.archived ? "已归档会话" : "等待或已就绪"),
           sortAt: conversationSortAt(act, conv.createdAt),
           archived: !!conv.archived,
-          ticket,
+          ticket,focus,
         });
       }
     }
     entries.sort((a, b) => workerPriority(b.status) - workerPriority(a.status) || b.sortAt - a.sortAt);
     return entries;
-  }, [hosts, deleted, ticketsByConvKey]);
+  }, [hosts, deleted, ticketsByConvKey,links]);
 
   const observingTickets = useMemo<TicketEntry[]>(() =>
     sa.tickets
@@ -303,12 +333,9 @@ export function SuperAgentWorkspace({
   }, [baseTabItems, botFilter]);
 
   const selectedEntry = useMemo<QueueEntry | undefined>(() => {
-    if (selectedKey) {
-      const exact = [...attentionItems, ...runningItems, ...allItems].find(item => item.key === selectedKey);
-      if (exact) return exact;
-    }
-    return filteredItems[0];
-  }, [selectedKey, attentionItems, runningItems, allItems, filteredItems]);
+    if (!active || tab === "audit") return undefined;
+    return filteredItems.find(item => item.key === selectedKey) ?? filteredItems[0];
+  }, [selectedKey, active, tab, filteredItems]);
 
   const sendTicket = async (ticket: SuperAgentTicket, autoStart: boolean, override?: { hostId: string; botId: string }) => {
     if (inFlight.current) return;
@@ -317,70 +344,92 @@ export function SuperAgentWorkspace({
     setActionError("");
     try {
       const result = await submitTicket(ticket, hosts, autoStart, override);
-      setFocus({hostId: result.hostId, taskId: result.task.id});
-      setActionError(result.reason ?? "");
-      showDashboard(true);
+      if (ticket.inbox && ticket.inbox.taskId===inbox?.taskId) {clearInbox();setAssignment(undefined);}
+      setActionError("");
+      openTask({hostId: result.hostId, taskId: result.task.id, owner: result.owner, hub: result.hub});
     } catch (e) {
-      setActionError((e instanceof Error ? e.message : "主机未确认") + "。请从原工单重试，勿重复新建。");
+      const changed = ticket.inbox && e instanceof Error && ["task_not_queued", "task_request_conflict"].includes(e.message);
+      setActionError(changed
+        ? "原待办已变化。请关闭本地草稿，返回任务核对最新内容。"
+        : (e instanceof Error ? e.message : "主机未确认") + "。请从下方草稿重试。");
       setTab("attention");
       setSelectedKey("ticket:" + ticket.id);
-      showDashboard(false);
+      setBotFilter("");
     } finally {
       inFlight.current = false;
       setSubmitting(false);
     }
   };
 
-  const handleSubmit = async (forceDispatch = false) => {
+  const handleSubmit = async (saveDraft = false) => {
     if (inFlight.current || !prompt.trim()) return;
-    if (!previewDecision) {
-      setActionError("没有匹配的可执行目标。请确认主机在线、名称唯一且具有所有者权限，或手动选择目标。");
-      return;
-    }
+    if (!previewDecision) return;
     try {
-      if (project && previewDecision.targetHostId !== project.hostId) {
+      const retry=inbox && sa.tickets.find(t=>t.state==="observing" && t.inbox?.taskId===inbox.taskId &&
+        t.inbox.hub===inbox.hub && t.inbox.owner===inbox.owner);
+      if(retry) {
+        setActionError("这条待办已有草稿。请在下方核对原请求，或关闭草稿后重新分配。");
+        setBotFilter("");setTab("attention");setSelectedKey("ticket:"+retry.id);
+        return;
+      }
+      if (!inbox && project && previewDecision.targetHostId !== project.hostId) {
         setActionError("推荐目标与项目不在同一主机。请选择项目主机，或在任务选项中取消项目。");
         return;
       }
       const ticket = createSuperAgentTicket(prompt, previewDecision, "observing", sa.mode,
-        {decompose, independentReview: review || undefined,projectId:project?.id});
-      setPrompt("");
+        inbox ? { inbox: { taskId: inbox.taskId, hub: inbox.hub, owner: inbox.owner },
+          decompose:assigned?.split,independentReview:assigned?.review||undefined,acceptanceCriteria:inbox.criteria }
+          : {acceptanceCriteria: criteria.trim(),decompose, independentReview: review || undefined,projectId:project?.id});
+      if (!inbox) { setPrompt("");setCriteria(""); }
       setExpanded(false);
       setSelectedKey("ticket:" + ticket.id);
       setTab("attention");
       setActionError("");
-      if (sa.mode === "off") showDashboard(false);
-      else await sendTicket(ticket, forceDispatch || sa.mode === "auto");
-    } catch (e) { setActionError(e instanceof Error ? e.message : "工单保存失败"); }
+      setBotFilter("");
+      if (!saveDraft && (inbox || sa.mode !== "off")) await sendTicket(ticket, !inbox && sa.mode === "auto");
+    } catch (e) { setActionError(e instanceof Error ? e.message : "草稿保存失败"); }
   };
 
   const modeButtons: Array<{ mode: SuperAgentMode; label: string; desc: string; icon: typeof Eye }> = [
-    { mode: "observe", label: "观察模式", desc: "先评估路由与风险，等你批准再执行", icon: Eye },
+    { mode: "observe", label: "手动确认", desc: "提交后在任务中确认派发", icon: Eye },
     { mode: "auto", label: "自动托管", desc: "按主机策略派发，高风险任务等待审批", icon: Zap },
-    { mode: "off", label: "暂停", desc: "仅收录工单，不自动派发", icon: PauseCircle },
+
   ];
+
+  const header = useRef<HTMLElement>(null);
+  const goBack = () => {
+    if (submitting) return;
+    if (!inbox) { close(); return; }
+    const { hostId, hub, owner, taskId } = inbox;
+    clearInbox();
+    openTask({ hostId, hub, owner, taskId });
+  };
+  useBackAction(header, () => {
+    if (!active) return false;
+    goBack();
+  });
 
   const attentionCount = attentionItems.length;
   const runningCount = runningItems.length;
 
   return (
-    <div className="sa-shell" data-active={active || undefined}>
-      <header className="sa-header">
+    <div className="sa-shell" data-active={active || undefined} data-simple={!selectedEntry && tab!=="audit" && !botFilter && !filteredItems.length}>
+      <header ref={header} className="sa-header">
         <div className="sa-header-left">
           {sidebarToggle}
-          <button type="button" className="icon-button" aria-label="返回聊天" title="返回聊天 (⌘1)" onClick={close}>
+          <button type="button" className="icon-button" aria-label={inbox ? "返回原任务" : "返回聊天"} title={inbox ? "返回原任务" : "返回聊天 (⌘1)"} disabled={submitting} onClick={goBack}>
             <ArrowLeft size={18}/>
           </button>
           <div className="sa-brand">
             <span className="sa-brand-mark" aria-hidden="true"><Orbit size={16} strokeWidth={1.9}/></span>
             <div>
               <h1>SuperAgent 中枢</h1>
-              <p>Polaris · 跨主机任务与会话</p>
+              <p>目标分配与执行跟进</p>
             </div>
           </div>
         </div>
 
-        <div className="sa-mode-switch" role="radiogroup" aria-label="运行模式">
+        {!inbox && <div className="sa-mode-switch" role="radiogroup" aria-label="运行模式">
           {modeButtons.map(item => {
             const Icon = item.icon;
             const selected = sa.mode === item.mode;
@@ -399,7 +448,7 @@ export function SuperAgentWorkspace({
               </button>
             );
           })}
-        </div>
+        </div>}
 
         <div className="sa-header-stats">
           {attentionCount > 0 && <span className="sa-stat-pill is-attention">{attentionCount} 项需处理</span>}
@@ -409,11 +458,19 @@ export function SuperAgentWorkspace({
       </header>
 
       <section className="sa-intake" aria-label="派发新目标">
+        <div className="sa-intro">
+          <h2>{inbox?"分配这条待办":"想交给中枢做什么？"}</h2>
+          {!inbox && <DispatcherShortcut hosts={hosts} open={openConversation} fail={setActionError}/>}
+        </div>
+        {inbox && <div className="pol-tools"><strong>{inbox.source} · {inboxHost?.name || "原主机暂不可用"}</strong>
+          {requirements && <span>验收要求 · {requirements}</span>}
+        </div>}
         <div className="sa-intake-row">
           <textarea
             className="sa-intake-input"
             rows={2}
-            placeholder="想让智能体完成什么？"
+            placeholder="描述目标，例如整理本周反馈并列出优先修复的三个问题" aria-label="委托目标"
+            readOnly={!!inbox}
             value={prompt}
             disabled={submitting}
             onChange={event => setPrompt(event.target.value)}
@@ -425,85 +482,63 @@ export function SuperAgentWorkspace({
             }}
           />
           <div className="sa-intake-controls">
-            <select
+            {inbox ? <select className="sa-target-select" aria-label="收件执行目标" disabled={submitting}
+                value={assigned?.botId??""} onChange={e=>setAssignment({...assigned,id:scopeKey,botId:e.target.value})}>
+                <option value="">由中枢推荐</option>
+                {hostOptions.filter(opt=>opt.host.id===inbox.hostId).map(opt=>
+                  <option key={opt.value} value={opt.botId} disabled={!opt.online}>{opt.botName}{opt.online?"":" · 离线"}</option>)}
+              </select> : <select
               className="sa-target-select"
               aria-label="指定执行目标"
               value={overrideTarget}
               onChange={event => setOverrideTarget(event.target.value)}
             >
-              <option value="">跟随智能路由</option>
+              <option value="">由中枢推荐</option>
               {hostOptions.map(opt => (
                 <option key={opt.value} value={opt.value} disabled={!opt.online}>
                   {opt.botName} · {shortHostName(opt.host.name)}{opt.online ? "" : " (离线)"}
                 </option>
               ))}
-            </select>
+            </select>}
             <div className="sa-intake-actions">
-              {sa.mode === "observe" && (
-                <>
-                  <button
-                    type="button"
-                    className="primary sa-btn"
-                    disabled={!prompt.trim() || submitting}
-                    onClick={() => void handleSubmit(false)}
-                  >
-                    <Eye size={14} aria-hidden="true"/>提交待审
-                  </button>
-                  <button
-                    type="button"
-                    className="sa-btn"
-                    disabled={!prompt.trim() || submitting}
-                    onClick={() => void handleSubmit(true)}
-                  >
-                    <Zap size={14} aria-hidden="true"/>请求派发
-                  </button>
-                </>
-              )}
-              {sa.mode === "auto" && (
-                <button
-                  type="button"
-                  className="primary sa-btn"
-                  disabled={!prompt.trim() || submitting}
-                  onClick={() => void handleSubmit(false)}
-                >
-                  {submitting ? <LoaderCircle size={14} className="spin" aria-hidden="true"/> : <Zap size={14} aria-hidden="true"/>}
-                  自动派发执行
-                </button>
-              )}
-              {sa.mode === "off" && (
-                <button
-                  type="button"
-                  className="primary sa-btn"
-                  disabled={!prompt.trim() || submitting}
-                  onClick={() => void handleSubmit(false)}
-                >
-                  暂存工单
-                </button>
-              )}
+              <button type="button" className="primary sa-btn"
+                disabled={!previewDecision || submitting} onClick={() => void handleSubmit(false)}>
+                {submitting ? <LoaderCircle size={14} className="spin" aria-hidden="true"/> : <Send size={14} aria-hidden="true"/>}
+                {inbox ? "确认分配" : sa.mode==="off" ? "仅存草稿" :
+                  (previewDecision?.risk==="high" || previewDecision?.risk==="critical") ? "提交审批" : sa.mode==="auto" ? "自动派发" : "提交到任务"}
+              </button>
+              {!inbox && sa.mode !== "off" && <button type="button" className="sa-btn"
+                disabled={!previewDecision || submitting} onClick={() => void handleSubmit(true)}>存草稿</button>}
             </div>
           </div>
         </div>
+        {unavailableReason && <p className="sa-route-status" role="status">{unavailableReason}</p>}
         <div className="pol-tools">
-          <button type="button" className="sa-btn" aria-pressed={dashboard} onClick={()=>showDashboard(true)}>主机任务</button>
-          <button type="button" className="sa-btn" aria-pressed={!dashboard} onClick={()=>showDashboard(false)}>会话与草稿 · {attentionCount}</button>
-          <details open={expanded} onToggle={e=>setExpanded(e.currentTarget.open)} className="pol-options"><summary>任务选项{project ? " · 项目" : ""}{review ? " · 复核" : ""}{decompose ? " · 拆解" : ""}</summary>
+          {inbox ? <details className="pol-options" key={scopeKey}><summary>任务选项{assigned?.review?" · 复核":""}{assigned?.split?" · 拆解":""}</summary>
+            <label><input type="checkbox" checked={!!assigned?.review}
+              onChange={e=>setAssignment({...assigned,id:scopeKey,review:e.target.checked})}/> 独立复核</label>
+            <label><input type="checkbox" checked={!!assigned?.split}
+              onChange={e=>setAssignment({...assigned,id:scopeKey,split:e.target.checked})}/> 拆解任务</label>
+            {assigned?.split && <small>在原主机为各步骤选择执行者</small>}
+          </details> : <details open={expanded} onToggle={e=>setExpanded(e.currentTarget.open)} className="pol-options"><summary>任务选项{project ? " · 项目" : ""}{review ? " · 复核" : ""}{decompose ? " · 拆解" : ""}</summary>
+          <textarea className="sa-intake-input" rows={2} maxLength={2000} aria-label="验收要求" placeholder="验收要求（选填）" value={criteria} onChange={e=>setCriteria(e.target.value)}/>
           <label><input type="checkbox" checked={review} onChange={e=>setReview(e.target.checked)}/> 独立复核</label>
           <label><input type="checkbox" checked={decompose} onChange={e=>setDecompose(e.target.checked)}/> 拆解任务</label>
-          {decompose && <small>子任务在所选主机分别路由</small>}
+          {decompose && <small>在当前主机为各步骤选择执行者</small>}
           {expanded && selectedHost && writableHost(selectedHost) && <ProjectNotes key={selectedHost.id}
             host={selectedHost} projectId={selectedHost.id===project?.hostId ? project.id : ""}
             choose={id=>setProject(id ? {id,hostId:selectedHost.id} : undefined)}
             insert={text=>setPrompt(p=>[p,"项目记录（仅参考）："+text].filter(Boolean).join("\n"))}/>}
           {project && selectedHost?.id!==project.hostId && <button type="button" className="sa-btn" onClick={()=>setProject(undefined)}>取消项目关联</button>}
-          </details>
-          {!!catalog?.unavailable.length && <small>无法读取能力 · {catalog.unavailable.join("、")}</small>}
+          </details>}
+          {!unavailableReason && !!catalog?.unavailable.length && <small>无法读取能力 · {catalog.unavailable.join("、")}</small>}
         </div>
         {previewDecision && (
           <div className="sa-route-preview">
             <Sparkles size={13} className="sa-route-icon" aria-hidden="true"/>
-            <span>推荐：</span>
-            <strong>{resolvedOverride ? (hostOptions.find(o => o.value === overrideTarget)?.botName ?? previewDecision.targetBotName) : previewDecision.targetBotName}</strong>
-            <span className="sa-host-chip">{shortHostName(resolvedOverride ? (hostOptions.find(o => o.value === overrideTarget)?.host.name ?? previewDecision.targetHostName) : previewDecision.targetHostName)}</span>
+            <span>{target ? "指定执行" : "规则推荐"}</span>
+            <strong>{previewDecision.targetBotName}</strong>
+            <span className="sa-host-chip">{previewDecision.targetHostName}</span>
             <span className={`sa-risk-pill is-${previewDecision.risk}`}>{RISK_LABEL[previewDecision.risk]}</span>
             {previewDecision.reviewRecommended && <span className="sa-review-pill">建议附带复核</span>}
             <details><summary>推荐理由</summary>{previewDecision.reason}</details>
@@ -512,9 +547,16 @@ export function SuperAgentWorkspace({
         {actionError && <p className="sa-inline-error" role="alert">{actionError}</p>}
       </section>
 
-      {dashboard ? (active && <PolarisTasks hosts={hosts} focus={focus} open={openConversation}/>) : <>
-      {fleet.length > 0 && (
-        <section className="sa-fleet" aria-label="跨机 Worker 节点">
+      {lastSubmission && <div className="sa-recent">
+        <span>最近委托</span><strong>{lastSubmission.title}</strong>
+        <RecentStatus current={links?.current}/>
+        <button type="button" className="sa-btn" onClick={() => openTask({
+          hostId: lastSubmission.submission!.hostId, hub: lastSubmission.submission!.hub,
+          owner: lastSubmission.submission!.owner, taskId: lastSubmission.taskId!,
+        })}>查看任务</button>
+      </div>}
+      {workerEntries.length>0 && fleet.length > 1 && (
+        <section className="sa-fleet" aria-label="可用执行者">
           {fleet.map(node => {
             const filtered = botFilter === node.value;
             return (
@@ -538,7 +580,7 @@ export function SuperAgentWorkspace({
 
       <div className="sa-split">
         <aside className="sa-queue">
-          <nav className="sa-tabs" aria-label="工单筛选">
+          <nav className="sa-tabs" aria-label="调度筛选">
             <button type="button" className={tab === "attention" ? "is-active" : undefined} onClick={() => setTab("attention")}>
               需我处理 {attentionCount > 0 && <span className="sa-tab-count is-warn">{attentionCount}</span>}
             </button>
@@ -546,22 +588,22 @@ export function SuperAgentWorkspace({
               执行中 {runningCount > 0 && <span className="sa-tab-count">{runningCount}</span>}
             </button>
             <button type="button" className={tab === "all" ? "is-active" : undefined} onClick={() => setTab("all")}>
-              全部工单
+              相关会话
             </button>
             <button type="button" className={tab === "audit" ? "is-active" : undefined} onClick={() => setTab("audit")}>
-              决策日志
+              调度记录
             </button>
           </nav>
 
           <div className="sa-queue-list">
             {tab === "audit" ? (
               sa.audit.length === 0 ? (
-                <p className="sa-queue-empty">暂无决策记录。切换模式、收录工单或批准派发后会在此留痕。</p>
+                <p className="sa-queue-empty">暂无调度记录。</p>
               ) : (
                 <>
                   <div className="sa-audit-toolbar">
                     <span>共 {sa.audit.length} 条记录</span>
-                    <button type="button" className="sa-audit-clear" onClick={clearSuperAgentAudit}>
+                    <button type="button" className="sa-audit-clear" onClick={() => clearSuperAgentAudit(sa.audit)}>
                       <Trash2 size={12} aria-hidden="true"/>清空
                     </button>
                   </div>
@@ -579,12 +621,12 @@ export function SuperAgentWorkspace({
             ) : filteredItems.length === 0 ? (
               <p className="sa-queue-empty">
                 {botFilter
-                  ? "该节点在此分类下暂无任务，点击上方节点可取消筛选。"
+                  ? "该执行者在当前分类下暂无会话。"
                   : tab === "attention"
                     ? "当前没有需要你介入的事项。"
                     : tab === "running"
                       ? "目前没有执行中的 Worker。"
-                      : "暂无工单或调度会话，在上方输入目标即可创建。"}
+                      : "暂无草稿或调度会话，在上方输入目标即可创建。"}
               </p>
             ) : (
               filteredItems.map(item => {
@@ -605,7 +647,7 @@ export function SuperAgentWorkspace({
                           <span className="sa-host-chip">{shortHostName(tkt.decision.targetHostName)}</span>
                         </div>
                         <span className={`sa-badge is-${tkt.state}`}>
-                          {tkt.state === "observing" ? "待批准" : tkt.state === "dismissed" ? "已关闭" : "已派发"}
+                          {tkt.state === "observing" ? "待提交" : tkt.state === "dismissed" ? "已关闭" : "已派发"}
                         </span>
                       </div>
                       <div className="sa-row-title">{tkt.title}</div>
@@ -643,31 +685,30 @@ export function SuperAgentWorkspace({
           </div>
         </aside>
 
-        <section className="sa-inspector" aria-label="工单与执行详情">
+        <section className="sa-inspector" aria-label="草稿与执行详情">
           {!selectedEntry ? (
             <div className="sa-empty-detail">
               <Orbit size={32} strokeWidth={1.5} aria-hidden="true"/>
-              <h2>一切井然有序</h2>
-              <p>所有 Worker 均在静默运行或待命中。只有需要批准、回答问题或出现异常时才会出现在「需我处理」队列。</p>
+              <h2>{tab === "audit" ? "调度记录" : "暂无待处理的委托"}</h2>
+              <p>在上方提出目标，中枢会推荐执行者。到侧栏「任务」审批和查看结果。</p>
             </div>
           ) : selectedEntry.kind === "ticket" ? (
             <TicketInspector
               ticket={selectedEntry.ticket}
               hostOptions={hostOptions}
               busy={submitting}
-              onApprove={override => void sendTicket(selectedEntry.ticket, true, override)}
-              onDismiss={() => dismissSuperAgentTicket(selectedEntry.ticket)}
+              onApprove={override => void sendTicket(selectedEntry.ticket, false, override)}
+              onDismiss={() => { dismissSuperAgentTicket(selectedEntry.ticket); setActionError(""); }}
               onRemove={() => { removeSuperAgentTicket(selectedEntry.ticket.id); setSelectedKey(undefined); }}
             />
           ) : (
             <WorkerInspector
-              worker={selectedEntry}
+              key={selectedEntry.key} worker={selectedEntry} openTask={openTask}
               openConversation={openConversation}
             />
           )}
         </section>
       </div>
-      </>}
     </div>
   );
 }
@@ -703,7 +744,7 @@ function TicketInspector({
         <div>
           <div className="sa-detail-badges">
             <span className={`sa-badge is-${ticket.state}`}>
-              {ticket.state === "observing" ? "观察待批准" : ticket.state === "dismissed" ? "已关闭" : "已派发"}
+              {ticket.state === "observing" ? "本地草稿" : ticket.state === "dismissed" ? "已关闭" : "已派发"}
             </span>
             <span className={`sa-risk-pill is-${ticket.decision.risk}`}>{RISK_LABEL[ticket.decision.risk]}</span>
             {ticket.decision.reviewRecommended && <span className="sa-review-pill">建议复核</span>}
@@ -721,17 +762,18 @@ function TicketInspector({
         <div className="sa-card">
           <h3>任务内容</h3>
           <pre className="sa-prompt-block">{ticket.prompt}</pre>
+          {ticket.acceptanceCriteria && <p>验收要求 · {ticket.acceptanceCriteria}</p>}
         </div>
 
         <div className="sa-card">
-          <h3><ShieldAlert size={14} aria-hidden="true"/>路由与风险评估</h3>
+          <h3><ShieldAlert size={14} aria-hidden="true"/>执行者与风险</h3>
           <p className="sa-card-reason">{ticket.decision.reason}</p>
           <div className="sa-target-edit">
-            <label htmlFor={`sa-edit-${ticket.id}`}>执行节点：</label>
+            <label htmlFor={`sa-edit-${ticket.id}`}>执行者</label>
             <select
               id={`sa-edit-${ticket.id}`}
               value={target}
-              disabled={busy || !!ticket.submission || ticket.state !== "observing"}
+              disabled={busy || !!ticket.submission || !!ticket.inbox || ticket.state !== "observing"}
               onChange={event => setTarget(event.target.value)}
             >
               {hostOptions.map(opt => (
@@ -752,7 +794,7 @@ function TicketInspector({
           <div className="sa-ticket-actions">
             <button type="button" className="primary sa-btn" disabled={busy} onClick={() => onApprove(override)}>
               {busy ? <LoaderCircle size={14} className="spin" aria-hidden="true"/> : <CheckCircle2 size={15} aria-hidden="true"/>}
-              {ticket.submission ? "核对原请求 / 重试" : "提交至主机派发"}
+              {ticket.submission ? "核对原请求 / 重试" : "提交到任务"}
             </button>
             <button type="button" className="sa-btn" disabled={busy} onClick={onDismiss} title="只关闭本地草稿，不会取消主机已收到的任务">
               <XCircle size={15} aria-hidden="true"/>关闭本地草稿
@@ -765,10 +807,11 @@ function TicketInspector({
 }
 
 function WorkerInspector({
-  worker,
+  worker, openTask,
   openConversation,
 }: {
   worker: WorkerEntry;
+  openTask:(focus:TaskFocus)=>void;
   openConversation: (hostId: string, conversationId: string) => void;
 }) {
   const locale = useLocale();
@@ -862,6 +905,7 @@ function WorkerInspector({
             <p title={worker.title}>{worker.title} · {ready ? `${messages.length} 条消息` : "加载中…"}</p>
           </div>
         </div>
+        {worker.focus && <button type="button" className="sa-btn" onClick={()=>openTask(worker.focus!)}>关联任务</button>}
         <button
           type="button"
           className="sa-btn"

@@ -22,6 +22,7 @@ const hub = await HubServer.start({
 });
 let browser, page, adapter, second;
 try {
+  await hub.profile.update({ name: "Polaris Lab", revision: (await hub.profile.read()).revision });
   await hub.store.db.serial(() =>
     hub.store.db.run(
       "INSERT INTO bots(id,name,secret_hash,engine,online) VALUES('agent_qa','自动调度','unused','custom-acp',1)",
@@ -77,18 +78,19 @@ try {
   if (second) {
     const hosts = panel.getByLabel("任务主机");
     assert.equal(await hosts.locator("option").count(), 2);
-    await panel.getByText("还没有任务", { exact: true }).waitFor();
+    await panel.getByText("还没有待办", { exact: true }).waitFor();
+    await hosts.selectOption({ label: "Polaris Lab" });
     const initial = await hosts.inputValue();
     const other = (await hosts.locator("option").evaluateAll((os) => os.map((o) => o.value))).find(
       (v) => v !== initial,
     );
     await hosts.selectOption(other);
-    await panel.getByText("还没有任务", { exact: true }).waitFor();
+    await panel.getByText("还没有待办", { exact: true }).waitFor();
     await button("新建任务").click();
     const editor = panel.getByLabel("任务内容");
     await editor.fill("备用主机专用任务");
     await hosts.selectOption(initial);
-    await panel.getByText("还没有任务", { exact: true }).waitFor();
+    await panel.getByText("还没有待办", { exact: true }).waitFor();
     assert.equal(await editor.count(),0);
     await button("新建任务").click();
     assert.equal(await editor.inputValue(), '');
@@ -97,7 +99,7 @@ try {
     await hosts.selectOption(other);
     assert.equal(await editor.count(),1,'switching back restores the open draft');
     assert.equal(await editor.inputValue(),'备用主机专用任务');
-    await button("加入面板").waitFor();
+    await button("添加任务").waitFor();
     await hosts.selectOption(initial);
     assert.equal(await editor.count(),0,'collapsed draft stays collapsed');
     await button('继续草稿').click();
@@ -106,7 +108,7 @@ try {
     await editor.press('Escape');
     await hosts.selectOption(other);
     assert.equal(await editor.inputValue(),'备用主机专用任务');
-    await button("加入面板").click();
+    await button("添加任务").click();
     await panel.getByText("备用主机专用任务").first().waitFor();
     assert.equal((await second.taskPanel.read("owner")).items.length, 1);
     await hosts.selectOption(initial);
@@ -118,7 +120,7 @@ try {
     console.log('PASS: separate open, collapsed, cleared and submitted drafts per host');
     assert.equal((await hub.taskPanel.read("owner")).items.length, 0);
     await hosts.selectOption(initial);
-    await panel.getByText("还没有任务", { exact: true }).waitFor();
+    await panel.getByText("还没有待办", { exact: true }).waitFor();
     console.log("PASS: 2 independently paired loopback Hosts, isolated queues, default router host");
   }
   await button("新建任务").click();
@@ -168,7 +170,7 @@ try {
     await page.route('**/api/task-panel*',intercept);
     await button('刷新任务').click();
     await panel.getByRole('alert').waitFor({timeout:4500});
-    assert.ok(await button('加入面板').isDisabled(),'no write over a stale connection');
+    assert.ok(await button('添加任务').isDisabled(),'no write over a stale connection');
     const offlineDraft = panel.getByLabel('任务内容');
     await offlineDraft.press('Escape');
     assert.ok(await button('继续草稿').isEnabled(),'a transient disconnect must not lock a local draft');
@@ -182,14 +184,14 @@ try {
     assert.ok(await button('继续草稿').evaluate(el => el === document.activeElement));
     await button('继续草稿').click();
     assert.equal(await offlineDraft.inputValue(),prompt + '（临时编辑）');
-    assert.ok(await button('加入面板').isDisabled());
+    assert.ok(await button('添加任务').isDisabled());
     assert.equal(writes,0);
     failing=false;
     await page.evaluate(()=>{for(const name of ['online','focus','pageshow']) window.dispatchEvent(new Event(name));});
     await panel.getByRole('alert').waitFor({state:'hidden',timeout:2800});
     assert.equal(reads,2);assert.equal(writes,0);
     assert.equal(await offlineDraft.inputValue(),prompt + '（临时编辑）');
-    assert.ok(await button('加入面板').isEnabled());
+    assert.ok(await button('添加任务').isEnabled());
     await offlineDraft.fill(prompt);
     await page.unroute('**/api/task-panel*',intercept);
     console.log('PASS: failed read → coalesced wake refresh, draft kept and zero writes');
@@ -241,9 +243,10 @@ try {
     assert.equal(await draft.inputValue(),'下一件事：检查发布说明');
     await draft.press('Escape');
     console.log('PASS: IME, shortcut repeat, single write, next draft retained');
-  } else await button("加入面板").click();
+  } else await button("添加任务").click();
+  await panel.locator(".tt-row").filter({hasText:prompt}).click();
   await button("确认派发").click();
-  await panel.getByText("执行中", { exact: true }).first().waitFor();
+  await panel.locator(".pol-detail").getByText(/主机已受理|执行中/).first().waitFor();
   const timer = panel.locator('.tt-run .tt-elapsed');
   await timer.waitFor({timeout:3000});
   assert.match(await timer.innerText(),/^已用 \d+:\d\d/);
@@ -288,7 +291,7 @@ try {
   await search.fill('自动调度');
   assert.equal(await panel.locator('.tt-row').count(), 1);
   await panel.getByLabel('按来源筛选').selectOption('weixin');
-  await panel.locator('.tt-tabs button').filter({hasText:'已完成'}).click();
+  await panel.locator('.tt-tabs button').filter({hasText:'已结束'}).click();
   await panel.getByRole('button', {name:'清除筛选'}).click({timeout:2400});
   assert.equal(await search.inputValue(), '');
   assert.equal(await panel.getByLabel('按来源筛选').inputValue(), 'all');

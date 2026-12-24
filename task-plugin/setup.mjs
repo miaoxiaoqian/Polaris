@@ -1,14 +1,14 @@
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
-import { join, resolve } from "node:path";
-import { homedir } from "node:os";
+import { resolve } from "node:path";
+import { taskHostDirectory } from "./host-directory.mjs";
 import { setTimeout as wait } from "node:timers/promises";
 import qr from "qrcode-terminal";
 import { weixinHeaders, configSchema, Feishu } from "../dist/src/hub/task-panel/channels.js";
 import { saveConfig, loadConfig, origin } from "./config.mjs";
 process.umask(0o077);
 const [, , mode, which] = process.argv;
-const dir = resolve(which || join(homedir(), "Library/Application Support/TaroBird-Tasks/host"));
+const dir = resolve(which || taskHostDirectory());
 async function ask(label, hidden = false) {
   const sink = hidden
     ? new Writable({
@@ -92,7 +92,7 @@ async function main() {
     return;
   }
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw Error("tty");
-  console.log("只写入所选 TaroBird 主机：" + dir);
+  console.log("只写入所选 Polaris 主机：" + dir);
   if (mode === "feishu") {
     const appId = await ask("飞书自建应用 App ID："),
       chatId = await ask("指定会话 chat_id（oc_…）：");
@@ -109,15 +109,21 @@ async function main() {
     );
   } else if (mode === "tasklist") {
     const appId = await ask("飞书自建应用 App ID："),
-      listId = await ask("指定清单的 tasklist_guid（会导入其中所有未完成任务的标题）：");
+      listId = await ask("指定清单的 tasklist_guid（导入未完成事项的标题和可用的期限、说明）：");
     const secret = await ask("App Secret（不回显）：", true);
     data.tasklist = { appId, listId, secret };
     configSchema.parse(data);
     await new Feishu(data.tasklist).poll(undefined, AbortSignal.timeout(32000));
   } else if (mode === "weixin") data.weixin = await wx();
   else delete data[mode.slice(4)];
+  if ((mode === "feishu" || mode === "weixin") && !data.capture) {
+    const modeChoice = await ask(
+      "自动识别授权消息中的明确委托？仅收件，须手动派发。回车开启，输入 n 仅识别任务标记：",
+    );
+    data.capture = /^n(o)?$/i.test(modeChoice) ? "marked" : "requests";
+  }
   await saveConfig(dir, data);
-  console.log("已保存。请重启该任务版主机后检查面板中的连接状态。");
+  console.log("已保存。运行中的 Polaris 主机会自动读取配置，请在任务页的「收件」中检查连接。");
 }
 main().catch((e) => {
   console.error(

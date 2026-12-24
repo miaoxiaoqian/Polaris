@@ -41,7 +41,7 @@ self.addEventListener('push', event => {
   let payload; try { payload = event.data.json(); } catch { return; }
   if (!payload || !/^[A-Za-z0-9_-]{1,128}$/.test(payload.id) || !/^[A-Za-z0-9_-]{1,128}$/.test(payload.conversationId) || !/^[A-Za-z0-9_-]{1,128}$/.test(payload.messageId)) return;
   if (payload.hostId !== undefined && !/^hub_[0-9a-f]{64}$/.test(payload.hostId)) return;
-  event.waitUntil(webPushNotificationBody(payload).then(body => self.registration.showNotification('TaroBird', { body, tag: (payload.hostId || '') + ':' + payload.id, data: { conversationId: payload.conversationId, messageId: payload.messageId, hostId: payload.hostId } })));
+  event.waitUntil(webPushNotificationBody(payload).then(body => self.registration.showNotification('Polaris', { body, tag: (payload.hostId || '') + ':' + payload.id, data: { conversationId: payload.conversationId, messageId: payload.messageId, hostId: payload.hostId } })));
 });
 self.addEventListener('notificationclick', event => {
   event.notification.close(); const data = event.notification.data;

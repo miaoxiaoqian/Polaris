@@ -52,9 +52,10 @@ import { isActiveTranscriptionMessage, isTranscriptionMessage } from "../../src/
 import { Cpu, Hourglass, Layers, ListOrdered, Workflow } from "lucide-react";
 import { TeamworkEntryBadge, TeamworkFlowGlyph } from "./teamwork/TeamworkEntryIcon.js";
 import { useDesktopRail } from "./use-desktop-rail.js";
+import type { InboxGoal, TaskFocus } from "./PolarisTasks.js";
 import { TaskPanel } from "./TaskPanel.js";
 import { SuperAgentWorkspace } from "./SuperAgentWorkspace.js";
-import { useSuperAgentState, type SuperAgentHostSource } from "./superagent-store.js";
+import { ticketVisible, useSuperAgentState, type SuperAgentHostSource } from "./superagent-store.js";
 import { ListChecks as TaskListIcon } from "lucide-react";
 import { DesktopNavRail } from "./DesktopNavRail.js";
 import { DesktopConversationShortcutList } from "./DesktopConversationShortcutList.js";
@@ -167,7 +168,7 @@ import { lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEff
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { createReadingScroll } from "./reading-scroll.js";
 import { useConnectionSelection } from "./connection-selection.js";
-import { CalendarClock, Activity, Archive, ArrowDown, ArrowLeft, AtSign, Folder, FolderInput, FolderOpen, ArrowUp, CornerDownLeft, Compass, Bot as BotIcon, Check, ChevronDown, ChevronLeft, ChevronRight, CircleStop, Copy, Forward, Hash, Info, LoaderCircle, MoreHorizontal, MessageSquare, MessageSquarePlus, Monitor, PanelRight, Pencil, Plug, Plus, RotateCcw, Search, Settings, ShieldCheck, Trash2, Users, Wifi, WifiOff, X, MonitorCog, Zap } from "lucide-react";
+import { CalendarClock, Activity, Archive, ArrowDown, ArrowLeft, AtSign, Folder, FolderInput, FolderOpen, ArrowUp, CornerDownLeft, Compass, Bot as BotIcon, Check, ChevronDown, ChevronLeft, ChevronRight, CircleStop, Copy, Forward, Hash, Info, LoaderCircle, MoreHorizontal, MessageSquare, MessageSquarePlus, Monitor, PanelRight, Pencil, Plug, Plus, RotateCcw, Search, Settings, ShieldCheck, Users, Wifi, WifiOff, X, MonitorCog, Zap } from "lucide-react";
 import { DEVICE_PLUGIN_SCOPE, getPluginRegistry } from "./plugin-registry.js";
 import { PluginsModal, PluginGlyph, InstalledPluginGlyph } from "./PluginsPanel.js";
 import { SidePanelTabRow, type SidePanelChrome, type SidePanelExtraTab } from "./SidePanelTabs.js";
@@ -262,6 +263,8 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
   const adhdOwnsDrafts = shell?.adhdOwnsDrafts ?? false;
   // A main workspace route, never a dock. Keep the pages mounted to preserve drafts.
   const [taskRoute, setTaskRoute] = useState<"tasks" | "superagent" | "chat">();
+  const [taskFocus, setTaskFocus] = useState<TaskFocus>();
+  const [inboxGoal, setInboxGoal] = useState<InboxGoal>();
   const taskPageVisible = taskRoute === "tasks" && !pane && visible && !usageOverviewOpen;
   const superAgentVisible = taskRoute === "superagent" && !pane && visible && !usageOverviewOpen;
   const returnToChat = useCallback(() => setTaskRoute(route => (route === "tasks" || route === "superagent") ? "chat" : route), []);
@@ -2707,8 +2710,25 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
     report(turnStop.request(message.conversationId, target.member.botId));
   };
   const sheetMember = sheetMessage && groupMessageMember(sheetMessage);
+  const taskOrigin=useRef({selected,connection,chatVisible});
+  taskOrigin.current={selected,connection,chatVisible};
+  const addMessageTask = !pane && state.user?.role==="owner" && !connection.isReadOnly ? (message:Message) => {
+    const owner=state.user!.id,hub=connection.identity.hubPublicKey;
+    if (!hub || message.conversationId!==selected || !chatVisible) return;
+    if (message.blocks.flatMap(b=>b.type==="text"?[b.text]:[]).join("\n").trim().length>4000) {
+      setError("这条消息超过 4000 字，请在新建任务中填写要点。");return;
+    }
+    report(connection.taskPanel({op:"chat",conversationId:message.conversationId,messageId:message.id}).then(response=>{
+      if (!response.createdId) throw Error("请更新主机后再试。");
+      if(!taskOrigin.current.chatVisible || taskOrigin.current.selected!==message.conversationId ||
+        taskOrigin.current.connection!==connection || connection.identity.hubPublicKey!==hub || connection.state.user?.id!==owner)return;
+      setTaskFocus({hostId:shell?.host.id??"local",hub,owner,taskId:response.createdId});
+      openTasks();
+    }).catch(()=>{throw Error("无法加入待办，请检查主机连接和消息是否仍可查看。")}));
+  } : undefined;
   // Apply actions to the live message the sheet targets; Copy uses readable text.
   const sheetActions: MessageSheetActions = {
+    addTask: addMessageTask && sheetMessage ? ()=>{closeSheet();addMessageTask(sheetMessage)}:undefined,
     deletionAvailable: !!state.messageDeletionAvailable,
     member: sheetMessage && sheetMember ? {
       reply: { label: sheetMember.replyLabel, disabledReason: sheetMember.disabledReason, run: dialog => replyToGroupMember(sheetMessage, true, dialog) },
@@ -3046,8 +3066,10 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
   const railShortcutDropTarget = useRef<HTMLDivElement>(null);
   const railShortcutEnabled = modernDesktop && visible && !sidebarEffectivelyCollapsed;
   const superAgentState = useSuperAgentState();
-  const superAgentObservingCount = superAgentState.tickets.filter(tkt => tkt.state === "observing").length;
-  const superAgentAttentionCount = superAgentObservingCount + (shell ? shell.pendingCount : localPendingCount);
+  const taskHosts = shell?.hostSwitch?.hosts ?? [{ id: shell?.host.id ?? "local", name: hostName, connection }];
+  const superAgentAttentionCount = superAgentState.tickets.filter(
+    ticket => ticket.state === "observing" && ticketVisible(ticket, taskHosts),
+  ).length;
   const superAgentHosts: SuperAgentHostSource[] = !superAgentVisible ? [] : (
     shell?.desktopShortcutHosts?.({ conversations, activity, pins, globalPins, bots: navigationBots })
       ?? [{ id: shell?.host.id ?? "local", name: hostName, connection, conversations, activity, bots: navigationBots, open: selectChat }]
@@ -3418,29 +3440,33 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
     <button ref={createTrigger} className="icon-button sidebar-create-trigger" aria-label={t("新建")} title={t("新建")} aria-expanded={menu === "create"} aria-controls={menu === "create" ? `${menuId}-create` : undefined} onClick={() => toggleMenu("create")}><Plus size={20}/></button>
     {!compactDesktopTitle && collapseSidebarButton}
     {createMenuNode}</div>{sidebarSearchAndList}<WorkspaceFooter hostName={hostName} status={state.status} userId={state.user?.id} archivedCount={archivedChats.length} menuId={`${menuId}-workspace`} menuOpen={menu === "workspace"} trigger={workspaceTrigger} toggleMenu={() => toggleMenu("workspace")} closeMenu={closeMenu} hosts={workspaceHostEntries} selectHost={selectWorkspaceHost} resourcesAvailable={desktopResourcesAvailable} usageAvailable={!!openUsageOverview} open={openWorkspaceTool} updateStatusVisible={updateFooterVisible}/></Sidebar>}{sidebar && <button className="sidebar-backdrop" aria-label={t("关闭会话列表")} onClick={() => setSidebar(false)}/>}</>}
-  {phone && <Suspense fallback={<div className="mobile-home loading-screen" role="status">{t("正在打开 TaroBird…")}</div>}><MobileHome showDisconnectedBots={preferences.showDisconnectedBots} changeShowDisconnectedBots={showDisconnectedBots => setPreferences({ ...preferences, showDisconnectedBots })} density={preferences.layoutDensity} groupByHost={preferences.sidebarGroupByHost} changeGroupByHost={sidebarGroupByHost => setPreferences({ ...preferences, sidebarGroupByHost })} notice={visible && sidebar && (shell?.networkNotice || share.entry) ? <>{shell?.networkNotice}{share.entry}</> : undefined} hosts={shell?.mobileHosts({ conversations, bots: navigationBots, activity, pins, globalPins }) ?? [{ id: "local", name: t("我的主机"), connection, conversations, bots: navigationBots, activity, pins, globalPins }]} registeredHostCount={shell?.registeredHostCount} hostFilter={shell?.hostFilter} hostFilterOptions={shell?.hostFilterOptions} changeHostFilter={shell?.changeMobileHostFilter} activeHostId={shell?.host.id ?? "local"} activeConversation={shell?.activeConversation ?? { hostId: "local", conversationId: selected }} visible={visible && sidebar && !taskPageVisible} scrollPositions={mobileScroll} inboxStore={mobileInboxStore} tab={mobileTab} setTab={setMobileTab} teamwork={shell?.mobileTeamwork}
+  {phone && <Suspense fallback={<div className="mobile-home loading-screen" role="status">{t("正在打开 TaroBird…")}</div>}><MobileHome showDisconnectedBots={preferences.showDisconnectedBots} changeShowDisconnectedBots={showDisconnectedBots => setPreferences({ ...preferences, showDisconnectedBots })} density={preferences.layoutDensity} groupByHost={preferences.sidebarGroupByHost} changeGroupByHost={sidebarGroupByHost => setPreferences({ ...preferences, sidebarGroupByHost })} notice={visible && sidebar && (shell?.networkNotice || share.entry) ? <>{shell?.networkNotice}{share.entry}</> : undefined} hosts={shell?.mobileHosts({ conversations, bots: navigationBots, activity, pins, globalPins }) ?? [{ id: "local", name: t("我的主机"), connection, conversations, bots: navigationBots, activity, pins, globalPins }]} registeredHostCount={shell?.registeredHostCount} hostFilter={shell?.hostFilter} hostFilterOptions={shell?.hostFilterOptions} changeHostFilter={shell?.changeMobileHostFilter} activeHostId={shell?.host.id ?? "local"} activeConversation={shell?.activeConversation ?? { hostId: "local", conversationId: selected }} visible={visible && sidebar && !taskPageVisible && !superAgentVisible} scrollPositions={mobileScroll} inboxStore={mobileInboxStore} tab={mobileTab} setTab={setMobileTab} teamwork={shell?.mobileTeamwork}
     archived={(hostId, ids) => { if (shell) shell.conversationsArchived(hostId, ids); else { const next = selectionAfterArchive(selected, ids, conversations, navigationItems({ connection, bots: state.bots, conversations }, preferences.showDisconnectedBots).conversations, activity); if (next !== undefined) { setSelected(next); setFocusTarget(undefined); closeSearch(); } } }}
     select={(hostId, id, messageId) => { if (shell) shell.mobileSelect(hostId, { kind: "select", conversationId: id, messageId }); else { setFocusTarget(messageId ? { conversationId: id, messageId } : undefined); setSelected(id); closeSearch(); setSidebar(false); } }}
     newChat={(hostId, botId) => { if (shell) shell.mobileSelect(hostId, { kind: "direct", botId }); else setNewChat({ kind: "direct", botId }); }}
     settingsBot={(hostId, botId) => { if (shell && hostId !== shell.host.id) shell.mobileSelect(hostId, { kind: "bot-settings", botId }); else showBotSettings([botId], document.activeElement as HTMLElement | null); }}
     create={(kind, options) => { if (shell) shell.create(kind, options); else if (kind === "bot") setNewBot(true); else if (kind === "schedule") setScheduledTasks("create"); else setNewChat({ kind }); }}
     selectHost={(hostId) => shell?.mobileSelect(hostId, { kind: "home" })}
-    open={(kind) => { if (kind === "plugins") setPluginsOpen(true); else if (kind === "usage") openUsageOverview?.(); else if (kind === "settings" || kind === "notifications" || kind === "devices" || kind === "connection" || kind === "screen") { setSettingsFromMenu(false); setSettingsSection(kind === "notifications" ? "notifications" : kind === "devices" ? "devices" : kind === "connection" ? "connection" : kind === "screen" ? "screen" : "general"); setSettings(true); } else if (kind === "files") setFileCenter(true); else if (kind === "capabilities") { setDetailBot(undefined); setCapabilities(true); } else if (kind === "schedules") setScheduledTasks("list"); else if (kind === "operations") setOperations(true); else if (kind === "resources") setResourcesOpen(true); else if (kind === "archives") setArchives(true); else if (kind === "hosts") shell?.manageHosts(); }}
+    open={(kind) => { if (kind === "tasks") openTasks(); else if (kind === "plugins") setPluginsOpen(true); else if (kind === "usage") openUsageOverview?.(); else if (kind === "settings" || kind === "notifications" || kind === "devices" || kind === "connection" || kind === "screen") { setSettingsFromMenu(false); setSettingsSection(kind === "notifications" ? "notifications" : kind === "devices" ? "devices" : kind === "connection" ? "connection" : kind === "screen" ? "screen" : "general"); setSettings(true); } else if (kind === "files") setFileCenter(true); else if (kind === "capabilities") { setDetailBot(undefined); setCapabilities(true); } else if (kind === "schedules") setScheduledTasks("list"); else if (kind === "operations") setOperations(true); else if (kind === "resources") setResourcesOpen(true); else if (kind === "archives") setArchives(true); else if (kind === "hosts") shell?.manageHosts(); }}
     usageOverviewAvailable={!!openUsageOverview}
     openPluginContribution={pluginRuntimeAvailable ? openPluginContribution : undefined}
     searchHistory={(text, hostId) => { if (shell && hostId && hostId !== shell.host.id) { shell.mobileSelect(hostId, { kind: "search-history", query: text }); return; } setSearchConversation(undefined); setQuery(text); setSearchBot(""); setSearchFrom(""); setSearchTo(""); setSearchFiles(false); setSidebar(false); setFocusTarget(undefined); historySearch.start(new URLSearchParams({ q: text }).toString(), ""); }}/></Suspense>}
   {usageOverviewOpen && !pane && (!phone || visible) && <Suspense fallback={<div className="usage-overview-loading loading-screen">{t("正在读取用量汇总…")}</div>}><UsageOverviewWorkspace hosts={shell?.usageOverviewHosts ?? standaloneUsageHosts} close={closeUsageOverview} sidebarToggle={!phone && sidebarEffectivelyCollapsed ? sidebarToggleButton : undefined}/></Suspense>}
   {taskRoute && !pane && <main aria-label="任务面板" data-builtin-plugin="task-panel" className="task-workspace" hidden={!taskPageVisible} inert={!taskPageVisible}>
-    <TaskPanel active={taskPageVisible} current={shell?.host.id ?? "local"} close={returnToChat}
+    <TaskPanel focus={taskFocus} openTask={setTaskFocus} delegate={goal => { setInboxGoal(goal); openSuperAgent(); }} active={taskPageVisible} current={shell?.host.id ?? "local"} close={returnToChat}
       sidebarToggle={!phone && sidebarEffectivelyCollapsed ? sidebarToggleButton : undefined}
-      hosts={shell?.hostSwitch?.hosts ?? [{ id: shell?.host.id ?? "local", name: hostName, connection }]}
-      open={(host, id) => {
+      hosts={taskHosts}
+      open={(host,id,messageId)=>{
         returnToChat();
-        if (shell && shell.host.id !== host) shell.mobileSelect(host, { kind: "select", conversationId: id }); else selectChat(id);
+        if(shell && shell.host.id!==host) shell.mobileSelect(host,{kind:"select",conversationId:id,...(messageId?{messageId}:{})});
+        else {selectChat(id);if(messageId)setFocusTarget({conversationId:id,messageId});}
       }}/>
   </main>}
   {taskRoute && !pane && <main aria-label="SuperAgent 中枢" data-builtin-plugin="superagent" className="superagent-workspace" hidden={!superAgentVisible} inert={!superAgentVisible}>
     <SuperAgentWorkspace
+      inbox={inboxGoal}
+      clearInbox={() => setInboxGoal(undefined)}
+      openTask={focus => { setTaskFocus(focus); openTasks(); }}
       hosts={superAgentHosts}
       active={superAgentVisible}
       close={returnToChat}
@@ -3476,7 +3502,7 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
         <button onClick={() => setConversationFiles(current)}><FolderOpen size={16}/><span className="desktop-menu-label">{t("文件")}</span></button>
         <button onClick={() => setDetails(true)}><Settings size={16}/><span className="desktop-menu-label">{t("对话详情")}</span></button>
         {!current.parentId && !current.archived && <button disabled={state.status !== "online" || !state.foldersAvailable} title={state.status !== "online" || !state.foldersAvailable ? t("连接恢复或主机升级后可编辑分组") : undefined} onClick={() => setMovingConversation(current.id)}><FolderInput size={16}/><span className="desktop-menu-label">{t("移至分组")}</span></button>}
-        {current.parentId && !current.archived && <><button disabled={!canRename || group?.archived} onClick={() => setRenameId(current.id)}><Pencil size={16}/><span className="desktop-menu-label">{t("重命名话题")}</span></button><button className="text-danger" disabled={!canRename || group?.archived} onClick={() => setRemoveTopicId(current.id)}><Trash2 size={16}/><span className="desktop-menu-label">{t("删除话题")}</span></button></>}
+        {current.parentId && !current.archived && <><button disabled={!canRename || group?.archived} onClick={() => setRenameId(current.id)}><Pencil size={16}/><span className="desktop-menu-label">{t("重命名话题")}</span></button><button disabled={!canRename || group?.archived} onClick={() => setRemoveTopicId(current.id)}><Archive size={16}/><span className="desktop-menu-label">{t("归档话题")}</span></button></>}
         <HistoryForkMenu action={history.fork}/>
         <button title={t("为当前 Bot 开一个独立对话")} onClick={() => setNewChat({ kind: "direct", ...(activeBot ? { botId: activeBot.id } : {}) })}><MessageSquarePlus size={16}/><span className="desktop-menu-label">{t("新对话")}</span></button>
         {group && <button disabled={!!group.archived} onClick={() => setNewChat({ kind: "topic", group })}><Hash size={16}/><span className="desktop-menu-label">{t("新建话题")}</span></button>}
@@ -3740,7 +3766,7 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
       ? <MobileResourcesDialog hosts={resourceHosts} activeHostId={shell?.host.id ?? "local"} visible={visible} onClose={() => setResourcesOpen(false)}/>
       : <ResourcesManagerDialog id={resourcesDialogId} hosts={resourceHosts} activeHostId={shell?.host.id ?? "local"} visible={visible} onClose={() => setResourcesOpen(false)} returnFocus={resourcesReturnFocus}/>
   )}
-  <MessageContextMenu historyActions={history.messageActions} opened={(message) => {
+  <MessageContextMenu addTask={addMessageTask} historyActions={history.messageActions} opened={(message) => {
     history.inspect(message);
     readHistory(true);
     // Retire a pending follow-to-end target at the reader's current position.
@@ -3772,7 +3798,7 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
     <div className="mobile-chat-action-list">
       {directBotId && <button className="action-with-note" aria-label={t("查看此 Bot 的全部对话")} onClick={() => browseBotConversations(directBotId)}><MessageSquare size={20}/><span className="action-text"><span>{t("查看此 Bot 的全部对话")}</span><small>{directBotName}</small></span><ChevronRight className="action-chevron" size={18}/></button>}
       <button disabled={!canRename} onClick={() => { if (!canRename) return; setChatActions(false); setRenameId(current!.id); }}><Pencil size={20}/>{current?.parentId ? t("重命名话题") : t("重命名对话")}</button>
-      {current?.parentId && !current.archived && <button className="text-danger" disabled={!canRename || group?.archived} onClick={() => { setChatActions(false); setRemoveTopicId(current.id); }}><Trash2 size={20}/>{t("删除话题")}</button>}
+      {current?.parentId && !current.archived && <button disabled={!canRename || group?.archived} onClick={() => { setChatActions(false); setRemoveTopicId(current.id); }}><Archive size={20}/>{t("归档话题")}</button>}
       {phoneModelBot && phoneModelSummary && <button aria-label={t("此对话模型")} className="action-with-note" onClick={() => { setChatActions(false); setConversationModelDialog(true); }}><Cpu size={20}/><span className="action-text"><span className="action-label">{t("此对话模型")}</span><small className="action-note">{phoneModelSummary.override ? t("{0} · 覆盖 Bot 默认", phoneModelSummary.effective) : t("使用 Bot 默认（{0}）", phoneModelSummary.botDefault || t("跟随默认"))}</small></span><ChevronRight className="action-chevron" size={18}/></button>}
       {phoneEffortBot && phoneEffortSummary && <button aria-label={t("此对话思考强度")} className="action-with-note" onClick={() => { setChatActions(false); setConversationEffortDialog(true); }}><Zap size={20}/><span className="action-text"><span className="action-label">{t("此对话思考强度")}</span><small className="action-note">{phoneEffortSummary.summary}</small></span><ChevronRight className="action-chevron" size={18}/></button>}
       <MobileSpeedActionRow bot={composerBot} available={!!state.speedSettingsAvailable} owner={state.user?.role === "owner" && !connection.isReadOnly} online={state.status === "online" && !!composerBot?.online && !connection.isReadOnly} onOpen={() => { setChatActions(false); setMobileSpeedOpen(true); }}/>

@@ -7,9 +7,13 @@ import { routeDiagnosisMessage } from "./route-diagnostics.js";
 import type { HubConnection } from "./connection.js";
 import type { Conversation } from "../../src/client-protocol/index.js";
 
+export function archiveLabel(conversation: Conversation) {
+  return conversation.parentId ? t("归档话题") : conversation.type === "group" ? t("归档群组") : t("归档对话");
+}
+
 /** Archive hides a conversation recoverably; delete permanently clears history and removes it from both lists. */
-export function RemoveConversation({ connection, conversation, close, removed, returnFocus, dissolve = false, mode = "archive" }: {
-  connection: HubConnection; conversation: Conversation; dissolve?: boolean; mode?: "archive" | "delete"; close: () => void;
+export function RemoveConversation({ connection, conversation, close, removed, returnFocus, mode = "archive" }: {
+  connection: HubConnection; conversation: Conversation; mode?: "archive" | "delete"; close: () => void;
   removed: () => void; returnFocus: RefObject<HTMLElement | null>;
 }) {
   useLocale();
@@ -18,9 +22,9 @@ export function RemoveConversation({ connection, conversation, close, removed, r
   const topic = !!conversation.parentId;
   const isDelete = mode === "delete";
   const label = isDelete
-    ? (topic ? "彻底删除话题" : dissolve ? "彻底删除群组" : "彻底删除对话")
-    : (topic ? "归档话题" : dissolve ? "归档群组" : "归档对话");
-  const closeLabel = isDelete ? `关闭${label}` : `关闭${label}`;
+    ? (topic ? "彻底删除话题" : conversation.type === "group" ? "彻底删除群组" : "彻底删除对话")
+    : archiveLabel(conversation);
+  const closeLabel = isDelete ? `关闭${label}` : t("关闭归档确认");
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [progress, setProgress] = useState("");
   const alive = useRef(false), saving = useRef(false), cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -55,8 +59,8 @@ export function RemoveConversation({ connection, conversation, close, removed, r
       {isDelete
         ? "永久清空此对话的聊天记录并将其彻底移除，删除后无法恢复。"
         : topic
-          ? "将此话题移入已归档列表，随时可恢复。"
-          : "将此对话移入「已归档对话」，从主列表隐藏但完整保留记录。"}
+          ? t("归档后其他话题和群组保持不变。")
+          : t("归档后从会话列表隐藏，聊天记录和文件仍会保留。")}
     </p>
     <ExplanationList items={isDelete ? [
       ...(conversation.type === "group" && !topic ? [{ label: "群内话题", description: "一并从所有设备移除，无法恢复。" }] : []),
@@ -65,17 +69,16 @@ export function RemoveConversation({ connection, conversation, close, removed, r
       { label: "不影响 Bot", description: "Bot 本身、工作区文件和长期记忆仍会保留。" },
     ] : [
       ...(conversation.type === "group" && !topic ? [{ label: t("群内话题"), description: t("一并隐藏，恢复群组后重新显示。") }] : []),
-      { label: "可恢复", description: topic ? "在群组「全部话题 → 已归档」中恢复。" : "在「工作台 → 已归档对话」中随时恢复。" },
-      { label: "完整保留", description: "聊天记录、文件、Bot 配置、工作区和长期记忆均不受影响。" },
-      { label: "运行任务", description: "后台运行中的任务会继续执行，不会停止。" },
+      { label: t("可恢复"), description: topic ? t("在群组「全部话题 → 已归档」中恢复。") : t("在「我的 / 工作台 → 已归档对话」中恢复。") },
+      { label: t("运行任务"), description: t("继续执行，不会停止。") },
     ]}/>
     {busy && progress && <p className="muted" role="status">{progress}</p>}
-    {!allowed && <p className="muted" role="status">{state.status !== "online" ? t("连接恢复后即可操作") : connection.isReadOnly ? "当前连接为只读模式，无法操作。" : t("仅对话创建者可修改或删除此对话。")}</p>}
+    {!allowed && <p className="muted" role="status">{state.status !== "online" ? t("连接恢复后即可操作") : connection.isReadOnly ? t("当前连接为只读模式，无法操作。") : isDelete ? t("仅对话创建者可修改或删除此对话。") : t("仅创建者可以重命名或归档。")}</p>}
     {(error || (state.routeDiagnosis ? routeDiagnosisMessage(state.routeDiagnosis) : state.error)) && <p className="error-text" role="alert">{error || (state.routeDiagnosis ? routeDiagnosisMessage(state.routeDiagnosis) : state.error)}</p>}
     <div className="confirmation-actions">
       <button ref={cancel} disabled={busy} onClick={close}>{t("取消")}</button>
       <button className={isDelete ? "text-danger" : "primary"} disabled={busy || !allowed} onClick={() => { void submit(); }}>
-        {busy ? (isDelete ? "正在彻底删除…" : "正在归档…") : label}
+        {busy ? (isDelete ? "正在彻底删除…" : t("正在归档…")) : label}
       </button>
     </div>
   </CreationDialog>;

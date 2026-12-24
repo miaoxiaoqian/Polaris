@@ -25,7 +25,7 @@ describe("release checklist", () => {
     };
 
     expect(packageJson.private).toBe(true);
-    expect(packageJson.bin).toEqual({ tarobot: "bin/tarobot.mjs", tarobird: "bin/tarobot.mjs" });
+    expect(packageJson.bin).toEqual({ polaris: "bin/polaris.mjs", tarobot: "bin/tarobot.mjs", tarobird: "bin/tarobot.mjs" });
     expect(packageJson.files).toContain("bin");
     expect(packageJson.files).toContain("dist/src");
     expect(packageJson.files).not.toContain("adapters");

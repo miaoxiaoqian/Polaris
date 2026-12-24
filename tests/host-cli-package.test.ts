@@ -5,6 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
+import { verifyWebGuideLinks } from "../scripts/verify-web-guide-links.mjs";
 import { verifyHostLauncher, verifyWindowsRuntime } from "../scripts/verify-host-launcher.mjs";
 import { hostUpdateCompatibilitySchema } from "../src/host-cli/update.js";
 
@@ -12,6 +13,17 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const temporary: string[] = [];
 afterEach(async () => { for (const folder of temporary.splice(0)) await rm(folder, { recursive: true, force: true }); });
 async function fixture() { const folder = await mkdtemp(path.join(os.tmpdir(), "host-package-")); temporary.push(folder); await mkdir(path.join(folder, "bin")); return folder; }
+
+it("keeps browser pairing and task host setup reachable from the package", async () => {
+  const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
+  expect(manifest.bin.polaris).toBe("bin/polaris.mjs");
+  for (const name of ["start", "setup", "config", "host-directory"]) {
+    const file = `task-plugin/${name}.mjs`;
+    expect(manifest.files).toContain(file);
+    expect((await stat(path.join(root, file))).isFile()).toBe(true);
+  }
+  await verifyWebGuideLinks(root);
+});
 
 function peFixture(library = "KERNEL32.dll", delayed = false) {
   const bytes = Buffer.alloc(1024);

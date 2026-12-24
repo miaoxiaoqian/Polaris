@@ -1,4 +1,5 @@
-export type Incoming = { id: string; text: string };
+import { messageDeadline } from "../../task-deadline.js";
+export type Incoming = { id: string; text: string; inferred?: true; deadline?: string; notes?: string };
 type Packet = Record<string, any>;
 export function parsePacket(body: string): Packet {
   return JSON.parse(body, ((key: string, value: unknown, ctx?: { source?: string }) =>
@@ -6,17 +7,49 @@ export function parsePacket(body: string): Packet {
       ? (ctx?.source ?? (Number.isSafeInteger(value) ? String(value) : undefined))
       : value) as any);
 }
-function task(id: unknown, raw: unknown): Incoming[] {
+// Deliberately narrow, local-only rules. Keep the complete request for the
+// owner's review. Never send unselected conversation text to a model.
+const request =
+  /^(?:(?:你好|您好|早上好|辛苦了)[，,！!\s]*)?(?:(?:请(?:你|您)?(?:帮我|帮忙|协助)?|麻烦(?:你|您)?(?:帮我|帮忙)?|帮我|帮忙|辛苦(?:你|您)?|能不能帮我|能否帮忙|记得|需要你|请安排)(?:在|于)?|(?:[今明][天日早晚]|后天|(?:本|这|下)?(?:周|星期)[一二三四五六日天])[^。！？\n]{0,12}前(?!往|台|端|面|天|后|进))/u;
+const action =
+  /整理|汇总|核对|核查|检查|排查|跟进|处理|准备|撰写|起草|写一|写个|修复|修改|更新|完成|提交|安排|确认|制作|生成|设计|开发|实现|测试|验证|复核|审查|审核|评审|上线|部署|发布|发送|发给|发我|传给|转发|收集|统计|分析|调研|导出|翻译|对接|同步|反馈|补充|联系|预约|记录|提醒|清理|删除|打印|上传|下载|看一下|看下|查一下|查下/u;
+const englishRequest =
+  /^(?:(?:can|could|would) you (?:please )?|please )(?:prepare|review|check|send|fix|update|write|draft|test|schedule|summarize|summarise|follow up|create|investigate|export|verify|organize|translate|finish)\s+\S/i;
+
+export function taskFromMessage(id: unknown, raw: unknown, infer = true, sentAt = Date.now()): Incoming[] {
   if (typeof id !== "string" || !id || id.length > 256 || typeof raw !== "string") return [];
-  const text = raw
-    .trim()
-    .match(/^(?:任务\s*[:：]|\/task\s+)([\s\S]+)$/u)?.[1]
-    ?.trim();
-  return text && text.length <= 4000 ? [{ id, text }] : [];
+  const message = raw.trim();
+  if (!message || message.length > 4100) return [];
+  const marked = /^(?:(?:任务|待办|todo)\s*[:：]|\/task\s+)([\s\S]+)$/iu.exec(message)?.[1]?.trim();
+  const deadline = messageDeadline(marked || message, sentAt);
+  const due = deadline ? { deadline } : {};
+  if (marked) return marked.length <= 4000 ? [{ id, text: marked, ...due }] : [];
+  if (!infer || message.length < 5 || message.length > 4000) return [];
+  const first = message.split(/[\n。！!]/, 1)[0]!.slice(0, 160);
+  if (
+    /^(?:请问|不用|不要|暂时不)|(?:不用了|别再|无需|先别|请勿|不要|不用|暂缓|取消|已完成|已经|做完了|好了吗|怎么样了|进展如何|完成了吗|完成了没|发了吗|收到没)/u.test(
+      first,
+    )
+  )
+    return [];
+  const lead = request.exec(first);
+  const rest = lead && first.slice(lead[0].length).trim();
+  const match =
+    rest && rest.length >= 3 && action.test(rest) && !/^(?:怎么|如何|是否|为什么|什么时候|能否)/u.test(rest);
+  return match || englishRequest.test(first) ? [{ id, text: message, inferred: true, ...due }] : [];
 }
-export function feishuPage(items: Packet[], chat: string, users: string[]): Incoming[] {
+
+export function feishuPage(
+  items: Packet[],
+  chat: string,
+  users: string[],
+  infer = true,
+  sinceMs = 0,
+): Incoming[] {
   return items.flatMap((m) => {
+    const created = Number(m?.create_time);
     if (
+      (sinceMs > 0 && (!Number.isSafeInteger(created) || created < sinceMs)) ||
       m?.deleted ||
       m?.msg_type !== "text" ||
       m.chat_id !== chat ||
@@ -25,18 +58,20 @@ export function feishuPage(items: Packet[], chat: string, users: string[]): Inco
     )
       return [];
     try {
-      return task(
+      return taskFromMessage(
         m.message_id,
         JSON.parse(m.body.content)
           .text.trim()
           .replace(/^(?:@_user_\d+\s*)+/u, ""),
+        infer,
+        Number.isSafeInteger(created) ? created : Date.now(),
       );
     } catch {
       return [];
     }
   });
 }
-export function weixinPage(items: Packet[], user: string): Incoming[] {
+export function weixinPage(items: Packet[], user: string, infer = true): Incoming[] {
   return items.flatMap((m) => {
     if (
       m?.message_type !== 1 ||
@@ -48,6 +83,11 @@ export function weixinPage(items: Packet[], user: string): Incoming[] {
     )
       return [];
     const parts = m.item_list.filter((i: Packet) => i?.type === 1 && typeof i.text_item?.text === "string");
-    return task(m.message_id, parts.map((i: Packet) => i.text_item.text).join("\n"));
+    return taskFromMessage(
+      m.message_id,
+      parts.map((i: Packet) => i.text_item.text).join("\n"),
+      infer,
+      Number(m.create_time_ms ?? Date.now()),
+    );
   });
 }

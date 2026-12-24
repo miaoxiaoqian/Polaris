@@ -13,7 +13,7 @@ const lock = new LockController({
   load: async () => (await nativeDevice().getLock()).enabled,
   save: async (enabled) => { await nativeDevice().setLock({ enabled }); },
   available: async () => { const { BiometricAuth } = await import("@aparajita/capacitor-biometric-auth"); const result = await BiometricAuth.checkBiometry(); return result.strongBiometryIsAvailable || result.deviceIsSecure; },
-  authenticate: async () => { const { BiometricAuth, AndroidBiometryStrength } = await import("@aparajita/capacitor-biometric-auth"); await BiometricAuth.checkBiometry(); await BiometricAuth.authenticate({ reason: t("验证身份以打开 TaroBird"), cancelTitle: t("取消"), allowDeviceCredential: true, androidTitle: "TaroBird", androidBiometryStrength: AndroidBiometryStrength.strong }); },
+  authenticate: async () => { const { BiometricAuth, AndroidBiometryStrength } = await import("@aparajita/capacitor-biometric-auth"); await BiometricAuth.checkBiometry(); await BiometricAuth.authenticate({ reason: t("验证身份以打开 TaroBird"), cancelTitle: t("取消"), allowDeviceCredential: true, androidTitle: "Polaris", androidBiometryStrength: AndroidBiometryStrength.strong }); },
   active: async () => (await (await import("@capacitor/app")).App.getState()).isActive,
   privacy: async (enabled) => { const { PrivacyScreen } = await import("@capacitor/privacy-screen"); const result = enabled ? await PrivacyScreen.enable({ android: { dimBackground: false, privacyModeOnActivityHidden: "none" }, ios: { blurEffect: "none" } }) : await PrivacyScreen.disable(); if (!result.success) throw new Error(t("无法设置后台隐私遮罩")); },
 });

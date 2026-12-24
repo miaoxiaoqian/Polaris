@@ -14,11 +14,11 @@ async function pair(page: Page, hub: HubServer) {
 }
 const directory = (page: Page) => page.getByRole("dialog", { name: "群内话题", exact: true });
 const actions = (page: Page) => page.getByRole("dialog", { name: "话题操作", exact: true });
-const removal = (page: Page) => page.getByRole("dialog", { name: "删除话题", exact: true });
+const removal = (page: Page) => page.getByRole("dialog", { name: "归档话题", exact: true });
 const title = (page: Page, name: string) => page.getByRole("heading", { name, level: 1, exact: true });
 const composer = (page: Page) => page.getByRole("textbox", { name: "消息", exact: true });
 
-for (const width of [390, 320]) test(`topic rename and recoverable deletion target one topic across devices (${width}px)`, async ({ browser }, info) => {
+for (const width of [390, 320]) test(`topic rename and archive target one topic across devices (${width}px)`, async ({ browser }, info) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "topic-actions-"));
   let hub = await HubServer.start({ stateDir: root, clientDir: path.resolve("dist") });
   const mobile = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: true });
@@ -65,13 +65,14 @@ for (const width of [390, 320]) test(`topic rename and recoverable deletion targ
     await expect(directory(phone).getByRole("button", { name: "管理话题「活动安排」", exact: true })).toBeFocused();
     await phone.screenshot({ path: info.outputPath(`topic-directory-${width}.png`), animations: "disabled" });
     await directory(phone).getByRole("button", { name: "管理话题「活动安排」", exact: true }).click();
-    await actions(phone).getByRole("button", { name: "删除话题", exact: true }).click();
-    await expect(removal(phone)).toContainText("从所有设备移除此话题，群组和其他话题不受影响。");
+    await actions(phone).getByRole("button", { name: "归档话题", exact: true }).click();
+    await expect(removal(phone)).toContainText("归档后其他话题和群组保持不变。");
+    await expect(removal(phone)).toContainText("全部话题 → 已归档");
     await removal(phone).getByRole("button", { name: "取消", exact: true }).click();
     expect((await hub.store.conversations("owner")).find(c => c.id === sibling.id)!.archived).toBe(false);
     await directory(phone).getByRole("button", { name: "管理话题「活动安排」", exact: true }).click();
-    await actions(phone).getByRole("button", { name: "删除话题", exact: true }).click();
-    await removal(phone).getByRole("button", { name: "删除话题", exact: true }).click();
+    await actions(phone).getByRole("button", { name: "归档话题", exact: true }).click();
+    await removal(phone).getByRole("button", { name: "归档话题", exact: true }).click();
     await expect(removal(phone)).toHaveCount(0);
     await expect(directory(phone).getByRole("button", { name: "管理话题「活动安排」", exact: true })).toHaveCount(0);
     await directory(phone).getByRole("button", { name: "关闭话题列表", exact: true }).click();
@@ -82,14 +83,14 @@ for (const width of [390, 320]) test(`topic rename and recoverable deletion targ
     const port = Number(new URL(hub.url).port); await hub.close();
     await phone.getByRole("button", { name: "更多聊天操作", exact: true }).click();
     await expect(phone.getByRole("button", { name: "重命名话题", exact: true })).toBeDisabled();
-    await expect(phone.getByRole("button", { name: "删除话题", exact: true })).toBeDisabled();
+    await expect(phone.getByRole("button", { name: "归档话题", exact: true })).toBeDisabled();
     await phone.keyboard.press("Escape");
     hub = await HubServer.start({ stateDir: root, port, clientDir: path.resolve("dist") });
     await waitForClientOnline(phone); await waitForClientOnline(observer);
     await phone.getByRole("button", { name: "更多聊天操作", exact: true }).click();
-    await phone.getByRole("button", { name: "删除话题", exact: true }).click();
+    await phone.getByRole("button", { name: "归档话题", exact: true }).click();
     await phone.screenshot({ path: info.outputPath(`topic-delete-${width}.png`), animations: "disabled" });
-    await removal(phone).getByRole("button", { name: "删除话题", exact: true }).click();
+    await removal(phone).getByRole("button", { name: "归档话题", exact: true }).click();
     await expect(removal(phone)).toHaveCount(0); await expect(title(phone, group.title)).toBeVisible();
     await expect(composer(phone)).toHaveValue("群组草稿");
     await expect(observer.locator(".archived-notice")).toBeVisible();
@@ -107,21 +108,21 @@ for (const width of [390, 320]) test(`topic rename and recoverable deletion targ
     await expect(composer(phone)).toHaveValue("这个话题的草稿"); await expect(composer(observer)).toBeVisible();
     // Desktop current-topic menu is equally explicit and stays scoped to the topic.
     await observer.getByRole("button", { name: "更多聊天操作", exact: true }).click();
-    await observer.getByRole("button", { name: "删除话题", exact: true }).click();
+    await observer.getByRole("button", { name: "归档话题", exact: true }).click();
     await expect(removal(observer)).toContainText("周末活动"); await observer.keyboard.press("Escape");
     expect((await hub.store.conversations("owner")).find(c => c.id === topic.id)!.archived).toBe(false);
     // Deleting the current topic from the directory also returns to its group.
     await phone.getByRole("button", { name: /全部话题$/ }).click();
     await directory(phone).getByRole("button", { name: "管理话题「周末活动」", exact: true }).click();
-    await actions(phone).getByRole("button", { name: "删除话题", exact: true }).click();
-    await removal(phone).getByRole("button", { name: "删除话题", exact: true }).click();
+    await actions(phone).getByRole("button", { name: "归档话题", exact: true }).click();
+    await removal(phone).getByRole("button", { name: "归档话题", exact: true }).click();
     await expect(directory(phone)).toHaveCount(0); await expect(title(phone, group.title)).toBeVisible();
     await expect(composer(phone)).toHaveValue("群组草稿");
     expect(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   } finally { await mobile.close(); await desktop.close(); await hub.close(); await rm(root, { recursive: true, force: true }); }
 });
 
-test("a delayed topic deletion does not override a newer notification navigation", async ({ page }) => {
+test("a delayed topic archive does not override a newer notification navigation", async ({ page }) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "topic-delete-navigation-"));
   const hub = await HubServer.start({ stateDir: root, clientDir: path.resolve("dist") });
   let release = () => {};
@@ -140,12 +141,12 @@ test("a delayed topic deletion does not override a newer notification navigation
       return update(...args);
     };
     await page.getByRole("button", { name: "更多聊天操作", exact: true }).click();
-    await page.getByRole("button", { name: "删除话题", exact: true }).click();
-    await removal(page).getByRole("button", { name: "删除话题", exact: true }).click();
+    await page.getByRole("button", { name: "归档话题", exact: true }).click();
+    await removal(page).getByRole("button", { name: "归档话题", exact: true }).click();
     await expect.poll(() => held).toBe(true);
     await page.evaluate(conversationId => window.dispatchEvent(new CustomEvent("tarocub-navigate", { detail: { conversationId } })), next.id);
     // The busy modal still exists, so inspect its underlying heading directly.
-    await expect(page.locator("h1[aria-label]")).toHaveAttribute("aria-label", next.title);
+    await expect(page.locator(".host-workspace:not([hidden]) .conversation-main h1[aria-label]")).toHaveAttribute("aria-label", next.title);
     release(); await expect(removal(page)).toHaveCount(0);
     await expect(title(page, next.title)).toBeVisible();
     await composer(page).fill("新话题草稿");

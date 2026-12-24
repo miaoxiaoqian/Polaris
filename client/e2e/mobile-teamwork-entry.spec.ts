@@ -71,12 +71,13 @@ test("phone lists saved workflows across real paired Hosts and opens the exact o
     await pair(page, a);
 
     const tabs = nav(page).getByRole("button");
-    await expect(tabs).toHaveText(["消息", "Bot", "工作流", "我的"]);
+    await expect(tabs).toHaveText(["消息", "任务", "Bot", "工作流", "我的"]);
     for (const button of await tabs.all()) {
       const box = await button.boundingBox();
       expect(box!.x).toBeGreaterThanOrEqual(0);
       expect(box!.x + box!.width).toBeLessThanOrEqual(320);
       expect(box!.height).toBeGreaterThanOrEqual(44);
+      expect(box!.width).toBeGreaterThanOrEqual(44);
     }
     const workflows = /\/api\/teamworks(?:\?.*)?$/;
     await page.route(workflows, route => route.abort());

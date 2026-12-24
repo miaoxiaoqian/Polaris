@@ -141,7 +141,13 @@ for (const width of [390, 1360]) test(`density changes layout without changing r
     await page.setViewportSize({ width, height: 844 }); await pair(page, hub);
     await expect(page.locator('html')).toHaveAttribute('data-density', width <= 760 ? 'compact' : 'standard');
     await page.screenshot({ path: info.outputPath('default-density.png'), animations: 'disabled' });
-    if (width > 760) await page.getByRole('button', { name: '按对话', exact: true }).click();
+    if (width > 760) {
+      // The two list layouts under comparison share the Classic switch.
+      await openSettings(page);
+      await page.getByLabel('桌面界面风格', { exact: true }).selectOption('classic');
+      await closeSettings(page);
+      await page.getByRole('button', { name: '按对话', exact: true }).click();
+    }
     await selectConversation(page, chat.title);
     await page.getByRole('textbox', { name: '消息', exact: true }).fill('切换密度也要保留这份草稿');
     const measurements: Record<string, number> = {};

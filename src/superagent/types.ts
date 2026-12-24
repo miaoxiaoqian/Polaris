@@ -98,6 +98,9 @@ export type SuperAgentTask = {
   reviewerTaskId: string | null;
   lastReview: ReviewReport | null;
   result: string | null;
+  /** Null for tasks without a human acceptance step. */
+  acceptanceCriteria?: string | null;
+  userAcceptedAt?: number | null;
   deliverables: TaskArtifact[];
   error: string | null;
   nextAttemptAt: number | null;

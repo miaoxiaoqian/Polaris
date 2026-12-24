@@ -1,10 +1,11 @@
-// Local TaroBird distribution. Delegate identity, enrollment, pairing and authorization to upstream CLI.
+// Polaris uses the same host CLI for pairing, enrollment and access control.
+import { taskHostDirectory } from "./host-directory.mjs";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createInterface } from "node:readline/promises";
 import { once } from "node:events";
 import { mkdtemp, rm, access } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as wait } from "node:timers/promises";
@@ -12,11 +13,9 @@ process.umask(0o077);
 process.chdir(fileURLToPath(new URL("..", import.meta.url)));
 const smoke = process.argv[2] === "--smoke";
 if (!smoke && (!process.stdin.isTTY || !process.stdout.isTTY)) throw Error("请在本机终端中打开。");
-const dir = smoke
-  ? await mkdtemp(join(tmpdir(), "tasks-launch-"))
-  : join(homedir(), "Library/Application Support/TaroBird-Tasks/host");
+const dir = smoke ? await mkdtemp(join(tmpdir(), "tasks-launch-")) : taskHostDirectory();
 const node = process.execPath,
-  cli = "bin/tarobot.mjs";
+  cli = "bin/polaris.mjs";
 const call = async (...args) =>
   JSON.parse(
     (await promisify(execFile)(node, [cli, ...args, "--state-dir", dir, "--json"], { timeout: 30000 }))
@@ -31,7 +30,7 @@ async function ask(question) {
   }
 }
 async function menu() {
-  console.log("TaroBird · 任务版\n仅使用独立的本机数据目录，不更改已安装的应用或原主机。");
+  console.log("Polaris · 任务版\n仅使用独立的本机数据目录，不更改已安装的应用或原主机。");
   for (;;) {
     const mode = await ask(
       "\n回车 启动  ·  1 飞书消息  ·  2 飞书清单  ·  3 微信  ·  4 查看配置  ·  q 退出\n> ",
@@ -50,7 +49,7 @@ async function main() {
     () => true,
     () => false,
   );
-  if (!exists) await call("init", "--name", "TaroBird 任务版");
+  if (!exists) await call("init", "--name", "Polaris 任务版");
   if ((await call("status")).service?.running) throw Error("already");
   host = spawn(node, [cli, "run", "--state-dir", dir], { stdio: ["ignore", "pipe", "inherit"] });
   const closed = once(host, "exit");
@@ -77,7 +76,7 @@ async function main() {
     const board = await fetch(service.url + "/api/task-panel");
     if (!page.ok || board.status !== 401 || !p.loopback || !p.link || !p.inviteId) throw Error("smoke");
     console.log(
-      "OK: isolated TaroBird Host, CLI enrollment, browser invitation, HTTP 200 + protected board 401",
+      "OK: isolated Polaris Host, CLI enrollment, browser invitation, HTTP 200 + protected board 401",
     );
     return;
   }
@@ -90,7 +89,7 @@ async function main() {
     if (/^\d{8}$/.test(code)) {
       try {
         await call("devices", "approve", code);
-        console.log("已提交设备批准。请在浏览器点左侧「任务」展开右侧插件。");
+        console.log("已批准设备。请在浏览器打开侧栏「任务」查看待办清单。");
       } catch {
         console.log("未批准。请核对配对码并重启后重新配对。");
       }

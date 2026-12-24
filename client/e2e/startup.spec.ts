@@ -80,7 +80,7 @@ test("an offline page starts its cached Markdown worker after the Hub is stopped
     await expect(page.locator(".katex")).toHaveCount(1);
     await expect(page.locator(".markdown code .hljs-keyword")).toHaveText("const");
     await expect(page.locator(".markdown-pending")).toHaveCount(0);
-    await expect(page.locator(".offline-banner")).toBeVisible();
+    await expect(page.getByRole("button", { name: /^工作台：.+，离线$/ })).toBeVisible();
     await expect(page.getByRole("button", { name: "打开 离线排版助手", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "打开 alpha", exact: true })).toHaveCount(0);
     await expect(page.locator(".bot-tree-heading .online")).toHaveCount(0);
@@ -117,7 +117,7 @@ test("a missing chat chunk has recoverable feedback and retains the approved dev
     await hub.auth.approve(await page.getByLabel("配对码", { exact: true }).innerText(), "local-owner");
     await page.getByLabel("配对码", { exact: true }).waitFor({ state: "hidden" });
     await expect.poll(() => requested).toBe(1);
-    await expect(page.getByRole("status")).toHaveText("正在打开 TaroBird…");
+    await expect(page.getByRole("status")).toHaveText("正在打开 Polaris…");
     release();
     await expect(page.getByRole("alert")).toHaveText("聊天界面未能加载，请重试。");
     await page.getByRole("button", { name: "重试", exact: true }).click();
