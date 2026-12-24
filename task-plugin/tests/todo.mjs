@@ -376,20 +376,51 @@ export async function testTodos({ hub, page, tasks, button, out }) {
   assert.match(m.blocks[0].text, /标注每一项的核对结果/);
   if (process.env.QA_SHARED) assert.match(m.blocks[0].text, /补充版本号/);
   assert.doesNotMatch(JSON.stringify(m.blocks), /私人提醒/);
-  await hub.store.publishBotMessage("agent_qa", {
-    conversationId: m.conversationId,
-    replyTo: m.id,
-    status: "complete",
-    blocks: [{ type: "text", text: "已核对，需补上回滚验证。" }],
-  });
-  await hub.store.acknowledgeDelivery("agent_qa", m.id, { outcome: "completed" });
-  await hub.superAgentEngine.reconcile("owner");
-  await button("刷新任务").click();
+  const deliver = async (message, text) => {
+    await hub.store.publishBotMessage("agent_qa", {
+      conversationId: message.conversationId,
+      replyTo: message.id,
+      status: "complete",
+      blocks: [{ type: "text", text }],
+    });
+    await hub.store.acknowledgeDelivery("agent_qa", message.id, { outcome: "completed" });
+    await hub.superAgentEngine.reconcile("owner");
+    await button("刷新任务").click();
+  };
+  let delivery = m;
+  if (process.env.QA_SHARED) {
+    await deliver(m, "已整理首轮结果。");
+    await button("要求修改").click();
+    await tasks.getByLabel("修改意见").fill("仅针对第一版");
+    // Another device asks for a new delivery while this one is still editing.
+    const item = (await hub.taskPanel.board.read("owner", {})).items.find((r) => r.source === "weixin");
+    const engine = hub.superAgentEngine;
+    const { task } = await engine.taskDetail("owner", item.id);
+    await engine.decideDelivery("owner", item.id, "revise", task.version, "补充测试记录");
+    await engine.dispatchTask("owner", item.id);
+    [delivery] = await hub.store.pendingForBot("agent_qa");
+    assert.equal(delivery.conversationId, m.conversationId);
+    assert.doesNotMatch(JSON.stringify(delivery.blocks), /仅针对第一版|私人提醒/);
+  }
+  const expectedAttempts = before + (process.env.QA_SHARED ? 2 : 1);
+  await deliver(delivery, "已核对，需补上回滚验证。");
+  if (process.env.QA_SHARED) {
+    await button("验收通过").waitFor();
+    assert.equal(await button("保存修改意见").count(), 0);
+    await tasks.getByText(/查看旧版修改意见草稿/).click();
+    await button("沿用并编辑").click();
+    assert.equal(await tasks.getByLabel("修改意见").inputValue(), "仅针对第一版");
+    await button("取消").click();
+    console.log(
+      "PASS: a previous delivery's feedback cannot be submitted against a new result without review",
+    );
+  }
   await button("要求修改").click();
+  assert.equal(await tasks.getByLabel("修改意见").inputValue(), "");
   await tasks.getByLabel("修改意见").fill("请附上验证明细");
   await button("保存修改意见").click();
   await button("派发").or(button("审批并派发")).waitFor();
-  assert.equal(await attempts(), before + 1);
+  assert.equal(await attempts(), expectedAttempts);
   assert.equal(await row("发布清单").count(), 1);
   await button("打开执行会话").click();
   const source = page
@@ -434,7 +465,7 @@ export async function testTodos({ hub, page, tasks, button, out }) {
       await source.waitFor();
     }
   }
-  assert.equal(await attempts(), before + 1);
+  assert.equal(await attempts(), expectedAttempts);
   if (process.env.QA_TOUCH) await page.setViewportSize({ width: 1330, height: 850 });
   if (process.env.QA_ARCHIVE) {
     assert.ok(messageId);
@@ -456,7 +487,7 @@ export async function testTodos({ hub, page, tasks, button, out }) {
     assert.equal(await source.getAttribute("data-message-id"), messageId);
     await page.locator(".conversation-main:visible .archived-notice").waitFor();
     assert.equal(await page.locator(".conversation-main:visible .composer-wrap:visible").count(), 0);
-    assert.equal(await attempts(), before + 1);
+    assert.equal(await attempts(), expectedAttempts);
     await openTasks();
     assert.equal(await row(taskTitle).count(), 1);
     console.log(

@@ -142,10 +142,13 @@ export function TaskDetail({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ id: string; text: string }>();
-  const [feedback, setFeedback] = useState<string>();
+  // A new delivery can arrive while another device is reviewing the previous one.
+  const [feedback, setFeedback] = useState<{ version: number; text: string }>();
   const [epoch, reload] = useState(0);
   const [pending, confirm] = useState<{ action: Action; id: string; version: number }>();
   const task = detail?.task.id === selected ? detail.task : undefined;
+  const draft = feedback?.version === task?.version ? feedback?.text : undefined;
+  const canReview = task?.state === "completed" && task.acceptanceCriteria != null && !task.userAcceptedAt;
   // A child can advance without changing its parent's version.
   const refresh = selected !== rootId || task?.plan || error ? syncedAt : version;
   useEffect(() => {
@@ -179,7 +182,7 @@ export function TaskDetail({
   };
   const locked = busy || blocked || !!error || (selected === rootId && !!task && task.version < version);
   async function act(action: Action) {
-    if (!task || locked) return;
+    if (!task || locked || (action === "revise" && (!canReview || !draft?.trim()))) return;
     setBusy(true);
     setNotice(undefined);
     confirm(undefined);
@@ -188,7 +191,7 @@ export function TaskDetail({
         `tasks/${encodeURIComponent(task.id)}/${action}`,
         {
           expectedVersion: task.version,
-          ...(action === "revise" ? { feedback } : {}),
+          ...(action === "revise" ? { feedback: draft } : {}),
           ...(action === "approve" ? { autoDispatchAfter: true } : {}),
           ...(action === "retry" ? { confirmSideEffectRetry: true } : {}),
         },
@@ -362,16 +365,36 @@ export function TaskDetail({
               <pre>{task.result}</pre>
             </div>
           )}
+          {draft === undefined && feedback?.text.trim() && (
+            <details>
+              <summary>任务已更新，查看旧版修改意见草稿</summary>
+              <pre>{feedback.text}</pre>
+              {canReview && (
+                <button
+                  type="button"
+                  className="sa-btn"
+                  disabled={locked}
+                  onClick={() => setFeedback({ version: task.version, text: feedback.text })}
+                >
+                  沿用并编辑
+                </button>
+              )}
+            </details>
+          )}
           {task.state === "completed" &&
             task.acceptanceCriteria != null &&
             (task.userAcceptedAt ? (
               <p>已验收 · {new Date(task.userAcceptedAt).toLocaleString()}</p>
-            ) : feedback === undefined ? (
+            ) : draft === undefined ? (
               <div className="pol-tools">
                 <button className="sa-btn tt-main" disabled={locked} onClick={() => void act("accept")}>
                   验收通过
                 </button>
-                <button className="sa-btn" disabled={locked} onClick={() => setFeedback("")}>
+                <button
+                  className="sa-btn"
+                  disabled={locked}
+                  onClick={() => setFeedback({ version: task.version, text: "" })}
+                >
                   要求修改
                 </button>
               </div>
@@ -379,21 +402,22 @@ export function TaskDetail({
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (feedback.trim()) void act("revise");
+                  void act("revise");
                 }}
               >
                 <textarea
                   autoFocus
                   className="tt-notes"
                   aria-label="修改意见"
-                  value={feedback}
+                  value={draft}
+                  readOnly={busy}
                   maxLength={2000}
                   placeholder="说明还需要改什么"
-                  onChange={(e) => setFeedback(e.target.value)}
+                  onChange={(e) => setFeedback({ version: task.version, text: e.target.value })}
                 />
                 <p>保存后回到待处理，确认派发前不会执行。</p>
                 <div className="pol-tools">
-                  <button className="sa-btn tt-main" disabled={locked || !feedback.trim()}>
+                  <button className="sa-btn tt-main" disabled={locked || !draft.trim()}>
                     保存修改意见
                   </button>
                   <button className="sa-btn" type="button" onClick={() => setFeedback(undefined)}>
