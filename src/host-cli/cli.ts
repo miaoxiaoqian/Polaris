@@ -40,6 +40,7 @@ import { LocalHostClient, resetCliController } from "./client.js";
 import { withHostManagement } from "./management.js";
 import { runQueueCommand } from "./queue.js";
 import { runTasksCommand } from "./tasks.js";
+import { runSuperAgentCommand } from "./superagent.js";
 import { runSteeringCommand, steeringReceiptHint, steeringCommandFailure, steeringCommandNotice } from "./steering.js";
 import { runSideCommand } from "./side.js";
 import { runChangesCommand } from "./changes.js";
@@ -229,6 +230,10 @@ export const HOST_CLI_HELP = `TaroBird — 同一台主机，桌面与命令行�
                                         Claude 原生待处理消息：立即发送或原子撤回
     只补充指定当前任务；结果未确认时用原编号和原内容核对，不会排成下一轮。
     拒绝、未采纳或结果未确认时退出码为 1，原回执仍输出为 JSON；Bot 常规协作补充请用 messages send。
+  superagent overview|capabilities|list    Polaris 持久任务、审批与执行智能体能力视图
+  superagent create --text 文本 [--request-id ID] [--bot BOT]
+  superagent detail|dispatch|approve|pause|resume|cancel TASK_ID
+    高风险操作仍需在 Polaris 中完成审批；暂停执行不支持时如实返回引擎限制。
   tasks list CONVERSATION --bot BOT    查看原生子代理与后台任务
   tasks stop CONVERSATION --bot BOT --task ID [--request-id ID]
     仅停止指定任务；子步骤可能被所属代理重试，要结束整项工作请停止父代理。
@@ -407,6 +412,7 @@ export async function runHostCli(argv: string[]): Promise<void> {
     coordinator: { type: "string" }, members: { type: "string" },
     participants: { type: "string" }, supersedes: { type: "string" }, then: { type: "string" }, "if-running": { type: "boolean" }, recover: { type: "boolean" },
     member: { type: "string" }, history: { type: "string" }, "new-session": { type: "boolean" }, "needs-you": { type: "boolean" },
+    state: { type: "string" }, scope: { type: "string" }, auto: { type: "boolean" }, "confirm-side-effect": { type: "boolean" },
   } });
   const [command, sub, argument, ...extra] = p;
   const seenOptions = new Set<string>();
@@ -418,7 +424,7 @@ export async function runHostCli(argv: string[]): Promise<void> {
   if (command === "network" && !v.help && !["local", "select-lan", "status", "inspect", "recover", "create", "offer", "routes", "propose", "admit", "join", "reinstate", "leave", "remove"].includes(sub ?? "")) throw new Error("未知 network 命令。请执行 tarobot network --help。");
   if (v.help || !command || command === "help") { console.log(HOST_CLI_HELP); return; }
   if (extra.length) throw new Error("多余的位置参数。请执行 tarobot --help。");
-  const commands = ["managed-relay", "history", "attachments", "screens", "cloudflare", "workbench", "init", "run", "start", "stop", "restart", "status", "logs", "doctor", "enroll", "name", "drain", "drain-cancel", "service", "bots", "queue", "side", "tasks", "steer", "changes", "bus", "teamwork", "groups", "messages", "tickets", "widgets", "engines", "folders", "conversations", "devices", "pair", "network", "update", "backups", "backup", "restore", "directory", "integrations"];
+  const commands = ["managed-relay", "history", "attachments", "screens", "cloudflare", "workbench", "init", "run", "start", "stop", "restart", "status", "logs", "doctor", "enroll", "name", "drain", "drain-cancel", "service", "bots", "queue", "side", "tasks", "superagent", "steer", "changes", "bus", "teamwork", "groups", "messages", "tickets", "widgets", "engines", "folders", "conversations", "devices", "pair", "network", "update", "backups", "backup", "restore", "directory", "integrations"];
   if (!commands.includes(command)) throw new Error(`未知命令：${command}。请执行 tarobot --help。`);
   const allowed: Record<string, string[]> = {
     "managed-relay": ["config", "apply", "verify-replacement", "watch", "stop-watch"],
@@ -438,6 +444,7 @@ export async function runHostCli(argv: string[]): Promise<void> {
     messages: sub === "mesh" ? ["enabled"] : ["ids", "before", "through", "yes", "to", "source-bot", "text-file", "file", "new-conversation", "message", "timeout", "out", "request-id", "from", "bot", "context-message", "cross-host", "delivery", "follow-up-to", "enabled", ...(sub === "send" ? ["host", "engine", "model"] : sub === "pair" ? ["host"] : [])],
     queue: ["bot", "message", "before", "last", "text", "text-file", "revision", "request-id"],
     tasks: ["bot", "task", "token", "yes", "request-id"],
+    superagent: ["bot", "task", "text", "text-file", "title", "workspace", "role", "state", "scope", "request-id", "yes", "auto", "confirm-side-effect"],
     attachments: ["conversation", "ids", "sort", "offset", "yes"],
     steer: ["bot", "target", "text", "request-id", "mode", "message"],
     side: ["bot", "text", "text-file", "file", "timeout", "request-id"],
@@ -469,7 +476,7 @@ export async function runHostCli(argv: string[]): Promise<void> {
     }
     if (sub !== "pin" && (v.enabled !== undefined || v.global !== undefined)) throw new Error("--enabled 与 --global 仅支持 conversations pin。");
   }
-  const positionalLimit: Record<string, number> = { history: 3, screens: 3, cloudflare: 3, workbench: 3, engines: 2, backups: 2, integrations: 3, directory: 2, name: 2, bots: 3, queue: 3, tasks: 3, steer: 3, side: 3, changes: 3, bus: 3, teamwork: 3, groups: 3, messages: 3, tickets: 3, widgets: 3, folders: 3, conversations: 2, devices: 3, service: 2, network: 3, update: 3, backup: 2, restore: 2 };
+  const positionalLimit: Record<string, number> = { superagent: 3, history: 3, screens: 3, cloudflare: 3, workbench: 3, engines: 2, backups: 2, integrations: 3, directory: 2, name: 2, bots: 3, queue: 3, tasks: 3, steer: 3, side: 3, changes: 3, bus: 3, teamwork: 3, groups: 3, messages: 3, tickets: 3, widgets: 3, folders: 3, conversations: 2, devices: 3, service: 2, network: 3, update: 3, backup: 2, restore: 2 };
   if (command === "conversations" && (sub === "pi-session" || sub === "pin")) positionalLimit.conversations = 3;
   if (command === "bus" && ["list", "create", "prepare"].includes(sub ?? "")) positionalLimit.bus = 2;
   if (command === "teamwork" && ["list", "create"].includes(sub ?? "")) positionalLimit.teamwork = 2;
@@ -1154,6 +1161,7 @@ export async function runHostCli(argv: string[]): Promise<void> {
       else { const notice = steeringCommandNotice(sub, result); if (notice) console.error(notice); }
       return;
     }
+    if (command === "superagent") { await output(await runSuperAgentCommand(management.client, sub, argument, { bot: v.bot, task: v.task, text: v.text, "text-file": v["text-file"], title: v.title, workspace: v.workspace, role: v.role, state: v.state, scope: v.scope, "request-id": v["request-id"], yes: v.yes, auto: v.auto, "confirm-side-effect": v["confirm-side-effect"] }, id => console.error(`SuperAgent 请求编号：${id}。未确认结果时使用同一 --request-id ${id} 重试，不会重复执行。`))); return; }
     if (command === "tasks") { await output(await runTasksCommand(management.client, sub, argument, { bot: v.bot, task: v.task, token: v.token, yes: v.yes, "request-id": v["request-id"] }, id => console.error(`任务操作编号：${id}。结果未确认时使用原编号核对，不会自动重发。`))); return; }
     if (command === "side") {
       const abort = new AbortController(), stop = () => abort.abort(); process.once("SIGINT", stop); process.once("SIGTERM", stop);

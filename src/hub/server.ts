@@ -191,6 +191,8 @@ import { HubAuth, hashSecret, parsePublicKey, type AuthSession } from "./auth.js
 import { assertSafeBind, isLocalNetworkAddress, isLoopback, isTailscaleAddress, NATIVE_ORIGINS, type ListenerExposure } from "./network.js";
 import { TaskPanelPlugin } from "./task-panel/plugin.js";
 import { TaskBoard } from "./task-panel/board.js";
+import { SuperAgentEngine } from "./superagent/engine.js";
+import { handleSuperAgentRoute } from "./superagent/routes.js";
 import { HubError, HubStore, newId } from "./store.js";
 import { NOTIFICATION_OPTION_KEYS, notificationBotMuteSchema, notificationPreferencesSchema, notificationShowsPreview, pushSubscriptionSchema, pushRotationSchema, quietNow, type PushPayload } from "../client-protocol/push.js";
 import { genericNotificationBody } from "../client-protocol/notification-content.js";
@@ -232,6 +234,9 @@ export interface HubTlsListener { exposure?: ListenerExposure; host: string; por
 export interface HubServerOptions { pluginArtifactsDir?: string; officialPluginCatalog?: OfficialPluginCatalogOptions; voiceSettings?: HubVoiceSettings; asrSetup?: QwenAsrSetup; /** Internal lease duration override for isolated tests. */ drainLeaseMs?: number; /** Max silence before a foreground client socket stops suppressing pushes. */ foregroundTimeoutMs?: number; pushSender?: PushSender; relayCertMonitor?: Omit<RelayCertMonitorOptions, "db" | "stateDir" | "hubPublicKey" | "getHostName" | "getSharedRoutes" | "onAlertsChanged" | "onAlertTriggered" | "onAudit" | "onWarning">; relaySources?: RelaySources; screenUdpRelay?: ConstructorParameters<typeof HubRemoteScreen>[4]; exposure?: ListenerExposure; maxFileBytes?: number; managedBots?: BotManagerOptions; hostResourcesSampler?: () => Promise<OsProcessSample[]>; hostResourcesBotPids?: () => Map<string, number>; hostResourcesTurnPids?: (botId: string) => ReadonlyMap<string, readonly number[]> | undefined; hostResourcesKillPid?: (pid: number) => Promise<void>; hostResourcesStopBotTurn?: (botId: string, conversationId: string, userId: string) => Promise<boolean>; hostResourcesDesktopAppPid?: number | (() => number | undefined); hostResourcesSampleCacheTtlMs?: number; hostResourcesNow?: () => number; hostTerminalSpawner?: (options: { cwd: string; cols: number; rows: number }) => Promise<TerminalProcessHandle>; hostTerminalDefaultWorkspace?: string; hostTerminalIdleTimeoutMs?: number; stateDir: string; host?: string; port?: number; tls?: TlsOptions; instancePort?: number; edgePort?: number; tlsListeners?: HubTlsListener[]; push?: PushConfig; origins?: string[]; clientDir?: string; googleDocs?: () => Promise<GoogleDocs>; onWarning?: (code: string) => void; networkExchange?: typeof exchangeNetworkPeer; selfCheckRoute?: HostRoutesOptions["selfCheckRoute"] }
 export class HubServer {
   private taskPanel?: TaskPanelPlugin;
+  private superAgent?: SuperAgentEngine;
+  /** Read-only accessor for diagnostics and integration tests; all user operations go through HTTP or engine methods with ownerId. */
+  get superAgentEngine(): SuperAgentEngine | undefined { return this.superAgent; }
   private readonly relaySources: RelaySources;
   private readonly fragmentSockets = new WeakSet<WebSocket>();
   private readonly requestGuards = new WeakMap<IncomingMessage, () => Promise<void>>();
@@ -1076,6 +1081,16 @@ export class HubServer {
         id => taskHost.resolveBotDefaultWorkspace(id),
         (conversation, owner) => taskHost.broadcastConversation(conversation, c => c.session!.userId === owner, () => ({}), true)), options.stateDir);
       await hub.taskPanel.start();
+      hub.superAgent = new SuperAgentEngine(store, {
+        hostId: messageHostId(auth.publicKey),
+        announce: (conversation, owner) => taskHost.broadcastConversation(conversation, c => c.session?.userId === owner, () => ({}), true),
+        stopBot: (botId, params) => taskHost.callBot(botId, "stop", params, 5_000),
+        resolveBotWorkspace: id => taskHost.resolveBotDefaultWorkspace(id),
+        checkWorkspaceDirectory: p => stat(p).then(s => s.isDirectory()).catch(() => false),
+        isBotConnected: botId => Boolean(taskHost.bots.get(botId)?.ready),
+        canPauseExecution: () => false,
+      });
+      await hub.superAgent.start();
       await hub.agentBuses.reconcile();
       await hub.teamworks.interruptHeadlessRuns();
       // Discussion turns settled while stopped advance once; uncertain ones pause.
@@ -1122,6 +1137,7 @@ export class HubServer {
   beginShutdown(): void {
     this.stopping = true;
     this.taskPanel?.stop();
+    this.superAgent?.stop();
     for (const retry of this.queueWakeRetries.values()) clearTimeout(retry.timer);
     this.queueWakeRetries.clear();
     this.teamworkParticipants.close();
@@ -1148,6 +1164,7 @@ export class HubServer {
     const errors = new ShutdownErrors();
     await errors.run("network.cancel", () => { this.network.close(); this.networkAbort.abort(); });
     await errors.run("taskPanel.finish", () => this.taskPanel?.close());
+    await errors.run("superAgent.finish", () => this.superAgent?.close());
     await errors.run("network.finish", () => this.networkTick);
     await errors.run("file-center.cancel", () => this.fileCenter.cancel());
     await errors.run("asr-setup.close", () => this.asrSetup.close());
@@ -3297,6 +3314,15 @@ export class HubServer {
         else if (req.method !== "GET") throw new HubError("method_not_allowed", 405);
         res.setHeader("Cache-Control", "no-store");
         await reply(200, await this.taskPanel.read(userId)); return;
+      }
+      if (route === "/api/superagent" || route.startsWith("/api/superagent/")) {
+        const handled = await handleSuperAgentRoute({
+          route, method: req.method ?? "GET", query: url.searchParams, userId,
+          engine: this.superAgent, validateInQueue, requireOwner,
+          readBody: limit => this.jsonBody(req, limit ?? 512 * 1024),
+          reply: async (status, value) => { res.setHeader("Cache-Control", "no-store"); await reply(status, value); },
+        });
+        if (handled) return;
       }
       if (route === "/api/plugins/local-file-proof") {
         if (req.method !== "POST") throw new HubError("method_not_allowed", 405);

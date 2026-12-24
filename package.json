@@ -63,7 +63,8 @@
     "acknowledgements:check": "node scripts/acknowledgements.mjs check",
     "version:check": "node scripts/release-version.mjs check",
     "version:sync": "node scripts/release-version.mjs sync",
-    "version:bump": "node scripts/release-version.mjs bump"
+    "version:bump": "node scripts/release-version.mjs bump",
+    "superagent:db": "node --import tsx scripts/superagent-db.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.6.0",
