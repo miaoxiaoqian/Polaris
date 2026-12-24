@@ -423,9 +423,11 @@ describe("ManagedRelayServer control takeover and standby pool", () => {
       releaseStream!();
       expect(await held).toEqual({ status: 200, body: "managed-1:managed-2" });
 
-      // Shut down t1 and verify subsequent requests succeed through t2.
+      // HTTP "end" can precede the relay's socket "close". Wait for the only
+      // data slot to be released before requiring the next request to succeed.
       t1.stop();
-      await expect.poll(() => t2.online && relay.presence.length === 1, { timeout: 3000 }).toBe(true);
+      await expect.poll(() => t2.online && relay.presence.length === 1 && relay.status.connections === 0,
+        { timeout: 3000 }).toBe(true);
       expect(await httpsGet(relay.status.publicPort, "/ok")).toEqual({ status: 200, body: "managed:relay:managed-2:127.0.0.1:/ok" });
     } finally {
       releaseStream?.();

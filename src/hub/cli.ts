@@ -3,7 +3,6 @@ import { assignNewBotAvatar } from "./bot-avatar-default.js";
 import { guardHostDirectory, acquireHostAdmission } from "../host-cli/windows-state-admission.js";
 import { requireInitialized } from "../host-cli/setup.js";
 import { monitorServiceCrashes } from "../runtime/service-lifecycle-log.js";
-import { refreshDesktopHostNetworks } from "./desktop.js";
 import { RouteMonitor } from "./route-monitor.js";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -18,7 +17,6 @@ import { HubAuth, hashSecret } from "./auth.js";
 import { defaultHubDirectory, readHubConfig } from "./config.js";
 import { HubMaintenance } from "./maintenance.js";
 import { startHubLogRotation } from "./log-rotation.js";
-import { HubServer } from "./server.js";
 import { HubStore } from "./store.js";
 import { hubServiceCommand, inspectHubService, startHubControl } from "./service.js";
 import { RelayTunnels } from "../relay/tunnels.js";
@@ -121,6 +119,12 @@ export async function runHubCli(argv: string[]): Promise<void> {
     console.log(JSON.stringify(backupSummary(await backupHubState(directory, subcommand)), null, 2)); return;
   }
   if (command === "run") {
+    // Only a running Hub needs the full server and desktop network stack.
+    // Loading them for short CLI commands also initializes every agent adapter.
+    const [{ HubServer }, { refreshDesktopHostNetworks }] = await Promise.all([
+      import("./server.js"),
+      import("./desktop.js"),
+    ]);
     const releaseAdmission = await acquireHostAdmission(directory);
     let retainAdmission = false;
     try {

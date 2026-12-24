@@ -55,7 +55,10 @@ it("runs helper then original-session continuation through actual Gateway delive
   try {
     const ticket = await hub.dispatch.create(owner, "d", { requestId: "create", title: "Task", request: "Original task" });
     await hub.dispatch.dispatch(owner, "d", { requestId: "dispatch", ticketId: ticket.id, engine: "codex", model: "gpt-6.1-sol", effort: "high", assist: 1 });
-    await vi.waitFor(() => expect(requested).toBeDefined());
+    // The first turn includes Gateway delivery and a real HTTP round trip.
+    // Use the same bounded wait as the helper and continuation below.
+    await vi.waitFor(() => expect(requested).toBeDefined(), { timeout: 15_000 });
+    expect(parents).toHaveLength(1);
     expect(requested).toMatchObject({ status: 200, body: { state: "requested", remaining: 0 } });
     await hub.dispatch.sweep(); expect(helpers).toHaveLength(0); // Parent still owns the run.
     parentExit.release();
@@ -72,6 +75,8 @@ it("runs helper then original-session continuation through actual Gateway delive
     await vi.waitFor(async () => { await hub.dispatch.sweep(); expect((await hub.dispatch.show(owner, ticket.id)).status).toBe("needs_review"); }, { timeout: 15_000 });
     const final = await hub.dispatch.show(owner, ticket.id);
     expect(final.result).toContain("PARENT_FINAL");
+    expect(parents).toHaveLength(2);
+    expect(helpers).toHaveLength(1);
     expect(final.attempts.map(a => a.botId)).toEqual(["parent", "helper", "parent"]);
     expect(final.attempts.every(a => a.outcome === "completed")).toBe(true);
     expect(parents[1]!.conversationKey).toBe(parents[0]!.conversationKey);

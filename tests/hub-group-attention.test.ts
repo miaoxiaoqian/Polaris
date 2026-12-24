@@ -50,6 +50,12 @@ test("finds old unresolved cards across authorized topics, with exact source and
     })).message;
     const hidden = await publish(visible.id, approval(), "complete", visiblePrompt.id);
     const sealed = await publish(secret.id, question);
+    // Timestamps are monotonic within a room only. Give this cross-topic
+    // fixture a strict chronology so random IDs never decide its expected order.
+    const start = Date.now() - 1000;
+    for (const [index, card] of [early, topic, visiblePrompt, hidden, sealed].entries()) {
+      await store.db.run("UPDATE messages SET created_at=? WHERE id=?", [start + index, card.id]);
+    }
     const retired = await publish(archive.id, question);
     const privateCard = await publish(direct.id, question);
     const unrelatedCard = await publish(unrelated.id, question);
