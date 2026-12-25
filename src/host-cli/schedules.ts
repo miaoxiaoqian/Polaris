@@ -66,7 +66,9 @@ export async function runScheduleCommand(
       return job;
     }
     // Keep the plan and detailed failure messages out of ordinary list output.
-    return { schedulerAvailable, jobs: jobs.map(({ prompt, lastError, ...job }) => ({ ...job, failed: !!lastError })) };
+    return { schedulerAvailable, jobs: jobs.map(({ prompt, lastError, recentRuns, ...job }) => ({
+      ...job, failed: !!lastError, ...(recentRuns?.[0] && { latestRun: recentRuns[0] }),
+    })) };
   }
 
   if (command === "remove" && !options.yes) throw new Error("删除定时任务需加 --yes 确认。");

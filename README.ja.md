@@ -55,6 +55,10 @@
 
 毎朝 7 時半に始めるなら、時刻を 07:30 に変更し、タイムゾーンを指定します。次回の実行日時と結果を受け取る Polaris の会話を確認して、**スケジュールタスクを作成** を押します。ホストと Bot はオンラインにしておいてください。
 
+トレーニングの日だけ受け取りたい場合は「毎週」を選び、[月・水・金をまとめて指定](assets/product/polaris-tasks/weekly-days.png?raw=1)します。予定は 1 件で十分です。返信は[送信先の会話](assets/product/polaris-tasks/weekly-list.png?raw=1)、実行履歴は[タスクの詳細](assets/product/polaris-tasks/weekly-history.png?raw=1)で確認できます。
+
+[月曜の予定に水曜と金曜を追加する操作をスマホのデモで見る（13 秒）](assets/product/polaris-tasks/weekly-schedule.gif?raw=1)。デモと画面例にはサンプルデータを使用しています。
+
 <details>
 <summary>タスク一覧から実行時刻を設定する様子を見る（13 秒）</summary>
 

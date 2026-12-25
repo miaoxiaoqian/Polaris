@@ -4849,6 +4849,15 @@ host/CLI network suites. [Behavior and acceptance boundaries](client/local-conne
 - `src/state/cron-store.ts` and `src/runtime/cron-scheduler.ts` distinguish
   scheduling changes from run metadata. `src/gateway/group-schedules.ts`
   rechecks the conversation and its parent before private delivery.
+- `schedule-cadence.ts` recognizes one or more numeric weekdays at one
+  time. The editor and list use the same interpretation. Verify the full
+  calendar with `node --import tsx task-plugin/tests/schedule-calendar.mjs`.
+- `ScheduleActivity.tsx` and `use-schedule-refresh.ts` surface the next run and
+  bounded checks around a firing. `recentRuns` in the owner response projects
+  the newest ten [scheduler records](state-model.md#cron-jobsjson). CLI
+  `schedules list` retains the latest record and returns history by ID.
+  Cover late timers, duplicate wake-ups and rescheduling with `cron-scheduler`,
+  `gateway-schedules`, `host-cli-schedules` and browser `schedule-form`.
 - Regressions include `host-cli-schedules`, `client-schedule-draft`,
   `gateway-schedules`, `gateway-group-schedules`, `cron-store`, `cron-concurrency`,
   `cron-scheduler`, browser `schedule-form`, `schedules` and `creation`.

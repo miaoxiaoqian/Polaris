@@ -95,6 +95,7 @@ export function withGroupScheduleRuns(
       if (ROOM_UNAVAILABLE.has(code)) throw new CronAccessDeniedError(`group schedule room unavailable: ${code}`);
       throw error;
     }
-    return { outcome: "completed" };
+    // The room has the input. The receiving Bot's answer is a later event.
+    return { outcome: "submitted" };
   };
 }

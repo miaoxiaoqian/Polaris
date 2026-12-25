@@ -17,8 +17,20 @@ it("describes saved presets and exact minute intervals", () => {
   expect(scheduleCadence({ kind: "once", at: "2035-01-02T01:00:00Z" })).toBe("只执行一次");
 });
 
+it("labels multiple selected days in calendar order and localizes each name", () => {
+  const timing = { kind: "cron", expression: "30 7 * * 5,1,3" } as const;
+  expect(scheduleCadence(timing)).toBe("每周一、周三、周五 07:30");
+  expect(scheduleCadence({ ...timing, expression: "30 7 * * 0,6" })).toBe("每周六、周日 07:30");
+  expect(scheduleCadence({ ...timing, expression: "30 7 * * 0,1,2,3,4,5,6" })).toBe("每天 07:30");
+  setLocale("en");
+  expect(scheduleCadence(timing)).toBe("Every Mon, Wed, Fri at 07:30");
+  setLocale("ja");
+  expect(scheduleCadence(timing)).toBe("毎週 月、水、金 07:30");
+});
+
 it("does not misrepresent hourly-reset intervals, restricted days or unsupported cron syntax", () => {
-  for (const expression of ["*/45 * * * *", "*/7 * * * *", "*/0 * * * *", "0 9 1 * *", "0 9 * * 1,3,5", "0 9 * * MON", "0 25 * * *"]) {
+  for (const expression of ["*/45 * * * *", "*/7 * * * *", "*/0 * * * *", "0 9 1 * *", "0 9 * * 1,3,5-6",
+    "0 9 * * 1,1", "0 9 * * 0,7", "0 9 1 * 1,3,5", "0 9 * * MON", "0 25 * * *"]) {
     expect(scheduleCadence({ kind: "cron", expression })).toBe("自定义 Cron");
   }
   expect(scheduleCadence({ kind: "cron", expression: "  30   9 * * 1-5 " })).toBe("工作日 09:30");

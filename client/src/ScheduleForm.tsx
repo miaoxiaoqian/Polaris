@@ -3,6 +3,7 @@ import { Clock3 } from "lucide-react";
 import type { ScheduledTask } from "../../src/client-protocol/schedules.js";
 import { localeIntlTag, t, useLocale } from "./i18n.js";
 import { dailyPlanPrompt, groupNotice, previewSchedule, settings, type Draft, type Frequency, type scheduleDestinations } from "./schedule-draft.js";
+import { weekdayLabels, weekOrder } from "./schedule-cadence.js";
 
 // IANA names for the timezone suggestions; older WebViews simply get none.
 const timeZones: readonly string[] = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
@@ -29,8 +30,10 @@ export function ScheduleForm({ draft, editing, destinations, change, save, revie
 
   // A form can stay open past the displayed time. Recompute at that boundary.
   const [revision, setRevision] = useState(0);
-  const preview = useMemo(() => previewSchedule(settings(draft, editing)), [
-    draft.frequency, draft.day, draft.time, draft.at, draft.expression, draft.timezone, editing, locale, revision,
+  const weekdays = useMemo(weekdayLabels, [locale]);
+  const preview = useMemo(() => draft.frequency === "weekly" && !draft.days.length
+    ? { error: t("请至少选择一天。") } : previewSchedule(settings(draft, editing)), [
+    draft.frequency, draft.days, draft.time, draft.at, draft.expression, draft.timezone, editing, locale, revision,
   ]);
   useEffect(() => {
     if (!preview.at || retry) return;
@@ -47,8 +50,8 @@ export function ScheduleForm({ draft, editing, destinations, change, save, revie
       <label>{t("任务名称")}<input required maxLength={200} value={draft.title} placeholder={t("例如：每日工作简报")} onChange={e => change({ title: e.target.value })}/></label>
       <div className="schedule-prompt-label">
         <label htmlFor={promptId}>{t("任务内容")}</label>
-        {!editing && !draft.prompt && draft.frequency === "daily" && <button type="button" disabled={!draft.timezone.trim()} onClick={() => {
-          change({ title: draft.title || t("每日训练和采购"), prompt: example + "\n\n" });
+        {!editing && !draft.prompt && ["daily", "weekly", "weekdays"].includes(draft.frequency) && <button type="button" disabled={!draft.timezone.trim()} onClick={() => {
+          change({ title: draft.title || (draft.frequency === "daily" ? t("每日训练和采购") : t("训练和采购")), prompt: example + "\n\n" });
           promptRef.current?.focus();
         }}>{t("填入训练和采购示例")}</button>}
       </div>
@@ -60,7 +63,15 @@ export function ScheduleForm({ draft, editing, destinations, change, save, revie
       <legend>{t("执行计划")}</legend>
       <div className="schedule-fields"><label>{t("执行频率")}<select aria-label={t("执行频率")} value={draft.frequency} onChange={e => change({ frequency: e.target.value as Frequency })}><option value="daily">{t("每天")}</option><option value="weekdays">{t("工作日（周一至周五）")}</option><option value="weekly">{t("每周")}</option><option value="once">{t("只执行一次")}</option><option value="custom">{t("自定义 Cron")}</option></select></label>
       {draft.frequency !== "once" && draft.frequency !== "custom" && <label>{t("执行时间")}<input type="time" required value={draft.time} onChange={e => change({ time: e.target.value })}/></label>}</div>
-      {draft.frequency === "weekly" && <label>{t("星期")}<select aria-label={t("星期")} value={draft.day} onChange={e => change({ day: e.target.value })}>{[t("周日"),t("周一"),t("周二"),t("周三"),t("周四"),t("周五"),t("周六")].map((v,i)=><option key={i} value={i}>{v}</option>)}</select></label>}
+      {draft.frequency === "weekly" && <div className="schedule-week" role="group" aria-label={t("星期")}>
+        <span>{t("选择星期，可多选")}</span>
+        <div>{weekOrder.map(day =>
+          <button type="button" key={day} aria-label={weekdays[day]!.name} aria-pressed={draft.days.includes(day)}
+            onClick={() => change({ days: weekOrder.filter(value => draft.days.includes(value) !== (value === day)) })}>
+            {weekdays[day]!.short}
+          </button>
+        )}</div>
+      </div>}
       {draft.frequency === "once" && <label>{t("执行日期与时间")}<input type="datetime-local" required value={draft.at} onChange={e => change({ at: e.target.value })}/></label>}
       {draft.frequency === "custom" && <label>{t("Cron 表达式")}<input aria-label={t("Cron 表达式")} required maxLength={120} value={draft.expression} placeholder="0 9 * * 1-5" autoCapitalize="off" autoCorrect="off" spellCheck={false} autoComplete="off" onChange={e => change({ expression: e.target.value })}/><small>{t("五段格式：分钟、小时、日、月、星期。例如 0 9 * * 1-5 表示工作日 09:00。")}</small></label>}
       <label>{t("任务时区")}<input aria-label={t("任务时区")} required maxLength={100} value={draft.timezone}
@@ -77,7 +88,7 @@ export function ScheduleForm({ draft, editing, destinations, change, save, revie
         {preview.at ? <>
           {editing && !editing.enabled ? t("启用后预计执行") : t("预计下次执行")}
           <time dateTime={preview.at}>{new Intl.DateTimeFormat(localeIntlTag(locale), {
-            timeZone: draft.timezone.trim(), dateStyle: "medium", timeStyle: "short",
+            timeZone: draft.timezone.trim(), dateStyle: draft.frequency === "weekly" ? "full" : "medium", timeStyle: "short",
           }).format(new Date(preview.at))}</time>
         </> : preview.error}
       </p>}

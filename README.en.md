@@ -55,6 +55,10 @@ In the current source build, open **Task → Scheduled tasks → New scheduled t
 
 For a daily 7:30 AM start, set the time and time zone. Check the next run and the Polaris conversation that will receive the result, then select **Create scheduled task**. Keep the host and Bot online.
 
+For training days only, choose **Weekly** and [select Monday, Wednesday and Friday](assets/product/polaris-tasks/weekly-days.png?raw=1) in one schedule. Read the brief in the [results conversation](assets/product/polaris-tasks/weekly-list.png?raw=1) or open [task details](assets/product/polaris-tasks/weekly-history.png?raw=1) for recent runs.
+
+[Watch the 13-second phone demo of adding Wednesday and Friday to a Monday schedule](assets/product/polaris-tasks/weekly-schedule.gif?raw=1). The demo and screenshots use sample data.
+
 <details>
 <summary>Watch the 13-second setup demo</summary>
 

@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { conversationSchema, idSchema } from "../client-protocol/index.js";
-import { scheduleMutationSchema, scheduleResultSchema, type ScheduledTask } from "../client-protocol/schedules.js";
+import { scheduleMutationSchema, scheduleResultSchema, type ScheduledTask, type ScheduleRun } from "../client-protocol/schedules.js";
+import type { CronJobRecord } from "../state/cron-store-schema.js";
 import { buildCronInput } from "../tools/cron-add-tool.js";
 import { LocaleSchema } from "../runtime/locale.js";
 import { buildCoreConversationKey, stableCoreNumericId } from "../core/message-normalizer.js";
@@ -10,6 +11,18 @@ import { redactSecrets } from "../runtime/secret-redaction.js";
 import { GatewayReceipts } from "./receipts.js";
 import type { GatewayChannel } from "./channel.js";
 import type { GatewayServiceOptions } from "./service.js";
+
+function recentRuns(job: CronJobRecord): ScheduleRun[] {
+  const runs = job.runHistory.map<ScheduleRun>(({ ranAt, success, outcome }) => ({
+    ranAt, outcome: outcome ?? (success ? "completed" : "failed"),
+  })).reverse();
+  // Admission disables a one-shot before it has an outcome. A recovered
+  // unknown claim already has a history row, including on older stores.
+  const claim = job.runOnceExecution;
+  if (job.runOnce && claim?.status === "started") runs.unshift({ ranAt: claim.startedAt, outcome: "started" });
+  if (claim?.status === "unknown" && runs[0]?.ranAt === claim.startedAt) runs[0].outcome = "unconfirmed";
+  return runs.slice(0, 10);
+}
 
 /** App task management uses the worker's existing durable store and scheduler.
  * Historical lark:gw_ keys are retained; no Feishu transport is involved. */
@@ -20,13 +33,17 @@ export function gatewaySchedules(options: GatewayServiceOptions, channel: Gatewa
     if (!runtime) return { ok: false, error: "scheduler_unavailable" };
     if (method === "schedules.list") {
       z.object({}).strict().parse(raw);
-      const snapshot = createCronSnapshotter();
+      const now = new Date();
+      const snapshot = createCronSnapshotter(now);
       const jobs: ScheduledTask[] = (await runtime.store.list()).filter(job => job.channel === "lark" && job.larkChatId?.startsWith("gw_")).map(job => ({
         id: job.id, conversationId: job.larkChatId!, title: job.description || job.prompt.slice(0, 80), prompt: job.prompt,
         timezone: job.timezone ?? "UTC", timing: job.runOnce ? { kind: "once", at: job.targetAt ?? "" } : { kind: "cron", expression: job.cronExpr },
         ...(job.runOnce && !job.targetAt ? { validationError: "missing_run_time" as const } : {}),
+        ...(job.runOnce && !job.enabled && job.targetAt && Date.parse(job.targetAt) <= now.getTime()
+          ? { resumeRequiresNewTime: true as const } : {}),
         sessionMode: job.sessionMode, deliveryMode: job.deliveryMode, enabled: job.enabled, updatedAt: job.updatedAt,
         nextRunAt: snapshot(job).nextRunAt, lastRunAt: job.lastRunAt ?? null, lastError: job.lastError ? redactSecrets(job.lastError) : null,
+        recentRuns: recentRuns(job),
       }));
       return { jobs, schedulerAvailable: true };
     }
@@ -61,6 +78,9 @@ export function gatewaySchedules(options: GatewayServiceOptions, channel: Gatewa
         try {
           if (mutation.action === "remove") await runtime.store.remove(old.id, mutation.expectedUpdatedAt);
           else await runtime.store.update(old.id, mutation.action === "enabled" ? { enabled: mutation.enabled } : {
+            // An edit in the owner panel or CLI is not a request to retry a
+            // disabled one-shot whose previous outcome is unknown.
+            enabled: old.enabled,
             prompt: input!.prompt, description: input!.description, cronExpr: input!.cronExpr, timezone: input!.timezone,
             runOnce: input!.runOnce ?? false, targetAt: input!.targetAt ?? null, sessionMode: input!.sessionMode,
           }, mutation.expectedUpdatedAt);

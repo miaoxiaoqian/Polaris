@@ -43,6 +43,39 @@
 
 群聊确认只对当前草稿有效。修改后请再核对一次。重新启用群聊任务也需要确认。刷新列表后，原来展开的删除确认会收起。
 
+### 每周选几天
+
+只想在训练日收到简报，可以把「执行频率」改成「每周」。例如周一、三、五早上 07:30，各点一次对应的按钮。再点一次可以取消。核对选中的星期、时区和「预计下次执行」，保存后只会有一条计划。休息日也要买菜时，建议保留「每天」。
+
+已有周一的计划时，点「编辑」，再选「周三」和「周五」，最后点「保存修改」。[看 13 秒手机演示](../../assets/product/polaris-tasks/weekly-schedule.gif?raw=1)。修改后，之前的调度记录仍留在这条任务下。
+
+在手机上按返回键、按 Esc 或点关闭时，若有未保存的改动，点「继续编辑」可回到刚才的位置。关闭整个应用或刷新标签页前请先保存。
+
+<p align="center">
+  <a href="../../assets/product/polaris-tasks/weekly-days.png?raw=1"><img src="../../assets/product/polaris-tasks/weekly-days.png" width="31%" alt="每周选周一、三、五，设为上海时间 07:30，核对下一次日期和私聊。"></a>
+  <a href="../../assets/product/polaris-tasks/weekly-list.png?raw=1"><img src="../../assets/product/polaris-tasks/weekly-list.png" width="31%" alt="同一条训练安排和买菜清单同时显示下次时间、最近记录和接收结果的私聊。"></a>
+  <a href="../../assets/product/polaris-tasks/weekly-history.png?raw=1"><img src="../../assets/product/polaris-tasks/weekly-history.png" width="31%" alt="点任务详情查看周一、三、五的三条示例记录。"></a>
+</p>
+
+截图取自隔离主机的手机浏览器视口，使用示例计划和模拟记录。点击图片可放大。
+
+### 看简报有没有执行
+
+先看卡片的「最近记录」，点「结果对话」读正文。点「任务详情」可核对原指令和最近十条记录，按最新在前排列。时间使用任务设置的时区，改过时区时也按当前设置显示。
+
+| 看到的状态 | 下一步 |
+| --- | --- |
+| 已启动 | 单次任务已被主机接手，先等结果。不要立即重复创建 |
+| 调度完成、已发到群聊 | 打开结果对话。群聊刚收到任务时，Agent 的回复可能还在路上 |
+| 已错过 | 单次任务超过一小时的补跑窗口，已停用。仍需执行时，编辑为未来时间并手动启用 |
+| 未完成、预算不足，未执行 | 展开详情查看最近的错误，检查预算、权限和接收位置 |
+| 静默，未发送 | 这次没有发送结果。先检查原任务的静默设置 |
+| 结果待确认 | 主机无法确认上次的结果。先核对对话和实际操作，再决定是否启用 |
+
+在列表等候时，应用到点会自动查看几次结果。编辑中、等待操作确认或切到后台时会暂停。若处理时间较长，点「刷新」即可。刷新只查询记录。
+
+短暂断网时，列表会标明仍显示上次记录。若提示请求过于频繁，请稍后再刷新。若登录失效或主机拒绝访问，列表会暂时隐藏。重新连接主机或恢复权限后再查看。
+
 ### 可复制的任务内容
 
 ```text
@@ -133,10 +166,11 @@ polaris_tasks todo --text "整理访谈材料" --notes "保留分组" --criteria
 
 ### 用命令行管理定时任务
 
-在仓库根目录构建后，可以用[示例配置](examples/daily-schedule.json)预览下次执行时间。预览只读本地文件，不需要登录或启动主机。输出中 `localTime` 使用计划时区，`nextRunAt` 为 UTC 时间。
+在仓库根目录构建后，可以用[每天](examples/daily-schedule.json)或[每周一、三、五](examples/weekly-schedule.json)的配置预览下次执行时间。预览只读本地文件，不需要登录或启动主机。输出中 `localTime` 使用计划时区，`nextRunAt` 为 UTC 时间。
 
 ```bash
 node bin/polaris.mjs schedules preview --from docs/polaris/examples/daily-schedule.json
+node bin/polaris.mjs schedules preview --from docs/polaris/examples/weekly-schedule.json
 ```
 
 实际管理沿用上文的 `TASK_DIR` 和已授权的主机所有者身份。先运行 `node bin/polaris.mjs conversations local --state-dir "$TASK_DIR"` 核对对话和成员。把示例配置复制为自己的 `plan.json`，按需替换时间、时区、文件名和指令。每天 07:30 对应 `30 7 * * *`。一次性计划把 `timing` 改为 `{"kind":"once","at":"2030-01-15T07:30"}`，换成所需的未来时间。
@@ -152,7 +186,7 @@ polaris_schedules list --bot BOT
 
 | 操作 | 参数 |
 | --- | --- |
-| 核对完整内容和上次错误 | `list ID --bot BOT` |
+| 查看完整内容、最近一次错误和调度记录 | `list ID --bot BOT`。普通列表只显示最新一条 `latestRun`，指定 ID 可读 `recentRuns`。旧主机可能没有这些字段 |
 | 创建 | `create --bot BOT --conversation CHAT --from plan.json` |
 | 替换名称、指令、时间和上下文设置 | `update ID --bot BOT --conversation CHAT --revision TIME --from plan.json` |
 | 暂停或恢复 | `pause ID --bot BOT --conversation CHAT --revision TIME`，恢复时用 `resume` 代替 `pause` |

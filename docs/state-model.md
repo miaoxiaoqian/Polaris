@@ -137,7 +137,7 @@ These rules apply across most state files.
 
 ### JSON storage primitive
 
-[src/state/json-store.ts](../src/state/json-store.ts:1) is the shared primitive for most structured state.
+[src/state/json-store.ts](../src/state/json-store.ts) is the shared primitive for most structured state.
 
 It provides:
 
@@ -323,7 +323,7 @@ Do not commit a real instance's configuration or recovery backups.
 
 ### Owner
 
-[src/state/access-store.ts](../src/state/access-store.ts:1)
+[src/state/access-store.ts](../src/state/access-store.ts)
 
 ### Purpose
 
@@ -370,7 +370,7 @@ Leaking this file exposes pairing codes, authorized chats, and chat/user linkage
 
 ### Owner
 
-[src/state/session-store.ts](../src/state/session-store.ts:1)
+[src/state/session-store.ts](../src/state/session-store.ts)
 
 ### Purpose
 
@@ -449,7 +449,7 @@ It exposes chat IDs and engine session identifiers, which are operationally sens
 
 ### Owner
 
-[src/state/runtime-state.ts](../src/state/runtime-state.ts:1)
+[src/state/runtime-state.ts](../src/state/runtime-state.ts)
 
 ### Purpose
 
@@ -487,7 +487,7 @@ Low sensitivity, but high correctness importance.
 
 ### Owner
 
-[src/state/usage-store.ts](../src/state/usage-store.ts:1)
+[src/state/usage-store.ts](../src/state/usage-store.ts)
 
 ### Purpose
 
@@ -541,11 +541,11 @@ It reveals usage volume, cost, and activity timing.
 
 ### Owner
 
-[src/state/cron-store.ts](../src/state/cron-store.ts:1)
+[src/state/cron-store.ts](../src/state/cron-store.ts)
 
 ### Purpose
 
-Stores persistent Telegram scheduled tasks.
+Stores the Bot’s scheduled tasks and recent run history, including tasks managed through the Polaris App and CLI.
 
 Schema:
 
@@ -554,7 +554,7 @@ Schema:
   - `chatId`
   - `userId`
   - `chatType`
-  - `cronExpr`
+  - `cronExpr` and `timezone`
   - `prompt`
   - `description?`
   - `enabled`
@@ -566,24 +566,27 @@ Schema:
   - `timeoutMins`
   - `maxFailures`
   - `createdAt`
-  - `updatedAt`
+  - `updatedAt` and optional `scheduleUpdatedAt`
   - `lastRunAt?`
   - `lastSuccessAt?`
   - `lastError?`
   - `failureCount`
-  - `runHistory[]`
+  - `runHistory[]` with up to ten entries in write order. Each has `ranAt`, `success`, an optional `error` and an optional `outcome` for `submitted`, `muted`, `missed`, `budget_exhausted` or `unconfirmed`. Older entries retain the scheduler verdict alone.
 
 ### Authoritative data
 
-This file is authoritative for which scheduled jobs exist and whether they are enabled. Before a `runOnce` executor can cause effects, queue admission atomically persists an optional `runOnceExecution` claim and sets `enabled=false`. The claim contains an ID, actual start time, manual/scheduled trigger, PID and available native process epoch. A revision check prevents two schedulers from admitting the same configured one-shot. Existing records without claims remain readable; even older readers preserve the disabled flag. Successful/failed completion clears only its own claim. A confirmed dead owner is recovered as `unknown`, with an unconfirmed-result history/error and no automatic retry or failure-count increment. Live or unverifiable owners are not stolen. This is an at-most-once admission boundary, not exactly-once side effects: a crash after the claim write can leave zero or partial effects. Users must check the outcome before explicitly re-enabling a task; changing its target time also rearms it. A manual `/cron run` on an enabled one-shot still consumes that one-shot, as before; it does not silently rearm a disabled/unknown task.
+This file is authoritative for which scheduled jobs exist and whether they are enabled. Before a `runOnce` executor can cause effects, queue admission atomically persists an optional `runOnceExecution` claim and sets `enabled=false`. The claim contains an ID, actual start time, manual/scheduled trigger, PID and available native process epoch. A revision check prevents two schedulers from admitting the same configured one-shot. Existing records without claims remain readable; even older readers preserve the disabled flag. Successful/failed completion clears only its own claim. A confirmed dead owner is recovered as `unknown`, with an unconfirmed-result history/error and no automatic retry or failure-count increment. Live or unverifiable owners are not stolen. This is an at-most-once admission boundary, not exactly-once side effects: a crash after the claim write can leave zero or partial effects. Check the outcome before explicitly re-enabling a task. A direct store update can rearm a claim by changing the target. App and CLI edits pass the existing enabled state so a disabled task stays disabled until explicitly enabled. A manual `/cron run` on an enabled one-shot still consumes that one-shot, as before; it does not silently rearm a disabled/unknown task.
 
 For App/Feishu shared conversation queues, `timeoutMins` starts when the queued executor is admitted, not when it is enqueued. Scheduler shutdown records a `cron.skipped` interruption rather than increasing task failure counts. A one-shot still waiting in the queue at clean shutdown remains enabled, and cancellation during the claim write releases it only if the claim/revision still belongs to that unstarted execution. An already admitted one-shot interrupted by shutdown remains disabled and reports an unconfirmed result. Persistent claim writes are required for admission: a storage error prevents execution. App/Feishu and optional Telegram executors await the admission callback at their actual queue/notification boundary. Recurring jobs track consecutive `failureCount`, keep the latest 10 `runHistory` entries, and are disabled when `failureCount >= maxFailures`. Use `/cron mode <job-id> new_per_run` to update older recurring jobs that were persisted with `sessionMode: "reuse"` before isolated cron runs became the default.
+
+The owner schedule API exposes up to ten recent timestamps and outcomes in reverse order. An admitted one-shot may have a temporary `started` entry. The API omits claim identity and historical error text from this list. The separate last error uses the existing redaction policy. A group input marked `submitted` can still be awaiting its Bot reply.
 
 ### Write rules
 
 - built on `JsonStore`
 - writes are serialized per `CronStore` instance
 - scheduler and `/cron` commands should share the active runtime store where possible
+- A missed one-shot is a conditional decision on the exact enabled revision. Record the miss and disable that job in one write. A stale timer leaves the current version and its history untouched. Recheck the wall clock on timeout as well as at startup. More than one hour late is outside the catch-up window.
 
 ### Recovery rules
 
@@ -611,7 +614,7 @@ Related migration and asset paths:
 
 ### Owner
 
-[src/state/board-service.ts](../src/state/board-service.ts:1) owns the shared use-case boundary and typed errors. [src/state/sqlite-kanban-repository.ts](../src/state/sqlite-kanban-repository.ts:1) owns schema, transactions, migration, permissions, and diagnostics. [src/state/board-store.ts](../src/state/board-store.ts:1) remains the current domain-behavior and compatibility facade behind the service.
+[src/state/board-service.ts](../src/state/board-service.ts) owns the shared use-case boundary and typed errors. [src/state/sqlite-kanban-repository.ts](../src/state/sqlite-kanban-repository.ts) owns schema, transactions, migration, permissions, and diagnostics. [src/state/board-store.ts](../src/state/board-store.ts) remains the current domain-behavior and compatibility facade behind the service.
 
 ### Purpose
 
@@ -737,7 +740,7 @@ The database, WAL/SHM files, retained migration backups, exports, and asset dire
 
 ### Owner
 
-[src/state/mini-bus-store.ts](../src/state/mini-bus-store.ts:1)
+[src/state/mini-bus-store.ts](../src/state/mini-bus-store.ts)
 
 ### Purpose
 
@@ -799,7 +802,7 @@ It reveals group chat IDs, topic IDs, peer topology, and operator workflow inten
 
 ### Owner
 
-[src/state/file-workflow-store.ts](../src/state/file-workflow-store.ts:1)
+[src/state/file-workflow-store.ts](../src/state/file-workflow-store.ts)
 
 ### Purpose
 
@@ -857,7 +860,7 @@ It contains local file paths, chat IDs, and summaries of processed content.
 
 ### Owner
 
-[src/state/audit-log.ts](../src/state/audit-log.ts:1)
+[src/state/audit-log.ts](../src/state/audit-log.ts)
 
 ### Purpose
 
@@ -908,7 +911,7 @@ It may contain prompts, error details, chat IDs, workflow metadata, and operatio
 
 ### Owner
 
-[src/state/instance-lock.ts](../src/state/instance-lock.ts:1)
+[src/state/instance-lock.ts](../src/state/instance-lock.ts)
 
 ### Purpose
 
@@ -967,7 +970,7 @@ Useful for diagnosis only.
 ### Write rules
 
 - append as process output streams
-- subject to rotation via [src/state/log-rotation.ts](../src/state/log-rotation.ts:1)
+- subject to rotation via [src/state/log-rotation.ts](../src/state/log-rotation.ts)
 
 ### Recovery rules
 
@@ -1054,7 +1057,7 @@ User-chosen output path, not a fixed in-place state file.
 
 ### Owner
 
-[src/state/archive.ts](../src/state/archive.ts:1)
+[src/state/archive.ts](../src/state/archive.ts)
 
 ### Purpose
 
@@ -1097,7 +1100,7 @@ Where `channelRoot = dirname(stateDir)`, usually `~/.cctb/`.
 
 ### Owner
 
-[src/bus/bus-registry.ts](../src/bus/bus-registry.ts:1)
+[src/bus/bus-registry.ts](../src/bus/bus-registry.ts)
 
 ### Purpose
 

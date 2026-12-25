@@ -59,6 +59,30 @@ it("keeps persisted one-shot tasks with missing execution times visible and repa
     expect(refreshed.jobs.find(job => job.id === invalid.id)).not.toHaveProperty("validationError");
     expect((await post({ ...existing, expectedUpdatedAt: repaired.updatedAt, action: "remove", requestId: "remove_repaired" })).status).toBe(200);
     expect(await store.get(healthy.id)).toEqual(healthy);
+    // A one-shot is disabled while claimed. Never expose a process identity
+    // or mistake it for a successfully delivered reminder.
+    const once = await store.add({ ...base, targetAt: at, runOnce: true, enabled: true });
+    const claimed = await store.claimRunOnce(once.id, once.updatedAt, "manual");
+    const readJob = async () => scheduledTasksSchema.parse(await (await fetch(endpoint, { headers })).json())
+      .jobs.find(j => j.id === once.id)!;
+    const live = await readJob();
+    expect(live.recentRuns).toEqual([{ ranAt: claimed.runOnceExecution!.startedAt, outcome: "started" }]);
+    expect(JSON.stringify(live)).not.toContain(claimed.runOnceExecution!.id);
+    await store.markRunOnceUnconfirmed(once.id, claimed.runOnceExecution!.id);
+    const unknown = await readJob();
+    expect(unknown.recentRuns).toEqual([{ ranAt: claimed.runOnceExecution!.startedAt, outcome: "unconfirmed" }]);
+    const moved = new Date(Date.now() + 2 * 86_400_000).toISOString();
+    expect((await post({ id: once.id, conversationId: conversation.id, expectedUpdatedAt: unknown.updatedAt,
+      action: "update", requestId: "change_unconfirmed", settings: { ...settings, timing: { kind: "once", at: moved } } })).status).toBe(200);
+    expect(await readJob()).toMatchObject({ enabled: false, nextRunAt: null, recentRuns: unknown.recentRuns });
+    for (let i = 0; i < 11; i++) {
+      await store.recordRun(once.id, { success: i === 10, ranAt: new Date(Date.UTC(2030, 1, i + 1)).toISOString(), error: "private fixture detail" });
+    }
+    const history = await readJob();
+    expect(history.recentRuns).toHaveLength(10);
+    expect(history.recentRuns?.[0]).toEqual({ ranAt: "2030-02-11T00:00:00.000Z", outcome: "completed" });
+    expect(history.recentRuns?.at(-1)).toEqual({ ranAt: "2030-02-02T00:00:00.000Z", outcome: "failed" });
+    expect(JSON.stringify(history)).not.toContain("private fixture detail");
   } finally { await scheduler.stop(); await channel.disconnect(); await hub.close(); await rm(root, { recursive: true, force: true }); }
 });
 it("App schedule HTTP operations are authorized, durable, replay-safe and fire through the shared scheduler and Gateway", async () => {

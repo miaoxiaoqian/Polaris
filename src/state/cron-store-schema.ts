@@ -21,6 +21,9 @@ export const CronChannelSchema = z.enum(["telegram", "lark"]);
 export const CronRunHistoryEntrySchema = z.object({
   ranAt: IsoTimestampSchema,
   success: z.boolean(),
+  // Preserve the distinction without interpreting a localized error or a
+  // later edit to the job. Older records have just the scheduler verdict.
+  outcome: z.enum(["missed", "budget_exhausted", "unconfirmed", "muted", "submitted"]).optional(),
   error: z.string().max(2000).optional(),
 });
 

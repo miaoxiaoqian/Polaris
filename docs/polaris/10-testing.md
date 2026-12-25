@@ -30,13 +30,15 @@ node task-plugin/start.mjs --smoke
 
 ```bash
 node bin/polaris.mjs schedules preview --from docs/polaris/examples/daily-schedule.json
+node bin/polaris.mjs schedules preview --from docs/polaris/examples/weekly-schedule.json
+node --import tsx task-plugin/tests/schedule-calendar.mjs
 node_modules/.bin/vitest run --maxWorkers=2 --testTimeout=15000 \
   tests/cron*.test.ts tests/core-cron.test.ts \
   tests/gateway-group-schedules.test.ts tests/gateway-schedules.test.ts tests/gateway-service.test.ts \
   tests/group-schedule-registrations.test.ts tests/shared-cron-commands.test.ts \
   tests/client-schedule*.test.ts tests/shared-tool-executor.test.ts tests/bot-dashboard.test.ts \
   tests/host-cli-schedules.test.ts tests/host-cli-agent-bus.test.ts tests/host-cli-entry.test.ts
-npm --prefix client run test:e2e -- schedule-form.spec.ts schedule-picker.spec.ts schedules.spec.ts creation.spec.ts layout-density.spec.ts iphone-duo.spec.ts
+npm --prefix client run test:e2e -- schedule-form.spec.ts schedule-picker.spec.ts schedules.spec.ts schedules-reconnect.spec.ts creation.spec.ts layout-density.spec.ts iphone-duo.spec.ts
 QA_TWO=1 node task-plugin/tests/ui.mjs
 node task-plugin/tests/phone.mjs
 ```
@@ -46,6 +48,16 @@ node task-plugin/tests/phone.mjs
 - 群聊任务勾选确认后粘贴新内容，立刻提交时应没有请求发出。重新确认后只提交一次。点删除但未确认时，从另一台设备更新任务，刷新后检查旧确认已收起。
 - 在测试主机按 CLI、手机、桌面的顺序读写同一条记录。核对重放同一请求、复用编号更换内容、跨端版本冲突、归档或失去权限、改期前已排队的回调和预算不足。
 - [每日简报示例](11-user-guide.md#每日训练和采购清单)中的食材差额另行手算核对。测试使用模拟模型，无法证明真实模型一定能读取个人计划或正确整理库存。
+
+### 每周计划和执行记录
+
+- [日历遍历](../../task-plugin/tests/schedule-calendar.mjs)另行按需运行。使用 2028 年的每一天，以当地 07:30 为起点，从次日开始逐日查找下一个选中的星期。17 个时区、127 种非空选择、366 个起点，共 790,194 例。用当地日历核对基准时刻，再逐一对比表单预览和主机返回的下次时间。无模型、网络或常驻计时器。
+- [周期和草稿](../../tests/client-schedule-draft.test.ts)检查星期清空、保存再编辑、另一台设备改时间和复杂表达式往返。[浏览器](../../client/e2e/schedule-form.spec.ts)在 320 像素宽度下检查可点范围。选群后修改星期必须重新确认。用 Esc 触发一次关闭，选择继续编辑，再模拟手机返回和 Esc，检查第二次取消仍保留草稿。实际表单与列表由[配对主机测试](../../client/e2e/schedules.spec.ts)串起。
+- [等待简报](../../client/e2e/schedules.spec.ts)使用单独的临时主机。让手机先看到一次待执行的任务，再启用主机的真实计时器。测试助手暂缓回复，等卡片显示「已启动」后再返回固定文字。观察列表自动更新为「调度完成」，展开只有一条记录，点「结果对话」能读到这条回复。确认执行一次，手机没有对定时任务接口发出写请求。
+- [计时器测试](../../tests/cron-scheduler.test.ts)用模拟时钟覆盖提前 30 秒、晚到 60 分钟和超过 60 分钟 1 毫秒。另让两次刷新持有同一旧版本，预期只写一条错过记录、停用一次、通知一次。先改期再运行旧回调时新记录必须逐字段不变。
+- 批量复测可用四个调度器实例，各自打开同一临时目录下的 `CronStore`，只接入计数用的执行器和通知函数。先创建 48 条过期 90 分钟的单次任务并保留初始快照，等分为保持原样、改到未来、暂停和删除四组。每个实例将原始快照交给 `scheduleJob` 三轮。等全部记录写入完成，再按任务 ID 对照状态和通知次数。不可对真实任务目录做这项测试。
+- [主机协议](../../tests/gateway-schedules.test.ts)先占用单次任务，再模拟结果无法确认、改期和再次启用前的读取。最近十条记录不带历史错误原文或进程身份。使用[命令行测试](../../tests/host-cli-schedules.test.ts)区分摘要和完整内容。让已到期的列表保持原版本，首次查看后最多重读三次。核对提前收到结果会停止重读，发起删除确认时不会调用刷新。
+- 在 390 像素宽的手机视口模拟自动读取先收到 503、再收到 408。第三次应显示最新记录并撤下旧记录提示。认证失败或拒绝访问时检查 401、403 各自对应的说明和隐藏的旧列表。限流时检查 429 对应的稍后重试提示。三种情况下把浏览器时钟再向前推进一小时，应无追加请求。手动刷新且恢复权限后重新显示列表。核对全程没有写请求。
 
 ## 本机更新与回退
 

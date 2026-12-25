@@ -21,6 +21,7 @@ async function appendAuditEventBestEffort(
 
 export type CronExecutionOutcome =
   | "completed"
+  | "submitted"
   | "reminder_sent"
   | "reminder_muted"
   | "budget_exhausted";
@@ -338,10 +339,11 @@ export class CronScheduler {
               ? "reminder muted (Bot did not run)"
               : executionOutcome === "reminder_sent"
                 ? "reminder sent (Bot did not run)"
-                : "Bot turn completed";
+                : executionOutcome === "submitted" ? "group input posted" : "Bot turn completed";
           await this.recordRunBestEffort(tracked.job(), executionOutcome === "budget_exhausted"
-            ? { success: false, ranAt, blocked: executionOutcome, error: hostT(job.locale, "预算已用尽，本次未执行。") }
-            : { success: true, ranAt });
+            ? { success: false, ranAt, outcome: executionOutcome, error: hostT(job.locale, "预算已用尽，本次未执行。") }
+            : { success: true, ranAt, outcome: executionOutcome === "submitted" ? "submitted"
+              : job.mute || executionOutcome === "reminder_muted" ? "muted" : undefined });
           await appendTimelineEventBestEffort(this.stateDir, {
             type: "cron.completed",
             instanceName: this.instanceName,
@@ -584,23 +586,27 @@ export class CronScheduler {
     }
     const delay = Math.max(0, targetMs - Date.now());
     const timer = setTimeout(() => {
-      if (delay > MAX_TIMEOUT_DELAY_MS) {
+      // Timeouts track elapsed time. After a clock change or suspension the
+      // wall clock may still be early or already outside the catch-up window.
+      if (this.running.get(job.id) !== entry) return;
+      const late = Date.now() - targetMs;
+      if (late < 0 || late > RUN_ONCE_MISSED_GRACE_MS) {
         this.scheduleJob(job);
         return;
       }
       this.runScheduled(job);
     }, Math.min(delay, MAX_TIMEOUT_DELAY_MS));
     timer.unref?.();
-    this.running.set(job.id, { stop: () => clearTimeout(timer) });
+    const entry = { stop: () => clearTimeout(timer) };
+    this.running.set(job.id, entry);
   }
 
   private async markRunOnceMissed(job: CronJobRecord, overdueMs: number): Promise<void> {
     const message = `missed scheduled run after downtime (${Math.round(overdueMs / 60_000)} minutes late)`;
     const ranAt = new Date().toISOString();
     try {
-      const failed = await this.store.recordRun(job.id, { success: false, error: message, ranAt }, job.updatedAt);
+      const failed = await this.store.recordRun(job.id, { success: false, outcome: "missed", error: message, ranAt }, job.updatedAt);
       if (!failed) return;
-      await this.store.update(job.id, { enabled: false }, failed.updatedAt);
       await appendTimelineEventBestEffort(this.stateDir, {
         type: "cron.skipped",
         instanceName: this.instanceName,
@@ -619,6 +625,9 @@ export class CronScheduler {
       if (error instanceof Error && error.message === "schedule_conflict") return;
       const detail = error instanceof Error ? error.message : String(error);
       this.logger.warn(`cron: failed to mark one-shot job ${job.id} as missed: ${detail}`);
+      // No confirmed write means no authority to announce a miss. A later
+      // refresh can retry the same version if it is still enabled.
+      return;
     }
     // A reminder the user asked for silently vanishing is the worst outcome:
     // they think it is still armed. Tell them through the same channel a job

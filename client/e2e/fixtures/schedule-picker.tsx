@@ -57,6 +57,7 @@ function Fixture() {
     archive: (id: string) => setConversations(old => old.map(c => c.id === id ? { ...c, archived: true } : c)),
     fail: (status: number, code: string) => { failure = new HubHttpError(status, code); },
     revise: () => { jobs[0] = { ...groupJob, title: "另一设备的标题", updatedAt: "2030-01-02T00:00:00.000Z" }; },
+    replaceJob: (patch: Partial<ScheduledTask>) => { jobs[0] = { ...groupJob, ...patch }; },
     removeBot: (id: string) => setBots(old => old.filter(bot => bot.id !== id)),
     keepFirst: (count: number) => setBots(old => old.slice(0, count)),
     hold: () => { hold = true; },

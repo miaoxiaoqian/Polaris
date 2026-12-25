@@ -3,11 +3,12 @@ import { scheduleDestination, type ScheduledTask, type ScheduleSettings } from "
 import { previewScheduleTime } from "../../src/runtime/cron-timing.js";
 import { normalizeCronTimezone } from "../../src/state/cron-timezone.js";
 import { t } from "./i18n.js";
+import { schedulePreset } from "./schedule-cadence.js";
 
 export type Frequency = "daily" | "weekdays" | "weekly" | "once" | "custom";
-export type Draft = { title: string; prompt: string; conversationId: string; frequency: Frequency; time: string; day: string; at: string; expression: string; timezone: string; sessionMode: ScheduleSettings["sessionMode"] };
+export type Draft = { title: string; prompt: string; conversationId: string; frequency: Frequency; time: string; days: number[]; at: string; expression: string; timezone: string; sessionMode: ScheduleSettings["sessionMode"] };
 export function fresh(conversationId = ""): Draft {
-  return { title: "", prompt: "", conversationId, frequency: "daily", time: "09:00", day: "1", at: "", expression: "0 9 * * *", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", sessionMode: "new_per_run" };
+  return { title: "", prompt: "", conversationId, frequency: "daily", time: "09:00", days: [1], at: "", expression: "0 9 * * *", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", sessionMode: "new_per_run" };
 }
 function localDate(value: string, timezone: string) {
   if (!Number.isFinite(Date.parse(value)) || !normalizeCronTimezone(timezone)) return "";
@@ -18,20 +19,27 @@ function localDate(value: string, timezone: string) {
 export function editDraft(job: ScheduledTask): Draft {
   const result = { ...fresh(job.conversationId), title: job.title, prompt: job.prompt, timezone: job.timezone, sessionMode: job.sessionMode };
   if (job.timing.kind === "once") return { ...result, frequency: "once", at: job.timing.at ? localDate(job.timing.at, job.timezone) : "" };
-  const m = /^(\d{1,2}) (\d{1,2}) \* \* (\*|1-5|[0-6])$/.exec(job.timing.expression);
-  // Daily/workday cron tokens are not valid weekday choices. Retain the
-  // default weekday so switching frequency cannot silently keep that cadence.
-  return m ? { ...result, frequency: m[3] === "*" ? "daily" : m[3] === "1-5" ? "weekdays" : "weekly", time: `${m[2]!.padStart(2,"0")}:${m[1]!.padStart(2,"0")}`, day: m[3] === "*" || m[3] === "1-5" ? result.day : m[3]!, expression: job.timing.expression }
-    : { ...result, frequency: "custom", expression: job.timing.expression };
+  const expression = job.timing.expression;
+  const preset = schedulePreset(expression);
+  return { ...result, expression, ...(preset ?? { frequency: "custom" as const }) };
+}
+function cronExpression(draft: Draft, editing?: ScheduledTask) {
+  if (draft.frequency === "custom") return draft.expression.trim();
+  const original = editing?.timing.kind === "cron" ? editing.timing.expression : "";
+  const preset = original && schedulePreset(original);
+  if (preset && preset.frequency === draft.frequency && preset.time === draft.time &&
+    (preset.frequency !== "weekly" || preset.days.join() === draft.days.join())) return original;
+  if (draft.frequency === "weekly" && !draft.days.length) return "";
+  const [hour, minute] = draft.time.split(":").map(Number);
+  return `${minute} ${hour} * * ${draft.frequency === "daily" ? "*" : draft.frequency === "weekdays" ? "1-5" : draft.days.join(",")}`;
 }
 export function settings(draft: Draft, editing?: ScheduledTask): ScheduleSettings {
   // The input displays local minutes. A title-only edit must keep any seconds
   // and preserve which occurrence of a repeated autumn hour was selected.
   const original = editing?.timing.kind === "once" && editing.timezone === draft.timezone ? editing.timing.at : "";
   const at = original && draft.at && localDate(original, draft.timezone) === draft.at ? original : draft.at;
-  const [hour, minute] = draft.time.split(":").map(Number);
   return { title: draft.title.trim(), prompt: draft.prompt.trim(), timezone: draft.timezone.trim(), sessionMode: draft.sessionMode,
-    timing: draft.frequency === "once" ? { kind: "once", at } : { kind: "cron", expression: draft.frequency === "custom" ? draft.expression.trim() : `${minute} ${hour} * * ${draft.frequency === "daily" ? "*" : draft.frequency === "weekdays" ? "1-5" : draft.day}` } };
+    timing: draft.frequency === "once" ? { kind: "once", at } : { kind: "cron", expression: cronExpression(draft, editing) } };
 }
 
 /** Only invoked after the user has reviewed the latest host version. The
@@ -40,8 +48,8 @@ export function continueDraft(draft: Draft, original: ScheduledTask, latest: Sch
   const before = editDraft(original), next = editDraft(latest);
   const beforePlan = settings(before, original), localPlan = settings(draft, original);
   if (beforePlan.timezone !== localPlan.timezone || JSON.stringify(beforePlan.timing) !== JSON.stringify(localPlan.timing)) {
-    const { frequency, time, day, at, expression, timezone } = draft;
-    Object.assign(next, { frequency, time, day, at, expression, timezone });
+    const { frequency, time, days, at, expression, timezone } = draft;
+    Object.assign(next, { frequency, time, days, at, expression, timezone });
   }
   if (before.title !== draft.title) next.title = draft.title;
   if (before.prompt !== draft.prompt) next.prompt = draft.prompt;

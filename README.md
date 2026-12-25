@@ -55,6 +55,10 @@
 
 例如，想每天 07:30 开始整理，就选「每天」，改好时间和时区。核对 **预计下次执行** 和接收结果的 Polaris 对话，点 **创建定时任务**。主机和 Bot 需在线。
 
+只想在训练日收到？选择「每周」，[点选周一、三、五](assets/product/polaris-tasks/weekly-days.png?raw=1)，保存一条计划就够了。点[结果对话](assets/product/polaris-tasks/weekly-list.png?raw=1)读简报，展开[任务详情](assets/product/polaris-tasks/weekly-history.png?raw=1)查看最近的调度记录。
+
+[看 13 秒手机演示，给同一条计划加上周三和周五](assets/product/polaris-tasks/weekly-schedule.gif?raw=1)。画面使用示例数据。
+
 <details>
 <summary>看 13 秒演示，从任务清单到确认时间</summary>
 

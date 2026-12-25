@@ -5845,6 +5845,34 @@
       "reviewer": "codex",
       "method": "visual-review",
       "note": "Visual review of all 128 decoded frames, offline OCR and GIF metadata checks."
+    },
+    {
+      "path": "assets/product/polaris-tasks/weekly-days.png",
+      "sha256": "61ec78c1fe726ef4d9f0ca896e8bf1c38ae743369a9ccdd1db71ea63bfeb764d",
+      "reviewer": "codex",
+      "method": "visual-review",
+      "note": "Visual inspection, offline OCR and PNG metadata review of an isolated schedule with synthetic data."
+    },
+    {
+      "path": "assets/product/polaris-tasks/weekly-schedule.gif",
+      "sha256": "b1bb4332926ab145d5fedc38041e9b004ed5f5dc975a75f2de517020e6bf59d0",
+      "reviewer": "codex",
+      "method": "visual-review",
+      "note": "Visual review and offline OCR of all 48 decoded frames, plus GIF metadata checks."
+    },
+    {
+      "path": "assets/product/polaris-tasks/weekly-history.png",
+      "sha256": "18ed8b3510059638ee6acad444918406035fab68116f9268ed561eeb6634e595",
+      "reviewer": "codex",
+      "method": "visual-review",
+      "note": "Visual inspection, offline OCR and PNG metadata review of an isolated schedule with synthetic data."
+    },
+    {
+      "path": "assets/product/polaris-tasks/weekly-list.png",
+      "sha256": "de0400ea2549704cd3c7b32c805889a315790119bae4d1655aaea009eb501e42",
+      "reviewer": "codex",
+      "method": "visual-review",
+      "note": "Visual inspection, offline OCR and PNG metadata review of an isolated schedule with synthetic data."
     }
   ]
 }

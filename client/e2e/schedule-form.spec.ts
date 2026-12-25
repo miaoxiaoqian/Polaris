@@ -1,11 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { ScheduleMutation } from "../../src/client-protocol/schedules.js";
+import type { ScheduleMutation, ScheduledTask } from "../../src/client-protocol/schedules.js";
 import { createServer } from "./fixtures/vite.js";
 
 // Exercise the real dialog with an in-memory transport. No worker or timer runs.
 type Fixture = {
+  requests: string[];
   posts: ScheduleMutation[]; created: string[]; fail(status: number, code: string): void;
   archive(id: string): void; revise(): void; release(): void;
+  replaceJob(patch: Partial<ScheduledTask>): void;
 };
 declare global { interface Window { scheduleFixture: Fixture } }
 
@@ -67,6 +69,241 @@ test("the daily example fills only a draft and validates the time before any wri
   expect(await page.evaluate(() => [window.scheduleFixture.posts, window.scheduleFixture.created])).toEqual([[], []]);
   expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath("invalid-time.png") });
+});
+
+test("closing a clean form is immediate, while back, Escape and close protect the current edits", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 720 });
+  const clean = await open(page);
+  await clean.button("关闭定时任务").click();
+  await expect(clean.dialog).toHaveCount(0);
+  const { dialog, button, text, field } = await open(page);
+  await field("执行频率").selectOption("weekly");
+  await button("周五").click();
+  await text.fill("保留这份草稿");
+  await text.evaluate(el => el.scrollIntoView({ block: "center" }));
+  const scroll = await dialog.evaluate(el => el.scrollTop);
+  await page.keyboard.press("Escape");
+  await expect(button("继续编辑")).toBeFocused();
+  await expect(button("执行 Bot")).toBeDisabled();
+  await button("继续编辑").click();
+  await expect(text).toBeFocused();
+  await expect(text).toHaveValue("保留这份草稿");
+  expect(Math.abs(await dialog.evaluate(el => el.scrollTop) - scroll)).toBeLessThan(2);
+  await page.evaluate(() => window.dispatchEvent(new Event("tarocub-native-back", { cancelable: true })));
+  await expect(button("确认放弃草稿")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(button("周五")).toHaveAttribute("aria-pressed", "true");
+  await button("关闭定时任务").click();
+  await button("确认放弃草稿").click();
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(() => [window.scheduleFixture.posts, window.scheduleFixture.created])).toEqual([[], []]);
+});
+
+test("reverting the title of an existing schedule clears the unsaved change warning", async ({ page }) => {
+  const { button, field, dialog } = await open(page, "?group");
+  await button("编辑").click();
+  const title = field("任务名称");
+  const original = await title.inputValue();
+  await title.fill("新名称");
+  await button("关闭定时任务").click();
+  await button("继续编辑").click();
+  await expect(title).toHaveValue("新名称");
+  await title.fill(original);
+  await button("关闭定时任务").click();
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(() => window.scheduleFixture.posts)).toHaveLength(0);
+});
+
+test("a weekly plan selects multiple days on a small phone and changing the selection clears group consent", async ({ page }, info) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.clock.setFixedTime(new Date("2035-01-05T23:31:00Z"));
+  const { dialog, button, field, target, create } = await open(page);
+  await field("执行频率").selectOption("weekly");
+  await field("任务时区").fill("Asia/Shanghai");
+  await field("执行时间").fill("07:30");
+  await button("填入训练和采购示例").click();
+  await expect(field("任务名称")).toHaveValue("训练和采购");
+  const days = dialog.getByRole("group", { name: "星期", exact: true });
+  await expect(days.getByRole("button", { pressed: true })).toHaveAccessibleName("周一");
+  await button("周一").press("Space");
+  await expect(create).toBeDisabled();
+  await expect(dialog.locator(".schedule-preview")).toHaveText("请至少选择一天。");
+  await dialog.locator("form").evaluate(el => (el as HTMLFormElement).requestSubmit());
+  expect(await page.evaluate(() => [window.scheduleFixture.posts, window.scheduleFixture.created])).toEqual([[], []]);
+  await button("周三").click();
+  await button("周五").click();
+  await expect(dialog.locator(".schedule-preview time")).toHaveAttribute("datetime", "2035-01-09T23:30:00.000Z");
+  await target.selectOption("team");
+  await field("确认发到这个群聊").check();
+  await button("周一").click();
+  await expect(create).toBeDisabled();
+  await expect(field("确认发到这个群聊")).not.toBeChecked();
+  await expect(dialog.locator(".schedule-preview time")).toHaveAttribute("datetime", "2035-01-07T23:30:00.000Z");
+  expect(await days.locator("button").evaluateAll(elements => elements.every(el =>
+    el.clientWidth >= 42 && el.getBoundingClientRect().height >= 44 && el.scrollWidth <= el.clientWidth))).toBe(true);
+  await days.evaluate(el => el.scrollIntoView({ block: "center" }));
+  await page.screenshot({ path: info.outputPath("weekly-phone.png"), animations: "disabled" });
+  await field("确认发到这个群聊").check();
+  await create.click();
+  await expect(dialog.getByText("定时任务已保存。")).toBeVisible();
+  expect(await page.evaluate(() => window.scheduleFixture.posts)).toMatchObject([
+    { action: "create", conversationId: "team", settings: { timing: { kind: "cron", expression: "30 7 * * 1,3,5" } } },
+  ]);
+});
+
+test("shows scheduling outcomes separately from the next date, preserving old host responses", async ({ page }, info) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const { dialog, button } = await open(page, "?group");
+  const latest = dialog.locator(".schedule-last");
+  await expect(latest).toHaveCount(0);
+  const ranAt = "2035-01-07T23:30:00.000Z";
+  await page.evaluate(ranAt => window.scheduleFixture.replaceJob({
+    timing: { kind: "cron", expression: "30 7 * * 1,3,5" }, enabled: true, lastRunAt: ranAt,
+    nextRunAt: "2035-01-09T23:30:00.000Z",
+    recentRuns: [{ ranAt, outcome: "submitted" }, { ranAt: "2035-01-04T23:30:00.000Z", outcome: "budget_exhausted" },
+      { ranAt: "2035-01-02T23:30:00.000Z", outcome: "failed" }],
+  }), ranAt);
+  await button("刷新").click();
+  await expect(latest).toContainText("已发到群聊");
+  await expect(latest.locator("time")).toContainText("07:30");
+  await expect(dialog.locator(".schedule-next time")).toHaveAttribute("datetime", "2035-01-09T23:30:00.000Z");
+  await expect(dialog.locator(".schedule-history")).toHaveCount(0);
+  await expect(dialog.getByText("列出会议议程", { exact: true })).toHaveCount(0);
+  expect(await dialog.locator(".schedule-item").evaluate(el => el.getBoundingClientRect().height)).toBeLessThan(330);
+  await dialog.locator(".schedule-details summary").click();
+  await expect(dialog.getByText("列出会议议程", { exact: true })).toBeVisible();
+  await expect(dialog.locator(".schedule-history li span")).toHaveText(["已发到群聊", "预算不足，未执行", "未完成"]);
+  await dialog.locator(".schedule-history").evaluate(el => el.scrollIntoView({ block: "center" }));
+  await page.screenshot({ path: info.outputPath("activity-phone.png") });
+  await page.evaluate(ranAt => window.scheduleFixture.replaceJob({
+    timing: { kind: "once", at: ranAt }, resumeRequiresNewTime: true, recentRuns: [{ ranAt, outcome: "started" }],
+  }), ranAt);
+  await button("刷新").click();
+  await expect(dialog.locator(".schedule-state")).toHaveText("等待结果");
+  await expect(latest).toContainText("已启动");
+  await expect(button("启用任务")).toBeDisabled();
+  await page.evaluate(ranAt => window.scheduleFixture.replaceJob({
+    timing: { kind: "once", at: ranAt }, resumeRequiresNewTime: true, recentRuns: [{ ranAt, outcome: "missed" }],
+  }), ranAt);
+  await button("刷新").click();
+  await expect(latest).toContainText("已错过");
+  await expect(dialog.locator(".schedule-next")).toContainText("请先编辑时间再启用");
+  await expect(button("启用任务")).toBeDisabled();
+  await expect(button("编辑")).toBeEnabled();
+  await page.evaluate(ranAt => window.scheduleFixture.replaceJob({ lastRunAt: ranAt }), ranAt);
+  await button("刷新").click();
+  await expect(latest).toContainText("07:30");
+  await expect(latest).not.toContainText("调度完成");
+  await expect(latest).not.toContainText("已错过");
+  await expect(button("启用任务")).toBeEnabled();
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => window.scheduleFixture.posts)).toHaveLength(0);
+});
+
+test("rereads around a due time until a result arrives, with no polling between runs", async ({ page }) => {
+  const start = Date.parse("2035-01-07T23:29:00Z");
+  await page.clock.install({ time: start - 10_000 });
+  await page.clock.pauseAt(start);
+  const { dialog, button } = await open(page, "?group");
+  const due = "2035-01-07T23:30:00.000Z", tomorrow = "2035-01-08T23:30:00.000Z";
+  const count = () => page.evaluate(() => window.scheduleFixture.requests.length);
+  const replace = (patch: Partial<ScheduledTask>) => page.evaluate(value => window.scheduleFixture.replaceJob(value), patch);
+  await replace({ enabled: true, nextRunAt: due });
+  await button("刷新").click();
+  await expect(dialog.locator(".schedule-next time")).toHaveAttribute("datetime", due);
+  const reads = await count();
+  await replace({ enabled: true, nextRunAt: tomorrow });
+  await page.clock.fastForward(59_000);
+  expect(await count()).toBe(reads);
+  await page.clock.fastForward(3_000);
+  await expect(dialog.locator(".schedule-next time")).toHaveAttribute("datetime", tomorrow);
+  await replace({ enabled: true, updatedAt: due, lastRunAt: due, nextRunAt: tomorrow, recentRuns: [{ ranAt: due, outcome: "submitted" }] });
+  await page.clock.fastForward(11_000);
+  await expect(dialog.locator(".schedule-last")).toContainText("已发到群聊");
+  await page.clock.fastForward(3_600_000);
+  expect(await count()).toBe(reads + 2);
+  expect(await page.evaluate(() => window.scheduleFixture.posts)).toHaveLength(0);
+});
+
+for (const [status, code] of [
+  [503, "unavailable"], [401, "token_expired_or_invalid"], [403, "bot_forbidden"], [429, "rate_limited"],
+] as const) {
+  const recover = status === 503;
+  test(recover ? "a phone recovers the result after two transient reads without replaying the task"
+    : `a schedule read returning ${status} stops automatic checks`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const start = Date.parse("2035-01-07T23:29:00Z");
+    await page.clock.install({ time: start - 10_000 });
+    await page.clock.pauseAt(start);
+    const { dialog, button } = await open(page, "?group");
+    const due = "2035-01-07T23:30:00.000Z";
+    const count = () => page.evaluate(() => window.scheduleFixture.requests.length);
+    await page.evaluate(nextRunAt => window.scheduleFixture.replaceJob({ enabled: true, nextRunAt }), due);
+    await button("刷新").click();
+    await expect(dialog.locator(".schedule-next time")).toHaveAttribute("datetime", due);
+    const reads = await count();
+    await page.evaluate(error => window.scheduleFixture.fail(error.status, error.code), { status, code });
+    await page.clock.fastForward(62_000);
+    const alert = dialog.getByRole("alert");
+    await expect(alert).toBeVisible();
+    if (status === 401 || status === 403) {
+      await expect(alert).toContainText(status === 401 ? "重新连接主机" : "没有权限查看");
+      await expect(dialog.locator(".schedule-item")).toHaveCount(0);
+    } else {
+      await expect(dialog.locator(".schedule-next time")).toHaveAttribute("datetime", due);
+      await expect(alert).toContainText(recover ? "仍显示上次的记录" : "请求过于频繁");
+    }
+    expect(await count()).toBe(reads + 1);
+    if (recover) {
+      await page.evaluate(() => window.scheduleFixture.fail(408, "timeout"));
+      await page.clock.fastForward(11_000);
+      expect(await count()).toBe(reads + 2);
+      await page.evaluate(ranAt => window.scheduleFixture.replaceJob({
+        enabled: false, updatedAt: ranAt, lastRunAt: ranAt, recentRuns: [{ ranAt, outcome: "submitted" }],
+      }), due);
+      await page.clock.fastForward(31_000);
+      await expect(dialog.locator(".schedule-last")).toContainText("已发到群聊");
+      await expect(dialog.getByRole("alert")).toHaveCount(0);
+    } else {
+      await page.clock.fastForward(11_000);
+      await page.clock.fastForward(31_000);
+    }
+    await page.clock.fastForward(3_600_000);
+    expect(await count()).toBe(reads + (recover ? 3 : 1));
+    if (!recover) {
+      await page.evaluate(() => window.scheduleFixture.replaceJob({ enabled: false, nextRunAt: null }));
+      await button("刷新").click();
+      await expect(alert).toHaveCount(0);
+      await expect(dialog.locator(".schedule-item")).toHaveCount(1);
+      expect(await count()).toBe(reads + 2);
+    }
+    expect(await page.evaluate(() => window.scheduleFixture.posts)).toHaveLength(0);
+  });
+}
+
+test("a stalled schedule does not poll forever or dismiss an in-progress confirmation", async ({ page }) => {
+  const start = Date.parse("2035-01-07T23:29:00Z");
+  await page.clock.install({ time: start - 10_000 });
+  await page.clock.pauseAt(start);
+  const { button } = await open(page, "?group");
+  const count = () => page.evaluate(() => window.scheduleFixture.requests.length);
+  await page.evaluate(() => window.scheduleFixture.replaceJob({ enabled: true, nextRunAt: "2035-01-07T23:30:00.000Z" }));
+  await button("刷新").click();
+  await expect(button("暂停任务")).toBeVisible();
+  await button("删除").click();
+  const reads = await count();
+  await page.clock.fastForward(180_000);
+  expect(await count()).toBe(reads);
+  await button("取消").click();
+  await expect.poll(count).toBe(reads + 1);
+  for (const attempt of [2, 3]) {
+    await expect(button("刷新")).toBeEnabled();
+    await page.clock.fastForward(31_000);
+    await expect.poll(count).toBe(reads + attempt);
+  }
+  await page.clock.fastForward(3_600_000);
+  expect(await count()).toBe(reads + 3);
+  expect(await page.evaluate(() => window.scheduleFixture.posts)).toHaveLength(0);
 });
 
 test("on a phone the close button stays reachable, and the keyboard leaves room for input", async ({ page }) => {

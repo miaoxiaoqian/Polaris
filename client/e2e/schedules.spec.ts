@@ -18,15 +18,35 @@ async function pair(page:Page,hub:HubServer) {
   await hub.auth.approve(await page.getByLabel("配对码",{exact:true}).innerText(),"local-owner");
   await page.getByLabel("配对码",{exact:true}).waitFor({state:"hidden"});await waitForClientOnline(page);
 }
+async function scheduleHost(handleAuthorizedMessage = async () => ({ text: "scheduled fixture reply" })) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "schedules-ui-"));
+  const stateDir = path.join(root, "bot");
+  await mkdir(stateDir);
+  await writeFile(path.join(stateDir, "config.json"), JSON.stringify({ engine: "codex", locale: "zh", timezone: "Asia/Shanghai" }));
+  const hub = await HubServer.start({ stateDir: path.join(root, "hub"), clientDir: path.resolve("dist") });
+  const secret = randomBytes(32).toString("base64url");
+  await hub.store.db.run("INSERT INTO bots(id,name,secret_hash) VALUES('alpha','研究助手',?)", [hashSecret(secret)]);
+  const runtime = createCoreServiceRuntime();
+  const gateway = await attachGateway({
+    stateDir, botId: "alpha", secret, url: hub.url.replace("http", "ws") + "/instance", runtime,
+    bridge: { handleAuthorizedMessage },
+  });
+  const store = new CronStore(stateDir);
+  const scheduler = new CronScheduler({ store, stateDir, executor: (job, signal) => gateway.runCron!(job, signal) });
+  await scheduler.start();
+  runtime.cronRuntime = { store, scheduler };
+  const close = async () => {
+    await scheduler.stop();
+    await gateway.disconnect();
+    await hub.close();
+    await rm(root, { recursive: true, force: true });
+  };
+  return { hub, store, gateway, scheduler, close };
+}
+
 test("create from the plus menu, retry a lost receipt, edit and pause across desktop and phone",async({browser},info)=>{
   test.setTimeout(90_000);
-  const root=await mkdtemp(path.join(os.tmpdir(),"schedules-ui-")),stateDir=path.join(root,"bot");await mkdir(stateDir);
-  await writeFile(path.join(stateDir,"config.json"),JSON.stringify({engine:"codex",locale:"zh",timezone:"Asia/Shanghai"}));
-  const hub=await HubServer.start({stateDir:path.join(root,"hub"),clientDir:path.resolve("dist")}),secret=randomBytes(32).toString("base64url");
-  await hub.store.db.run("INSERT INTO bots(id,name,secret_hash) VALUES('alpha','研究助手',?)",[hashSecret(secret)]);
-  const runtime=createCoreServiceRuntime();
-  const gateway=await attachGateway({stateDir,botId:"alpha",secret,url:hub.url.replace("http","ws")+"/instance",runtime,bridge:{handleAuthorizedMessage:async()=>({text:"scheduled fixture reply"})}});
-  const store=new CronStore(stateDir),scheduler=new CronScheduler({store,stateDir,executor:(job,signal)=>gateway.runCron!(job,signal)});await scheduler.start();runtime.cronRuntime={store,scheduler};
+  const { hub, store, gateway, close } = await scheduleHost();
   const desktopContext=await browser.newContext({serviceWorkers:"block",viewport:{width:1360,height:900}}),phoneContext=await browser.newContext({serviceWorkers:"block",viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   const desktop=await desktopContext.newPage(),phone=await phoneContext.newPage();
   const errors:string[]=[];for(const p of [desktop,phone])p.on("pageerror",e=>errors.push(e.message));
@@ -89,12 +109,26 @@ test("create from the plus menu, retry a lost receipt, edit and pause across des
       await expect(dialog.locator(".schedule-item")).toHaveCount(1);
       await dialog.getByRole("button",{name:"编辑",exact:true}).click();
       await dialog.getByLabel("执行频率",{exact:true}).selectOption("weekly");
-      await expect.soft(dialog.getByLabel("星期",{exact:true}), `${frequency} converts to a valid default weekday`).toHaveValue("1");
+      const week = dialog.getByRole("group", { name: "星期", exact: true });
+      await expect(week.getByRole("button", { pressed: true }), `${frequency} converts to a valid default weekday`).toHaveAccessibleName("周一");
       await dialog.getByRole("button",{name:"保存修改",exact:true}).click();
       await expect(dialog.locator(".schedule-item")).toHaveCount(1);
       expect.soft((await store.list())[0]?.cronExpr, `${frequency} converts to a weekly schedule`).toBe("15 10 * * 1");
     }
     await mobile.getByRole("button",{name:"刷新",exact:true}).click();await expect(mobile.locator(".schedule-item")).toContainText("修改后的日报");
+    const originalId = (await store.list())[0]!.id;
+    await mobile.getByRole("button", { name: "编辑", exact: true }).click();
+    for (const name of ["周五", "周三"]) await mobile.getByRole("button", { name, exact: true }).click();
+    await mobile.getByRole("button", { name: "保存修改", exact: true }).click();
+    await expect(mobile.locator(".schedule-cadence")).toContainText("每周一、周三、周五 10:15");
+    expect(await store.list()).toMatchObject([{ id: originalId, enabled: false, cronExpr: "15 10 * * 1,3,5" }]);
+    await dialog.getByRole("button", { name: "刷新", exact: true }).click();
+    await expect(dialog.locator(".schedule-cadence")).toContainText("每周一、周三、周五 10:15");
+    await dialog.getByRole("button", { name: "编辑", exact: true }).click();
+    await expect(dialog.locator(".schedule-week button[aria-pressed=true]")).toHaveText(["周一", "周三", "周五"]);
+    await dialog.getByRole("button", { name: "保存修改", exact: true }).click();
+    await expect(dialog.locator(".schedule-item")).toHaveCount(1);
+    expect((await store.get(originalId))?.cronExpr).toBe("15 10 * * 1,3,5");
     await phone.screenshot({path:info.outputPath("schedule-list-mobile.png"),animations:"disabled"});
     await mobile.getByRole("button",{name:"新建定时任务",exact:true}).click();
     await mobile.getByLabel("任务名称",{exact:true}).fill("单次任务");await mobile.getByLabel("任务内容",{exact:true}).fill("执行一次检查");
@@ -126,5 +160,53 @@ test("create from the plus menu, retry a lost receipt, edit and pause across des
     expect(await store.get(healthy.id)).toEqual(healthy);
     await gateway.disconnect();await mobile.getByRole("button",{name:"刷新",exact:true}).click();await expect(mobile.getByRole("alert")).toContainText("调度器尚未连接");await expect(mobile.getByRole("button",{name:"启用任务",exact:true})).toBeDisabled();
     expect(errors).toEqual([]);
-  } finally {await Promise.allSettled([desktopContext.close(),phoneContext.close()]);await scheduler.stop();await gateway.disconnect();await hub.close();await rm(root,{recursive:true,force:true});}
+  } finally {await Promise.allSettled([desktopContext.close(),phoneContext.close()]);await close();}
+});
+
+test("a paired phone watches a real timer start and finish, then opens the single reply", async ({ browser }) => {
+  test.setTimeout(60_000);
+  let runs = 0;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const reply = "示例简报已整理完成";
+  const { hub, store, scheduler, close } = await scheduleHost(async () => {
+    runs++;
+    await held;
+    return { text: reply };
+  });
+  const phone = await browser.newPage({ serviceWorkers: "block", viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  try {
+    const chat = await hub.store.createConversation("owner", ["alpha"], "示例简报", "schedule_results");
+    await pair(phone, hub);
+    const writes: string[] = [];
+    phone.on("request", request => {
+      if (request.url().includes("/bots/alpha/schedules") && request.method() !== "GET") writes.push(request.method());
+    });
+    // Arm the actual timer only after the phone shows the pending schedule.
+    const targetAt = new Date(Date.now() + 2_000).toISOString();
+    const job = await store.add({
+      channel: "lark", chatId: 1, userId: 2, chatType: "private", larkChatId: chat.id, conversationKey: `lark:${chat.id}`,
+      cronExpr: "0 7 * * *", runOnce: true, targetAt, timezone: "Asia/Shanghai",
+      description: "单次简报", prompt: "整理示例计划", deliveryMode: "agent", sessionMode: "new_per_run",
+    });
+    await openWorkspacePage(phone, "定时任务");
+    const card = phone.locator(".scheduled-tasks .schedule-item");
+    await expect(card.locator(".schedule-next time")).toHaveAttribute("datetime", targetAt);
+    await scheduler.refresh();
+    await expect(card.locator(".schedule-last")).toContainText("已启动", { timeout: 16_000 });
+    await expect(card.getByRole("button", { name: "启用任务" })).toBeDisabled();
+    release();
+    await expect(card.locator(".schedule-last")).toContainText("调度完成", { timeout: 16_000 });
+    await card.locator(".schedule-details summary").click();
+    await expect(card.locator(".schedule-history li")).toHaveCount(1);
+    await card.getByRole("button", { name: /^结果对话/ }).click();
+    await expect(phone.locator("[data-message-id]").getByText(reply, { exact: true })).toBeVisible();
+    expect((await store.get(job.id))?.runHistory).toEqual([expect.objectContaining({ success: true })]);
+    expect(runs).toBe(1);
+    expect(writes).toEqual([]);
+  } finally {
+    release();
+    await phone.close();
+    await close();
+  }
 });

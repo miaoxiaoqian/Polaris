@@ -18,11 +18,26 @@ Chromium. The examples use isolated hosts and fictional data.
 
 The first two recordings use [Polaris source 8e4dc96](https://github.com/miaoxiaoqian/Polaris/commit/8e4dc965d491b2c7460c0668fdd31d125eb8a01e).
 The third recording and [schedule screenshot](daily-schedule.png) show the
-[daily brief form](../../../client/src/ScheduleForm.tsx) in this revision.
+[daily brief form in f636782](https://github.com/miaoxiaoqian/Polaris/blob/f63678224fdd2b20b79ec7ed1ed7b79495b2d7aa/client/src/ScheduleForm.tsx).
 Pointer and tap indicators show the interactions. The form in the
 [setup guide](../../../docs/polaris/11-user-guide.md#每日训练和采购清单) was left
 unsaved. None of the recordings dispatched a task, invoked a model or
 contacted an external messenger.
+
+## Weekly schedules
+
+The [phone recording](weekly-schedule.gif) runs for 12.95 seconds at
+585 × 798. Open a Monday schedule, select Wednesday and Friday, save,
+and expand the run history. The task ID stays the same. The READMEs link
+to the recording so it loads only on request.
+
+The [weekday picker](weekly-days.png) and [compact list](weekly-list.png)
+show one 07:30 schedule on Monday, Wednesday and Friday. The
+[history view](weekly-history.png) shows the same example in dark mode.
+These are Chromium captures at twice the 390 CSS pixel width. An isolated
+host saved the sample with timers disabled. Its three history entries are
+synthetic. The captures used no personal plan or external channel.
+See the [weekly setup guide](../../../docs/polaris/11-user-guide.md#每周选几天).
 
 ## Static walkthrough
 
@@ -42,5 +57,4 @@ twice the viewport resolution.
 
 The task ID, category and note stayed the same. No agent ran. These are
 browser captures with sample data. They do not establish physical phone or
-live account support. This documentation update leaves the App, host and CLI
-unchanged.
+live account support.

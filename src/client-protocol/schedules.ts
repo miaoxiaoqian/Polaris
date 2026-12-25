@@ -27,6 +27,12 @@ export const scheduleMutationSchema = z.discriminatedUnion("action", [
   z.object({ ...existing, action: z.literal("enabled"), enabled: z.boolean() }).strict(),
   z.object({ ...existing, action: z.literal("remove") }).strict(),
 ]);
+// Newest first, with no raw error strings, engine output or process/claim IDs.
+const scheduleRunSchema = z.object({
+  ranAt: z.string().datetime(),
+  outcome: z.enum(["started", "completed", "failed", "missed", "budget_exhausted", "unconfirmed", "muted", "submitted"]),
+});
+export type ScheduleRun = z.infer<typeof scheduleRunSchema>;
 export const scheduledTaskSchema = scheduleSettingsSchema.extend({
   // Legacy stores allow one-shot jobs without targetAt. Keep those visible for
   // repair/removal; the mutation schema above still requires a nonempty time.
@@ -34,6 +40,8 @@ export const scheduledTaskSchema = scheduleSettingsSchema.extend({
   validationError: z.literal("missing_run_time").optional(),
   id: z.string(), conversationId: idSchema, enabled: z.boolean(), updatedAt: z.string(),
   nextRunAt: z.string().nullable(), lastRunAt: z.string().nullable(), lastError: z.string().nullable(),
+  recentRuns: z.array(scheduleRunSchema).max(10).optional(),
+  resumeRequiresNewTime: z.literal(true).optional(),
   deliveryMode: z.enum(["agent", "notify"]),
 });
 export const scheduledTasksSchema = z.object({ jobs: z.array(scheduledTaskSchema), schedulerAvailable: z.boolean() });

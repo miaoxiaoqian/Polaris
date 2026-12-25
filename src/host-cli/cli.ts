@@ -232,7 +232,7 @@ export const HOST_CLI_HELP = `Polaris · 桌面与命令行共用同一台任务
     只补充指定当前任务；结果未确认时用原编号和原内容核对，不会排成下一轮。
     拒绝、未采纳或结果未确认时退出码为 1，原回执仍输出为 JSON；Bot 常规协作补充请用 messages send。
   schedules preview --from PLAN.json           本地预览下次执行时间，不创建任务
-  schedules list [ID] --bot BOT               列出定时任务，指定 ID 查看完整内容
+  schedules list [ID] --bot BOT               查看定时任务和最近状态，指定 ID 查看内容及最近 10 条记录
   schedules create --bot BOT --conversation ID --from PLAN.json
   schedules update ID --bot BOT --conversation ID --revision UPDATED_AT --from PLAN.json
   schedules pause|resume|remove ID --bot BOT --conversation ID --revision UPDATED_AT

@@ -150,6 +150,7 @@ it("a group schedule fires as the creator's visible room input that only its Bot
   expect(text).toContain("Scheduled runs cannot create, remove, toggle, or run other schedules; the request was ignored.");
   const after = (await store.get(job.id))!;
   expect(after).toMatchObject({ enabled: true, failureCount: 0 });
+  expect(after.runHistory.at(-1)).toMatchObject({ success: true, outcome: "submitted" });
 
   // A replayed firing returns the same input and runs nothing again.
   const run = (await hub.store.db.get<{ fire_id: string; message_id: string }>("SELECT fire_id,message_id FROM group_schedule_runs WHERE job_id=?", [job.id]))!;

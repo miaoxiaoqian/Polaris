@@ -81,8 +81,7 @@ export interface CronRunResult {
   error?: string;
   ranAt: string;
   claimId?: string;
-  /** No Bot turn ran. Keep the existing consecutive failure count. */
-  blocked?: "budget_exhausted";
+  outcome?: "budget_exhausted" | "missed" | "muted" | "submitted";
   /** Terminal preparation failure before the executor requested admission. */
   failedBeforeAdmission?: boolean;
 }
@@ -328,20 +327,27 @@ export class CronStore {
       }
       const existing = state.jobs[index]!;
       const currentRun = expectedUpdatedAt === undefined || existing.updatedAt === expectedUpdatedAt;
-      const historyEntry = result.success
-        ? { ranAt: result.ranAt, success: true }
-        : { ranAt: result.ranAt, success: false, error: result.error ?? "unknown error" };
+      // Missing a deadline is a decision about this exact, still-enabled
+      // schedule. Unlike an actual execution, it must not follow a revision.
+      const missed = result.outcome === "missed";
+      if (missed && (!expectedUpdatedAt || !currentRun || !existing.runOnce ||
+        !existing.enabled || existing.runOnceExecution || result.success)) return null;
+      const historyEntry = {
+        ranAt: result.ranAt, success: result.success,
+        ...(result.outcome && { outcome: result.outcome }),
+        ...(!result.success && { error: result.error ?? "unknown error" }),
+      };
       const merged: CronJobRecord = {
         ...existing,
         // Persist failure and disable atomically, so a refresh or restart cannot
         // turn an expired one-shot preparation failure into an automatic retry.
         // Concurrent edits retain their new schedule; explicit re-enable retries.
-        enabled: currentRun && existing.runOnce && !result.success && result.failedBeforeAdmission ? false : existing.enabled,
+        enabled: missed || (currentRun && existing.runOnce && !result.success && result.failedBeforeAdmission) ? false : existing.enabled,
         runOnceExecution: result.claimId && existing.runOnceExecution?.id === result.claimId ? undefined : existing.runOnceExecution,
         lastRunAt: result.ranAt,
         lastSuccessAt: result.success ? result.ranAt : existing.lastSuccessAt,
         lastError: result.success ? undefined : result.error ?? "unknown error",
-        failureCount: !currentRun || result.blocked ? existing.failureCount : result.success ? 0 : existing.failureCount + 1,
+        failureCount: !currentRun || result.outcome === "budget_exhausted" ? existing.failureCount : result.success ? 0 : existing.failureCount + 1,
         runHistory: [...(existing.runHistory ?? []), historyEntry].slice(-10),
         updatedAt: new Date(Math.max(Date.now(), Date.parse(existing.updatedAt) + 1)).toISOString(),
       };
@@ -397,7 +403,7 @@ export class CronStore {
       const error = "执行结果未确认；为避免重复操作，未自动重试。请确认结果后再手动启用。 (Execution result unconfirmed; automatic retry disabled.)";
       const next = CronJobRecordSchema.parse({ ...job, enabled: false, runOnceExecution: { ...claim, status: "unknown" },
         lastRunAt: claim.startedAt, lastError: error,
-        runHistory: [...job.runHistory, { ranAt: claim.startedAt, success: false, error }].slice(-10),
+        runHistory: [...job.runHistory, { ranAt: claim.startedAt, success: false, outcome: "unconfirmed", error }].slice(-10),
         updatedAt: new Date(Math.max(Date.now(), Date.parse(job.updatedAt) + 1)).toISOString(),
       });
       state.jobs[index] = next;

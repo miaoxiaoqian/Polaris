@@ -178,6 +178,7 @@ describe("per-conversation reasoning effort override (#343)", () => {
           const cfg = JSON.parse(await readFile(botConfigPath, "utf8")) as { model?: string; effort?: string };
           const resolved = resolveEngineOverride("codex", { model: cfg.model, effort: cfg.effort }, input.engineOverride);
           const text = input.text.trim();
+          if (!input.conversationKey) throw new Error("Expected a conversation key for the effort override");
           observedTurns.push({
             chatId: input.conversationKey,
             text,
@@ -750,6 +751,9 @@ describe("per-conversation reasoning effort override (#343)", () => {
       ...process.env,
       CODEX_HOME: codexHome,
       LOOPBACK_API_KEY: "test-loopback-key",
+      // Keep the synthetic provider on loopback even on hosts with a system proxy.
+      NO_PROXY: "127.0.0.1",
+      no_proxy: "127.0.0.1",
     };
     const adapter = new CodexAppServerAdapter(
       "codex",
@@ -772,16 +776,18 @@ describe("per-conversation reasoning effort override (#343)", () => {
       runtime: createCoreServiceRuntime(),
       bridge: {
         handleAuthorizedMessage: async (input) => {
-          const sid = threadByConv.get(input.conversationKey) ?? `tarobot-${input.conversationKey}`;
+          const { conversationKey } = input;
+          if (!conversationKey) throw new Error("Expected a conversation key for the loopback thread");
+          const sid = threadByConv.get(conversationKey) ?? `tarobot-${conversationKey}`;
           const res = await adapter.sendUserMessage(sid, {
             text: input.text,
             files: [],
             engineOverride: input.engineOverride,
             onEngineEvent: (ev) => {
-              if (ev.type === "session" && ev.sessionId) threadByConv.set(input.conversationKey, ev.sessionId);
+              if (ev.type === "session" && ev.sessionId) threadByConv.set(conversationKey, ev.sessionId);
             },
           });
-          if (res.sessionId) threadByConv.set(input.conversationKey, res.sessionId);
+          if (res.sessionId) threadByConv.set(conversationKey, res.sessionId);
           return { text: res.text };
         },
       },

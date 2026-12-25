@@ -283,6 +283,69 @@ describe("CronScheduler", () => {
     });
   });
 
+  it.each(["sleep", "clock rollback", "grace boundary"])("rechecks wall time when a one-shot timer fires after %s", async event => {
+    await withDeps(async ({ store, scheduler, executor }) => {
+      const due = Date.parse("2035-01-07T23:30:00Z");
+      const job = await store.add({ chatId: 1, userId: 1, prompt: "morning", runOnce: true,
+        targetAt: new Date(due).toISOString(), cronExpr: "30 7 * * *" });
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      try {
+        vi.setSystemTime(due - 1_000);
+        scheduler.scheduleJob(job);
+        const drift = event === "sleep" ? 3_600_001 : event === "clock rollback" ? -30_000 : 3_600_000;
+        vi.setSystemTime(due - 1_000 + drift);
+        await vi.advanceTimersByTimeAsync(1_000);
+        if (event === "clock rollback") {
+          expect(scheduler.activeCount()).toBe(0);
+          expect(scheduler.countScheduled()).toBe(1);
+          await vi.advanceTimersByTimeAsync(30_000);
+        }
+      } finally { vi.useRealTimers(); }
+      await vi.waitFor(async () => expect((await store.get(job.id))?.runHistory).toHaveLength(1));
+      const saved = await store.get(job.id);
+      expect(saved?.enabled).toBe(false);
+      expect(executor).toHaveBeenCalledTimes(event === "sleep" ? 0 : 1);
+      if (event === "sleep") expect(saved?.runHistory[0]?.outcome).toBe("missed");
+    });
+  });
+
+  it("records and disables a missed one-shot only once when two refreshes see the same version", async () => {
+    const onJobFailure = vi.fn();
+    await withDeps(async ({ store, scheduler, executor }) => {
+      const job = await store.add({
+        chatId: 1, userId: 1, cronExpr: "* * * * *", prompt: "once", runOnce: true,
+        targetAt: new Date(Date.now() - 2 * 60 * 60_000).toISOString(),
+      });
+      // Both callbacks observed the enabled row before either queued write committed.
+      scheduler.scheduleJob(job);
+      scheduler.scheduleJob(job);
+      await vi.waitFor(() => expect(onJobFailure).toHaveBeenCalledOnce());
+      const saved = await store.get(job.id);
+      expect(saved?.enabled).toBe(false);
+      expect(saved?.runHistory).toHaveLength(1);
+      expect(saved?.runHistory[0]?.outcome).toBe("missed");
+      expect(saved?.failureCount).toBe(1);
+      expect(executor).not.toHaveBeenCalled();
+    }, { onJobFailure });
+  });
+
+  it("does not attach an obsolete missed-run error to a rescheduled task", async () => {
+    const onJobFailure = vi.fn();
+    await withDeps(async ({ store, scheduler, executor }) => {
+      const job = await store.add({
+        chatId: 1, userId: 1, cronExpr: "* * * * *", prompt: "once", runOnce: true,
+        targetAt: new Date(Date.now() - 2 * 60 * 60_000).toISOString(),
+      });
+      const revised = await store.update(job.id, { targetAt: new Date(Date.now() + 3600_000).toISOString() });
+      const write = vi.spyOn(store, "recordRun");
+      scheduler.scheduleJob(job);
+      await write.mock.results[0]!.value;
+      expect(await store.get(job.id)).toEqual(revised);
+      expect(executor).not.toHaveBeenCalled();
+      expect(onJobFailure).not.toHaveBeenCalled();
+    }, { onJobFailure });
+  });
+
   it("runJobNow records failure when executor throws", async () => {
     await withDeps(async ({ store, scheduler, executor }) => {
       executor.mockRejectedValueOnce(new Error("boom"));
@@ -308,7 +371,7 @@ describe("CronScheduler", () => {
       await scheduler.runJobNow(job.id);
       const saved = await store.get(job.id);
       expect(saved).toMatchObject({ enabled: !runOnce, failureCount: 1, lastSuccessAt, lastError: "预算已用尽，本次未执行。" });
-      expect(saved?.runHistory.at(-1)).toEqual({ ranAt: saved?.lastRunAt, success: false, error: saved?.lastError });
+      expect(saved?.runHistory.at(-1)).toEqual({ ranAt: saved?.lastRunAt, success: false, outcome: "budget_exhausted", error: saved?.lastError });
       expect(saved?.runOnceExecution).toBeUndefined();
       expect(onJobFailure).not.toHaveBeenCalled();
       await scheduler.runJobNow(job.id);

@@ -79,6 +79,15 @@ it("keeps prompts and error details out of list output and uses the existing aut
   expect(close).toHaveBeenCalledTimes(2);
 });
 
+it("lists just the latest run, reserving prior outcomes for a request by ID", async () => {
+  const recentRuns = [{ outcome: "submitted", ranAt: updatedAt }, { outcome: "budget_exhausted", ranAt: "2031-06-09T00:03:00.000Z" }];
+  const request = vi.fn().mockResolvedValue({ schedulerAvailable: true, jobs: [{ ...job, recentRuns, lastError: null }] });
+  const list = await runScheduleCommand({ request }, "list", undefined, { bot: "alpha" }, vi.fn());
+  expect(list).toMatchObject({ jobs: [{ latestRun: recentRuns[0], failed: false }] });
+  expect(JSON.stringify(list)).not.toContain("budget_exhausted");
+  expect(await runScheduleCommand({ request }, "list", job.id, { bot: "alpha" }, vi.fn())).toMatchObject({ recentRuns });
+});
+
 it("prints the request ID before submitting once, with a usable receipt after a lost response", async () => {
   await initializeHost(root, "Schedule CLI");
   const requestId = randomUUID();
