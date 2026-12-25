@@ -44,6 +44,8 @@ export interface TranscribeMediaOptions {
   messageText?: string;
   /** Trusted attachment kind; audio/webm recordings are not video uploads. */
   mediaKind?: "audio" | "video" | "unknown";
+  /** Duration verified from the actual audio bytes by the host, never client metadata. */
+  verifiedDurationSeconds?: number;
   /** Instance state dir; cloud ASR job dirs live under `<stateDir>/asr-jobs/`. */
   stateDir?: string;
   /** Gateway supplies this only after authorizing and downloading the resource. */

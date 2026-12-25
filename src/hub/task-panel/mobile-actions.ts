@@ -1,0 +1,326 @@
+import { dayBounds, displayDeadline, messageDeadline } from "../../task-deadline.js";
+import type { TaskBoard } from "./board.js";
+import { taskFromMessage } from "./inbox.js";
+import { concise, digest, MobileChat, type MobileTurn } from "./mobile-chat.js";
+
+type Source = "feishu" | "weixin" | "web";
+export type ActionContext = MobileTurn & {
+  source: Source;
+  scope: string;
+  sentAt: number;
+  infer: boolean;
+  watch?: (id: string, title: string) => void;
+  unwatch?: (id: string) => void;
+  talkUrl?: string;
+};
+type ListEntry = {
+  id: string;
+  text: string;
+  deadline?: string;
+  category?: string;
+  revision?: number;
+  state: string;
+  task_state: string | null;
+};
+const status: Record<string, string> = {
+  queued: "待办",
+  active: "进行中",
+  review: "待确认",
+  failed: "未完成",
+  done: "已完成",
+};
+const labels = (item: ListEntry) =>
+  [
+    item.task_state === "cancelled" ? "已取消" : status[item.state],
+    item.category && "「" + item.category + "」",
+    item.deadline && displayDeadline(item.deadline, Date.now()),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+const number = (s: string) => Number(s) || "一二三四五六七八".indexOf(s) + 1;
+// Quoting preserves a literal category called “未分类”, just like the picker.
+const categoryName = (name: string) => (name === "未分类" ? "" : (/^「(.+)」$/u.exec(name)?.[1] ?? name));
+const taskHelp =
+  "发「待办」查清单，「今天」查看今天到期的任务。\n发「记一下 明天下午三点前交周报」或「任务：【工作】明天 15:00 交周报」添加。\n查清单后可发「完成 1」「改期 1 明天」「分类 1 工作」。";
+const chatHelp = "直接说话，或发「有哪些助手」「找 项目助理 讨论周报」「新对话」。";
+
+// Keep numbers local to a single verified conversation. Never resolve a
+// number against a different list after another device has edited the board.
+export class MobileActions {
+  private list:
+    | {
+        filter: string;
+        page: number;
+        more: boolean;
+        category?: string;
+        at: number;
+        sentAt: number;
+        items: ListEntry[];
+      }
+    | undefined;
+  private reset = "";
+  constructor(
+    private board: TaskBoard,
+    private chat: MobileChat,
+  ) {}
+
+  clearNumbers() {
+    this.list = undefined;
+  }
+
+  private async show(
+    ctx: ActionContext,
+    filter: string,
+    category?: string,
+    page = 0,
+    paging = false,
+  ): Promise<string> {
+    const shown = paging && this.list;
+    const result = await this.board.read(ctx.owner, {
+      ...dayBounds(new Date(ctx.sentAt)),
+      filter,
+      category,
+      page,
+      mobile: true,
+      previousPage: shown ? { page: shown.page, ids: shown.items.map(({ id }) => id) } : undefined,
+    });
+    const items = result.items;
+    if (paging && (result.refresh || !items.length)) {
+      this.clearNumbers();
+      return "清单有变化，已刷新第一页。\n" + (await this.show(ctx, filter, category));
+    }
+    this.list = {
+      at: Date.now(),
+      sentAt: ctx.sentAt,
+      filter,
+      category,
+      page,
+      more: !!result.more,
+      items: items.map(({ id, text, category, deadline, state, revision, task_state }) => ({
+        id,
+        text,
+        category,
+        deadline,
+        state,
+        revision,
+        task_state,
+      })),
+    };
+    const heading =
+      filter === "today"
+        ? "今天到期"
+        : filter === "active"
+          ? "进行中"
+          : filter === "closed"
+            ? "已结束"
+            : "待办";
+    if (!items.length) return "没有符合条件的任务。";
+    const lines = items.map(
+      (item, i) => i + 1 + ". " + concise(item.text.replace(/\s+/g, " "), 64) + "\n   " + labels(item),
+    );
+    const suffix = page ? "（第 " + (page + 1) + " 页）" : result.more ? "（前 8 条）" : "";
+    const hints = [
+      result.more && "下一页",
+      page > 0 && "上一页",
+      "进度 1",
+      filter === "todo" && "完成 1",
+    ].filter(Boolean);
+    return heading + suffix + "\n" + lines.join("\n") + "\n可发「" + hints.join("」「") + "」。";
+  }
+
+  private fresh(sentAt: number) {
+    const list = this.list;
+    return list && sentAt >= list.sentAt && Date.now() - list.at <= 10 * 60_000 ? list : undefined;
+  }
+
+  private async change(ctx: ActionContext, action: string, index: number, arg: string) {
+    const entry = this.fresh(ctx.sentAt)?.items[index - 1];
+    if (!entry) return "编号已失效。先发「待办」查看最新编号。";
+    const current = (
+      await this.board.read(ctx.owner, { focus: entry.id, ...dayBounds(), mobile: true })
+    ).items.find((item) => item.id === entry.id);
+    if (!current) return "该任务已移除，请重新查看待办。";
+    const title = concise(current.text, 80);
+    if (action === "进度" || action === "查看") return title + "\n" + labels(current);
+    if (
+      current.revision !== entry.revision ||
+      current.state !== entry.state ||
+      current.task_state !== entry.task_state ||
+      current.text !== entry.text
+    ) {
+      this.list = undefined;
+      return "该任务已有变化。请重新查看待办，再操作。";
+    }
+    const meta = { id: entry.id, revision: String(entry.revision ?? 0) };
+    // Only advance by our one checked write, never copy a later desktop
+    // revision. A racing edit must still invalidate this phone's snapshot.
+    const saved = (patch: Partial<ListEntry>) => {
+      Object.assign(entry, patch, { revision: Number(meta.revision) + 1 });
+      if (this.list) this.list.sentAt = ctx.sentAt;
+    };
+    if (action === "完成") {
+      if (arg || current.state !== "queued" || current.task_state)
+        return "只能勾选个人待办。Agent 的交付请在 Polaris 核对。";
+      await this.board.act(ctx.owner, { op: "check", done: "yes", ...meta }, ctx.validate);
+      saved({ state: "done" });
+      ctx.unwatch?.(entry.id);
+      return "已完成「" + title + "」。";
+    }
+    if (action === "改期") {
+      const deadline = arg === "清除" ? "" : messageDeadline("截止" + arg, ctx.sentAt, "draft");
+      if (!deadline && arg !== "清除") return "请说具体日期，例如「改期 1 明天 15:00」。";
+      await this.board.act(ctx.owner, { op: "update", ...meta, deadline }, ctx.validate);
+      saved({ deadline });
+      return (
+        "「" +
+        title +
+        "」" +
+        (deadline ? "已改到" + displayDeadline(deadline, Date.now()) : "已清除截止时间") +
+        "。"
+      );
+    }
+    const category = categoryName(arg).trim();
+    if (!arg || category.length > 32 || /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(category))
+      return "请提供不超过 32 个字符的分类。";
+    await this.board.act(
+      ctx.owner,
+      { op: "update", ...meta, deadline: entry.deadline ?? "", category },
+      ctx.validate,
+    );
+    saved({ category });
+    return "「" + title + "」已移至" + (category === "未分类" ? "「未分类」" : category || "未分类") + "。";
+  }
+
+  async run(ctx: ActionContext, raw: string): Promise<string> {
+    const text = raw.trim();
+    if (!text || text.length > 4000) return "请发送 1 到 4000 个字符的消息。";
+    const command = text
+      .replace(/[。！？!?]+$/u, "")
+      .trim()
+      .replace(
+        /^(?:请(?:你)?|麻烦(?:你)?)?(?:帮我)?[，,\s]*(?=把|完成|改期|分类|查|看看|列出|今天|进度|待办)/u,
+        "",
+      )
+      .replace(/^我(?=今天)/u, "")
+      .replace(/^看一下(?=待办|任务|今天)/u, "查看")
+      .replace(/^把第?([1-8一二三四五六七八])(?:个|条|项)标记为完成$/u, "完成 $1")
+      .replace(/^把第?([1-8一二三四五六七八])(?:个|条|项)改到(.+)$/u, "改期 $1 $2")
+      .replace(/^把第?([1-8一二三四五六七八])(?:个|条|项)(?:移到|分到|分类为)(.+)$/u, "分类 $1 $2")
+      .replace(/^(完成|改期|分类|查看|进度)[，,：:\s]+/u, "$1 ")
+      .replace(/^(改期|分类)\s*(第?\s*[1-8一二三四五六七八](?:个|条|项))[，,\s]*(?:到|为)/u, "$1 $2 ");
+    const tasksOnly = ctx.authorized?.length === 0;
+    const help = tasksOnly ? taskHelp : taskHelp + "\n" + chatHelp;
+    if (/^(通话|语音通话|开始通话|打电话|连续语音|\/call)$/iu.test(command)) {
+      const link = ctx.talkUrl ? new URL("/#polaris-talk", ctx.talkUrl).href + "\n" : "";
+      return (
+        link + "请在已配对手机上打开 Polaris 的任务页，点「语音对话」再开始说话。也可以直接在这里发语音消息。"
+      );
+    }
+    if (/^(帮助|怎么用|\/help)$/iu.test(command)) return help;
+    if (/^(新对话|重新开始|\/new)$/iu.test(command)) {
+      this.list = undefined;
+      this.reset = ctx.id;
+      return "已开启新对话。";
+    }
+    if (/^(?:上|下)一?页$/u.test(command)) {
+      const list = this.fresh(ctx.sentAt);
+      if (!list) return "先发「待办」查看清单。";
+      const next = command.startsWith("下");
+      if (next && !list.more) return "已经到最后一页。";
+      if (!next && !list.page) return "已经是第一页。";
+      return this.show(ctx, list.filter, list.category, list.page + (next ? 1 : -1), true);
+    }
+    const exact =
+      /^(?:(?:查(?:看|一下)?|列出|看看)?(?:我的)?(?:待办(?:列表|清单|事项)?|任务(?:列表|清单)?|有哪些待办|还有什么任务|有哪些任务)|\/list)$/iu;
+    if (exact.test(command)) return this.show(ctx, "todo");
+    if (
+      /^(?:查(?:看|一下)?|看看)?今天(?:的)?(?:待办|任务|有什么任务|有什么要做的|到期|有哪些任务|有哪些待办)?$/u.test(
+        command,
+      )
+    )
+      return this.show(ctx, "today");
+    if (/^(进行中|任务进度|进度|执行中)$/u.test(command)) return this.show(ctx, "active");
+    if (/^(已完成|已结束|已完成的任务)$/u.test(command)) return this.show(ctx, "closed");
+    const byCategory = /^(?:查看分类|查分类|分类待办|待办)\s+(.+)$/u.exec(command);
+    if (byCategory) {
+      const category = categoryName(byCategory[1]).trim();
+      if (category.length > 32) return "请提供不超过 32 个字符的分类。";
+      return this.show(ctx, "todo", category);
+    }
+    const change =
+      /^(进度|查看|完成|改期|分类)\s*第?\s*([1-8一二三四五六七八])(?![0-9一二三四五六七八九十])(?:个|条|项)?\s*[，,]?\s*(.*)$/u.exec(
+        command,
+      );
+    if (change) {
+      // A question such as “完成 1？” must not become a write just because
+      // the recognizer put a question mark at the end.
+      const action = /[?？]/u.test(text) || /[吗么嘛]$/u.test(command) ? "查看" : change[1];
+      const arg = action === "改期" ? change[3].replace(/^到/u, "") : change[3];
+      return this.change(ctx, action, number(change[2]), arg.trim());
+    }
+    // Unknown task numbers must never fall through to an autonomous bot.
+    if (/^(?:进度|查看|完成|改期|分类|把)\s*第?\s*[0-9一二三四五六七八九十]/u.test(command))
+      return "请按当前清单中的编号操作。";
+    const spoken =
+      /^(?:请(?:你)?)?(?:帮我)?(?:记一下|记(?:一)?(?:条|个)(?:待办|任务)?|加(?:一)?个待办|添加待办|新增待办|新建任务|创建任务|添加任务|记任务|记待办|提醒我)[，,：:\s]*(.+)$/su.exec(
+        text,
+      );
+    const input = spoken ? "任务：" + spoken[1] : text;
+    const item = taskFromMessage(ctx.id, input, ctx.infer, ctx.sentAt)[0];
+    if (item) {
+      const group = /^(?:【([^】\n]+)】|\[([^\]\n]+)\])\s*(.+)$/su.exec(item.text);
+      const category = (group?.[1] ?? group?.[2] ?? "").trim();
+      if (category.length > 32 || /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(category))
+        return "分类名称过长或包含无效字符。";
+      if (group) item.text = group[3].trim();
+      const reminder = /^(?:请(?:你)?)?(?:帮我)?提醒我/u.test(text);
+      const deadline = messageDeadline(
+        (reminder ? "截止" : "") + item.text,
+        ctx.sentAt,
+        item.inferred ? "message" : "draft",
+      );
+      if (deadline) item.deadline = deadline;
+      else delete item.deadline;
+      let id: string | undefined;
+      if (ctx.source === "web") {
+        const saved = await this.board.act(
+          ctx.owner,
+          { op: "create", requestId: ctx.id, text: item.text, deadline, category },
+          ctx.validate,
+        );
+        if (typeof saved === "string") id = saved;
+      } else id = await this.board.mobileTask(ctx.source, ctx.scope, item, category, ctx.validate);
+      if (!id) return "未能保存任务，请查看待办后重试。";
+      ctx.watch?.(id, item.text);
+      return (
+        "已记入待办「" +
+        concise(item.text, 100) +
+        "」" +
+        (category ? " · " + category : "") +
+        (deadline ? " · " + displayDeadline(deadline, Date.now()) : "") +
+        (reminder ? "。到期不会自动推送。" : "。")
+      );
+    }
+    if (tasksOnly) return "当前只管理任务。\n" + help;
+    if (/^(有哪些助手|助手列表|可用助手|agents|\/agents)$/iu.test(command)) {
+      return (
+        (await this.chat.agents(ctx)).map((bot) => bot.name + (bot.online ? "" : "（离线）")).join("、") ||
+        "没有可用的助手。"
+      );
+    }
+    const named = /^(?:@|找\s*|\/agent\s+)([^\s，,：:]+)[\s，,：:]+(.+)$/su.exec(text);
+    const hub = /^(?:中枢|\/hub)[\s，,：:]+(.+)$/su.exec(text);
+    let target = hub ? undefined : ctx.target;
+    if (named) {
+      const hits = (await this.chat.agents(ctx)).filter(
+        (bot) => bot.name === named[1] || bot.id === named[1],
+      );
+      if (hits.length !== 1) return "没有找到唯一的已授权助手。发「有哪些助手」核对名称。";
+      target = hits[0].id;
+    }
+    return this.chat.ask(
+      { ...ctx, target, session: digest(ctx.session, this.reset) },
+      named?.[2] ?? hub?.[1] ?? text,
+    );
+  }
+}

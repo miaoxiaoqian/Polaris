@@ -2,7 +2,7 @@
 // paired device in another zone renders its own local time.
 const pad = (v: number) => String(v).padStart(2, "0");
 export function localDay(date: Date) {
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  return `${String(date.getFullYear()).padStart(4, "0")}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 export function dayBounds(now = new Date()) {
   const today = new Date(now);
@@ -25,7 +25,11 @@ export function deadlineParts(value: string) {
 export function toDeadline(day: string, time = "") {
   if (!day || !time) return day;
   const date = new Date(day + "T" + time);
-  return Number.isFinite(date.getTime()) ? date.toISOString() : "";
+  if (!Number.isFinite(date.getTime())) return "";
+  // Date silently advances a clock time skipped by a spring-forward transition.
+  const value = date.toISOString();
+  const local = deadlineParts(value);
+  return local.day === day && local.time === time.slice(0, 5) && validDeadline(value) ? value : "";
 }
 export function dueAt(value?: string | null) {
   if (!value) return Infinity;

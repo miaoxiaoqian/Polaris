@@ -1086,7 +1086,8 @@ export class HubServer {
         isBotConnected: botId => Boolean(taskHost.bots.get(botId)?.ready),
         canPauseExecution: () => false,
       });
-      hub.taskPanel = new TaskPanelPlugin(new TaskBoard(store, hub.superAgent), options.stateDir);
+      hub.taskPanel = new TaskPanelPlugin(new TaskBoard(store, hub.superAgent), options.stateDir, fetch,
+        conversation => taskHost.broadcastConversation(conversation, c => c.session?.userId === conversation.ownerId, () => ({}), true));
       await hub.taskPanel.start();
       await hub.superAgent.start();
       await hub.agentBuses.reconcile();
@@ -3305,6 +3306,25 @@ export class HubServer {
         }
         throw new HubError("method_not_allowed", 405);
       }
+      if (route === "/api/task-panel/talk") {
+        await requireOwner();
+        if (!this.taskPanel) throw new HubError("tasks_unavailable", 503);
+        if (req.method !== "POST") throw new HubError("method_not_allowed", 405);
+        res.setHeader("Cache-Control", "no-store");
+        const controller = new AbortController();
+        const cancel = () => controller.abort();
+        res.once("close", cancel);
+        if (res.destroyed) cancel();
+        try {
+          const input = await this.jsonBody(req, 4 * 1024 * 1024 + 4096);
+          const answer = await this.taskPanel.talk(userId, session.deviceId, input, controller.signal, validateInQueue);
+          await validate();
+          if (!controller.signal.aborted) await reply(200, answer);
+        } finally {
+          res.off("close", cancel);
+        }
+        return;
+      }
       if (route === "/api/task-panel") {
         await requireOwner();
         if (!this.taskPanel) throw new HubError("tasks_unavailable", 503);
@@ -3323,6 +3343,7 @@ export class HubServer {
           page: Number(url.searchParams.get("page")),
           filter: url.searchParams.get("filter") ?? "",
           source: url.searchParams.get("source") ?? "",
+          category: url.searchParams.get("category") ?? undefined,
           day:url.searchParams.get("day")??"",start:url.searchParams.get("start")??"",end:url.searchParams.get("end")??"",
         } : undefined);
         if (unified && req.method==="GET") {

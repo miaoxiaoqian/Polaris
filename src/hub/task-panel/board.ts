@@ -20,6 +20,12 @@ const revision = z.string().regex(/^\d+$/).max(15);
 const detailInput = {
   notes: z.string().max(4000),
   deadline: z.string().max(24).refine(validDeadline),
+  category: z
+    .string()
+    .refine((value) => !/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(value))
+    .transform((value) => value.trim())
+    .refine((value) => value.length <= 32) // Match the input's UTF-16 maxlength.
+    .optional(),
 };
 const requirements = z.string().trim().max(2000).optional();
 const update = z
@@ -29,7 +35,9 @@ const update = z
     id: z.string().min(1).max(160),
     revision,
     text: z.string().trim().min(1).max(4000).optional(),
-    ...detailInput,
+    deadline: detailInput.deadline,
+    notes: detailInput.notes.optional(),
+    category: detailInput.category,
   })
   .strict();
 const action = z.discriminatedUnion("op", [
@@ -52,6 +60,7 @@ const action = z.discriminatedUnion("op", [
       criteria: requirements,
       notes: detailInput.notes.optional(),
       deadline: detailInput.deadline.optional(),
+      category: detailInput.category,
     })
     .strict(),
   z.object({ op: z.literal("capture"), mode: z.enum(["requests", "marked"]) }).strict(),
@@ -133,8 +142,8 @@ export class TaskBoard {
     return this.store.db;
   }
   constructor(
-    private store: HubStore,
-    private engine: SuperAgentEngine,
+    readonly store: HubStore,
+    readonly engine: SuperAgentEngine,
   ) {}
   async init() {
     await this.db.transaction(async () => {
@@ -145,7 +154,13 @@ export class TaskBoard {
         UNIQUE(owner_id,source,scope,external_id))`);
       await this.db.run(`CREATE TABLE IF NOT EXISTS task_plugin_details(
         owner_id TEXT NOT NULL,task_id TEXT NOT NULL,notes TEXT NOT NULL,deadline TEXT NOT NULL,revision INTEGER NOT NULL,
-        PRIMARY KEY(owner_id,task_id))`);
+        category TEXT NOT NULL DEFAULT '',PRIMARY KEY(owner_id,task_id))`);
+      const details = await this.db.all<{ name: string }>("PRAGMA table_info(task_plugin_details)");
+      if (!details.some((f) => f.name === "category"))
+        await this.db.run("ALTER TABLE task_plugin_details ADD COLUMN category TEXT NOT NULL DEFAULT ''");
+      await this.db.run(
+        "CREATE INDEX IF NOT EXISTS task_plugin_categories ON task_plugin_details(owner_id,category,task_id) WHERE category<>''",
+      );
       const fields = await this.db.all<{ name: string }>("PRAGMA table_info(task_plugin_items)");
       if (!fields.some((f) => f.name === "inferred"))
         await this.db.run("ALTER TABLE task_plugin_items ADD COLUMN inferred INTEGER NOT NULL DEFAULT 0");
@@ -159,6 +174,14 @@ export class TaskBoard {
       );
       await this.db.run(
         `CREATE TABLE IF NOT EXISTS task_plugin_offsets(source TEXT,scope TEXT,pos TEXT NOT NULL,PRIMARY KEY(source,scope))`,
+      );
+      // A history page can overlap the previous page, even after a restart.
+      // Never persist chat bodies, transcripts or reply credentials here.
+      await this.db.run(
+        "CREATE TABLE IF NOT EXISTS task_plugin_mobile_seen(digest TEXT PRIMARY KEY,seen_at INTEGER NOT NULL)",
+      );
+      await this.db.run(
+        "CREATE INDEX IF NOT EXISTS task_plugin_seen_age ON task_plugin_mobile_seen(seen_at)",
       );
     });
   }
@@ -184,7 +207,14 @@ export class TaskBoard {
         )?.pos,
     );
   }
-  private async insert(owner: string, source: string, scope: string, item: Incoming, criteria = "") {
+  private async insert(
+    owner: string,
+    source: string,
+    scope: string,
+    item: Incoming,
+    criteria = "",
+    category = "",
+  ) {
     const id = randomUUID();
     await this.db.run(
       `INSERT INTO task_plugin_items(id,owner_id,source,scope,external_id,text,received_at,inferred,criteria)
@@ -195,11 +225,11 @@ export class TaskBoard {
       "SELECT id FROM task_plugin_items WHERE owner_id=? AND source=? AND scope=? AND external_id=?",
       [owner, source, scope, item.id],
     );
-    // A replay must not overwrite the owner's edited note or due date.
-    if (saved?.id === id && (item.notes || item.deadline)) {
+    // Replayed requests must never overwrite the owner's personal fields.
+    if (saved?.id === id && (item.notes || item.deadline || category)) {
       await this.db.run(
-        "INSERT INTO task_plugin_details(owner_id,task_id,notes,deadline,revision) VALUES(?,?,?,?,1)",
-        [owner, id, item.notes ?? "", item.deadline ?? ""],
+        "INSERT INTO task_plugin_details(owner_id,task_id,notes,deadline,category,revision) VALUES(?,?,?,?,?,1)",
+        [owner, id, item.notes ?? "", item.deadline ?? "", category],
       );
     }
     return saved?.id;
@@ -211,13 +241,14 @@ export class TaskBoard {
         text: string;
         criteria: string;
         notes: string;
+        category: string | null;
         deadline: string;
         revision: number;
         result: string | null;
       }>(
         `SELECT COALESCE(d.notes,'') AS notes, COALESCE(d.deadline,'') AS deadline,
          COALESCE(d.revision,0) AS revision, COALESCE(i.text,t.title) AS text,
-         COALESCE(i.criteria,t.acceptance_criteria,'') AS criteria,i.result
+         COALESCE(i.criteria,t.acceptance_criteria,'') AS criteria,i.result,d.category
          FROM (SELECT ? AS id) k
          LEFT JOIN task_plugin_items i ON i.owner_id=? AND i.id=k.id
          LEFT JOIN sa_tasks t ON t.owner_id=? AND t.id=k.id AND t.parent_id IS NULL
@@ -226,8 +257,8 @@ export class TaskBoard {
         [id, owner, owner, owner],
       );
       if (!row) throw new HubError("task_not_found", 404);
-      const { result, ...fields } = row;
-      return result === null ? fields : { ...fields, result };
+      const { result, category, ...fields } = row;
+      return { ...fields, ...(result === null ? {} : { result }), ...(category ? { category } : {}) };
     });
   }
   private async updateDetails(owner: string, input: z.infer<typeof update>) {
@@ -257,13 +288,38 @@ export class TaskBoard {
         owner,
       ]);
     }
+    // Date-only edits and older clients omit personal fields. Only explicit
+    // empty strings clear them. The revision was checked in this transaction.
     await this.db.run(
-      `INSERT INTO task_plugin_details(owner_id,task_id,notes,deadline,revision) VALUES(?,?,?,?,1)
-        ON CONFLICT(owner_id,task_id) DO UPDATE SET notes=excluded.notes,deadline=excluded.deadline,revision=revision+1`,
-      [owner, input.id, input.notes, input.deadline],
+      `INSERT INTO task_plugin_details(owner_id,task_id,notes,deadline,category,revision) VALUES(?,?,?,?,?,1)
+        ON CONFLICT(owner_id,task_id) DO UPDATE SET
+          notes=COALESCE(?,task_plugin_details.notes),category=COALESCE(?,task_plugin_details.category),
+          deadline=excluded.deadline,revision=revision+1`,
+      [
+        owner,
+        input.id,
+        input.notes ?? "",
+        input.deadline,
+        input.category ?? "",
+        input.notes ?? null,
+        input.category ?? null,
+      ],
     );
   }
 
+  async mobileTask(
+    source: "feishu" | "weixin",
+    scope: string,
+    item: Incoming,
+    category: string,
+    validate: () => Promise<unknown>,
+  ) {
+    return this.db.transaction(async () => {
+      await validate();
+      await this.store.requireOwner("owner");
+      return this.insert("owner", source, scope, item, "", detailInput.category.parse(category));
+    });
+  }
   async importPage(source: Channel, scope: string, items: Incoming[], pos: string, signal?: AbortSignal) {
     await this.db.transaction(async () => {
       await this.store.requireOwner("owner");
@@ -409,6 +465,7 @@ export class TaskBoard {
           "manual",
           { id: input.requestId, text: input.text, notes: input.notes, deadline: input.deadline },
           input.criteria,
+          input.category,
         );
       }
       const undo = input.op === "restore";

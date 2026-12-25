@@ -1,0 +1,320 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { setTimeout as wait } from "node:timers/promises";
+import { host } from "./host.mjs";
+import { MobileBridge } from "../../src/hub/task-panel/mobile.ts";
+
+async function fixture(t) {
+  const h = await host();
+  const { hub, url, session, close } = h;
+  const { store } = hub;
+  t.after(close);
+  await store.db.serial(async () => {
+    for (const [id, name] of [
+      ["book", "读书助手"],
+      ["team", "项目助理"],
+      ["excluded", "未授权助手"],
+    ])
+      await store.db.run("INSERT INTO bots(id,name,secret_hash,engine,online) VALUES(?,?,?,'custom-acp',1)", [
+        id,
+        name,
+        "unused",
+      ]);
+  });
+  const fail = () => assert.fail("unexpected audio/network request");
+  const mobile = new MobileBridge(hub.taskPanel.board, { transcribe: fail, synthesize: fail });
+  const config = {
+    mode: "hub",
+    agents: ["book", "team"],
+    voice: false,
+    notify: false,
+    sinceMs: Date.now() - 1,
+  };
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const replies = [];
+  const deliver = (
+    text,
+    {
+      source = "feishu",
+      scope = "test",
+      id = randomUUID(),
+      settings = {},
+      channel = {},
+      signal = controller.signal,
+      bridge = mobile,
+    } = {},
+  ) =>
+    bridge.deliver(
+      source,
+      scope,
+      { ...config, ...settings },
+      {
+        id,
+        text,
+        sentAt: Date.now(),
+        reply: async (value) => {
+          replies.push(value);
+        },
+        ...channel,
+      },
+      false,
+      signal,
+    );
+  async function answer(expected, output = "合成回复") {
+    for (let i = 0; i < 150; i++) {
+      for (const id of ["book", "team", "excluded"]) {
+        const messages = await store.pendingForBot(id);
+        if (!messages.length) continue;
+        assert.equal(messages.length, 1);
+        const [item] = messages;
+        assert.ok(expected.includes(id), "unexpected bot " + id);
+        await store.publishBotMessage(id, {
+          conversationId: item.conversationId,
+          replyTo: item.id,
+          status: "complete",
+          blocks: [{ type: "text", text: output }],
+        });
+        await store.acknowledgeDelivery(id, item.id, { outcome: "completed" });
+        return { bot: id, conversation: item.conversationId, text: item.blocks[0].text };
+      }
+      await wait(20);
+    }
+    assert.fail("missing local bot turn");
+  }
+  const count = () =>
+    store.db.serial(async () => (await store.db.get("SELECT COUNT(*) n FROM deliveries")).n);
+  const call = randomUUID();
+  const post = (body, auth = session.token) =>
+    fetch(url + "/talk", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(auth ? { authorization: "Bearer " + auth } : {}) },
+      body: JSON.stringify({ id: randomUUID(), session: call, ...body }),
+    });
+  return { ...h, mobile, deliver, config, answer, count, replies, post, fail };
+}
+
+test("failed text invalidates both lists while an unconfirmed voice attachment preserves delivered numbers", async (t) => {
+  const { deliver, replies, mobile, hub } = await fixture(t);
+  await deliver("任务：【工作】核对图纸");
+  await deliver("任务：【生活】购买食材");
+  await deliver("待办 工作");
+  assert.match(replies.at(-1), /核对图纸/);
+  const failure = async () => {
+    throw Error("offline");
+  };
+  await deliver("待办 生活", { channel: { reply: failure } });
+  assert.match(mobile.summary().issues.feishu, /回信未确认/);
+  await deliver("完成 1");
+  assert.match(replies.at(-1), /编号已失效/);
+  const state = async () => (await hub.taskPanel.board.read("owner", {})).items;
+  assert.deepEqual(
+    (await state()).map((r) => r.state),
+    ["queued", "queued"],
+  );
+  const voice = new MobileBridge(hub.taskPanel.board, { synthesize: failure });
+  voice.configure({ voice: "test" });
+  await deliver("待办 生活", {
+    bridge: voice,
+    settings: { voice: true },
+    channel: { replyAudio: failure, audioFormats: ["mp3"] },
+  });
+  assert.match(voice.summary().issues.feishu, /语音回复未确认/);
+  await deliver("完成 1", { bridge: voice });
+  assert.match(replies.at(-1), /购买食材/);
+  assert.equal((await state()).find((r) => r.text === "核对图纸").state, "queued");
+});
+
+test("lost paired responses invalidate unseen task numbers and confirmed responses enable consecutive edits", async (t) => {
+  const { post } = await fixture(t);
+  const say = async (text, id = randomUUID(), previous) => {
+    const r = await post({ text, id, previous });
+    assert.equal(r.status, 200);
+    return (await r.json()).text;
+  };
+  await say("任务：【工作】核对图纸");
+  await say("任务：【生活】购买食材");
+  const seen = randomUUID(),
+    lost = randomUUID(),
+    back = randomUUID(),
+    edit = randomUUID();
+  assert.match(await say("待办 工作", seen), /核对图纸/);
+  assert.match(await say("待办 生活", lost, seen), /购买食材/);
+  assert.match(await say("完成 1", randomUUID(), seen), /编号已失效/);
+  assert.match(await say("待办 生活", back), /购买食材/);
+  assert.match(await say("改期 1 明天", edit, back), /已改到/);
+  assert.match(await say("完成 1", randomUUID(), edit), /购买食材/);
+});
+
+test("progress notices follow child attention, avoid duplicates and report resumption once", async (t) => {
+  const { deliver, hub, mobile, replies } = await fixture(t);
+  const notices = [];
+  await deliver("任务：整理文档", {
+    settings: { notify: true },
+    channel: {
+      reply: async (text, signal, key) => {
+        if (key) notices.push({ text, key });
+      },
+    },
+  });
+  const [{ id }] = (await hub.taskPanel.board.read("owner", {})).items;
+  const engine = hub.superAgentEngine;
+  await engine.createTask("owner", {
+    inboxId: id,
+    requestId: randomUUID(),
+    prompt: "整理文档",
+    decompose: true,
+    autoStart: false,
+  });
+  const child = (await engine.taskDetail("owner", id)).children[0].id;
+  const change = async (task, state) => {
+    const db = hub.store.db;
+    await db.serial(() => db.run("UPDATE sa_tasks SET state=? WHERE id=?", [state, task]));
+    for (let i = 0; i < 2; i++) await mobile.notify(new AbortController().signal);
+  };
+  await change(id, "planning");
+  await change(id, "running");
+  await change(child, "waiting_input");
+  await deliver("待办", { settings: { notify: true } });
+  assert.match(replies.at(-1), /待确认/);
+  replies.length = 0;
+  await change(child, "running");
+  assert.deepEqual(
+    notices.map((n) => n.text),
+    ["「整理文档」进行中。", "「整理文档」待确认。"],
+  );
+  assert.deepEqual(replies, ["「整理文档」进行中。"]);
+  assert.equal(new Set(notices.map((n) => n.key)).size, 2);
+});
+
+test("mobile chat uses the router, authorized targets and separate sessions without producing tasks", async (t) => {
+  const { deliver, answer, count, replies, request } = await fixture(t);
+  await deliver("有哪些助手");
+  assert.match(replies[0], /项目助理/);
+  assert.doesNotMatch(replies[0], /未授权/);
+  await deliver("@未授权助手 你好");
+  assert.match(replies.at(-1), /没有找到/);
+  assert.equal(await count(), 0);
+  const [, first] = await Promise.all([deliver("给我一份阅读计划"), answer(["book", "team"])]);
+  assert.match(replies.at(-1), /合成回复/);
+  const [, named] = await Promise.all([deliver("找 项目助理 讨论验收标准"), answer(["team"])]);
+  assert.equal(named.text, "讨论验收标准");
+  const [, follow] = await Promise.all([
+    deliver("再详细一些", { settings: { mode: "agent", agents: ["team"] } }),
+    answer(["team"]),
+  ]);
+  assert.equal(named.conversation, follow.conversation);
+  if (first.bot !== "team") assert.notEqual(first.conversation, named.conversation);
+  const [, other] = await Promise.all([
+    deliver("@项目助理 同一用户另一端", { source: "weixin" }),
+    answer(["team"]),
+  ]);
+  assert.notEqual(other.conversation, named.conversation);
+  await deliver("新对话");
+  const [, fresh] = await Promise.all([deliver("@项目助理 重新讨论"), answer(["team"])]);
+  assert.notEqual(fresh.conversation, named.conversation);
+  assert.deepEqual((await (await request(null, { view: "unified" })).json()).items, []);
+  assert.equal(await count(), 5);
+});
+
+test("hub, named and paired chat follow the owner's approval policy including changes before sending", async (t) => {
+  const { hub, deliver, replies, post, count, fail } = await fixture(t);
+  const engine = hub.superAgentEngine;
+  const prompt = "修改代码并运行测试";
+  const policy = (approvalForMedium) => engine.resources.saveSettings("owner", { approvalForMedium });
+  await policy(true);
+  assert.equal((await engine.routePreview("owner", { prompt })).risk.requiresApproval, true);
+  await deliver(prompt);
+  await deliver("@项目助理 " + prompt);
+  assert.equal(replies.length, 2);
+  assert.ok(replies.every((r) => r.includes("核对权限")));
+  assert.match((await (await post({ text: prompt, agent: "team" })).json()).text, /核对权限/);
+  await policy(false);
+  assert.equal((await engine.routePreview("owner", { prompt })).risk.requiresApproval, false);
+  const bridge = new MobileBridge(hub.taskPanel.board, { transcribe: fail, synthesize: fail }, async () => {
+    await policy(true);
+  });
+  await deliver("@项目助理 " + prompt, { bridge });
+  assert.match(replies.at(-1), /审批设置已变化/);
+  assert.equal(await count(), 0);
+});
+
+test("explicit targets preserve the router's read-only rejection and never fall back to another agent", async (t) => {
+  const { hub, deliver, replies, count } = await fixture(t);
+  const db = hub.store.db;
+  await db.serial(() =>
+    db.run("INSERT INTO sa_capabilities(bot_id,host_id,tags_json,updated_by,updated_at) VALUES(?,?,?,?,?)", [
+      "team",
+      hub.superAgentEngine.localHostId,
+      JSON.stringify(["read_only"]),
+      "owner",
+      Date.now(),
+    ]),
+  );
+  await deliver("@项目助理 请整理下周计划");
+  await deliver("请整理下周计划", { settings: { mode: "agent", agents: ["team", "book"] } });
+  assert.equal(replies.length, 2);
+  assert.ok(replies.every((r) => r.includes("暂不可用")));
+  assert.equal(await count(), 0);
+});
+
+test("duplicate chat messages cannot dispatch twice across overlap or restart, unsafe work requires review", async (t) => {
+  const { deliver, answer, count, replies, hub, fail } = await fixture(t);
+  const id = randomUUID();
+  const request = "@项目助理 给我一句摘要";
+  const secret = ["test", "dummy"].join("-");
+  await Promise.all([
+    deliver(request, { id }),
+    deliver(request, { id }),
+    answer(["team"], "结果\\naccess_token=" + secret),
+  ]);
+  const again = new MobileBridge(hub.taskPanel.board, { transcribe: fail, synthesize: fail });
+  await deliver(request, { id, bridge: again });
+  assert.equal(replies.length, 1);
+  assert.match(replies[0], /结果/);
+  assert.ok(!replies[0].includes(secret));
+  await deliver("帮我删除服务器所有数据库");
+  assert.match(replies.at(-1), /核对权限/);
+  await deliver("给我一句摘要", { settings: { mode: "tasks", agents: [] } });
+  assert.match(replies.at(-1), /只管理任务/);
+  assert.equal(await count(), 1);
+  const stored = await hub.store.db.all("SELECT * FROM task_plugin_mobile_seen");
+  assert.ok(
+    stored.every((row) => Object.keys(row).sort().join() === "digest,seen_at" && row.digest.length === 64),
+  );
+});
+
+test("paired talk rejects unauthorized or ambiguous payloads, shares one task list, and blocks concurrent turns", async (t) => {
+  const { post, request, answer, count } = await fixture(t);
+  assert.equal((await post({ text: "待办" }, "")).status, 401);
+  for (const invalid of [
+    {},
+    { text: "" },
+    { text: "x", format: "mp4" },
+    { audio: "!!", format: "webm" },
+    { text: "x", audio: "AAAA", format: "webm" },
+    { text: "x", recipient: "other" },
+    { text: "x", agent: "../agent" },
+    { text: "x", id: "bad" },
+  ]) {
+    assert.equal((await post(invalid)).status, 400);
+  }
+  const id = randomUUID();
+  const draft = { id, text: "任务：【工作】明天 15:00 核对清单" };
+  const r = await post(draft);
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get("cache-control"), "no-store");
+  assert.match((await r.json()).text, /已记入/);
+  assert.equal((await post(draft)).status, 409);
+  const saved = (await (await request(null, { view: "unified", category: "工作" })).json()).items;
+  assert.equal(saved.length, 1);
+  assert.ok(saved[0].deadline);
+  assert.match((await (await post({ text: "待办" })).json()).text, /核对清单/);
+  const pending = post({ agent: "book", text: "读什么书" });
+  const delivery = await answer(["book"], "先读这本");
+  assert.equal(delivery.text, "读什么书");
+  assert.equal((await post({ text: "完成 1" })).status, 429);
+  assert.match((await (await pending).json()).text, /先读这本/);
+  assert.equal(await count(), 1);
+});

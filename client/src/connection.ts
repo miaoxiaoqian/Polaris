@@ -2488,13 +2488,24 @@ export class HubConnection {
     });
   }
 
+  async taskTalk(input: { id: string; session: string; previous?: string; text?: string; audio?: string; format?: string; agent?: string }, signal: AbortSignal) {
+    const owner = this.state.user?.id;
+    if (!owner || this.state.user?.role !== "owner" || this.state.status !== "online" || this.isReadOnly) throw new Error("需要在线主机和所有者权限");
+    const response = await this.httpRequest<{ transcript: string; text: string; audio?: string; format?: string }>(
+      "/api/task-panel/talk", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), signal },
+      { ms: 155000, code: "talk_timeout" },
+    );
+    signal.throwIfAborted();
+    if (this.state.user?.id !== owner || this.state.user.role !== "owner" || this.isReadOnly) throw new Error("主机授权已变化");
+    return response;
+  }
   taskFields(id: string, signal: AbortSignal) {
     return this.httpRequest<import("./task-edit.js").TaskFields & { id: string; revision: number; result?: string }>(
       "/api/task-panel?item=" + encodeURIComponent(id), { signal }, { ms: 12000, code: "task_request_timeout" },
     );
   }
   async taskPanel(input?: Record<string, string>, options: {
-    search?:string; focus?:string; page?:number; filter?:string; source?:string;
+    search?:string; focus?:string; page?:number; filter?:string; source?:string; category?:string;
     previous?:import("./TaskPanel.js").TaskData;
   }={},signal?:AbortSignal) {
     const params = new URLSearchParams({ view: "unified", ...dayBounds() });
@@ -2503,6 +2514,7 @@ export class HubConnection {
     if (options.page) params.set("page",String(options.page));
     if (options.filter) params.set("filter",options.filter);
     if (options.source) params.set("source",options.source);
+    if (options.category !== undefined) params.set("category",options.category);
     if (!input && options.previous?.signature) params.set("known",options.previous.signature);
     const response = await this.httpRequest<import("./TaskPanel.js").TaskData>("/api/task-panel?" + params, input ? {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),

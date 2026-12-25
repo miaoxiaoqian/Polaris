@@ -8,6 +8,24 @@ import { PartialMediaTranscriptionError } from "../src/runtime/media-transcript.
 
 // Shared ASR regressions formerly reached through the retired Telegram facade.
 describe("createDefaultTranscribeVoice", () => {
+  it("skips the local probe only for host-verified positive audio duration", async () => {
+    const execFileImpl = vi.fn((_file, _args, _options, callback) => callback(null, "4\n", ""));
+    const fetchImpl = vi.fn(async () => new Response("fixture transcript"));
+    const transcribe = createDefaultTranscribeVoice({
+      httpUrl: "http://127.0.0.1:8412/transcribe", cliScript: "", cliPython: "", env: {},
+      watchdog: { recordSuccess: vi.fn(), recordFailure: vi.fn() },
+      fetchImpl, execFileImpl,
+    } as never);
+    await expect(transcribe("fixture.wav", {mediaKind:"audio",verifiedDurationSeconds:4})).resolves.toBe("fixture transcript");
+    expect(execFileImpl).not.toHaveBeenCalled();
+    for (const duration of [Number.NaN, Infinity, 0, -1, undefined]) {
+      await transcribe("fixture.wav", {mediaKind:"audio", verifiedDurationSeconds:duration});
+    }
+    await transcribe("fixture.wav", {mediaKind:"unknown", verifiedDurationSeconds:4});
+    expect(execFileImpl).toHaveBeenCalledTimes(6);
+    expect(fetchImpl).toHaveBeenCalledTimes(7);
+  });
+
   it("splits long audio before transcription to keep ASR memory bounded", async () => {
     const watchdog = {
       recordSuccess: vi.fn(),

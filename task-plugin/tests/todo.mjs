@@ -14,7 +14,8 @@ export async function testTodos({ hub, page, tasks, button, out }) {
     if (process.env.QA_OUT)
       await page.screenshot({ path: join(out, "polaris-" + name + ".png"), animations: "disabled" });
   };
-  const row = (text) => tasks.locator(".tt-row").filter({ hasText: text });
+  const line = (text) => tasks.locator(".tt-line").filter({ hasText: text });
+  const row = (text) => line(text).locator(".tt-row");
   const check = (text) => tasks.getByRole("checkbox", { name: new RegExp(text) });
   const action = (input) => hub.taskPanel.board.act("owner", input, async () => {});
   const today = new Date();
@@ -82,7 +83,7 @@ export async function testTodos({ hub, page, tasks, button, out }) {
   });
   await button("刷新任务").click();
   await row("产品评审纪要").waitFor();
-  assert.match(await row("产品评审纪要").innerText(), /明天 15:00/);
+  assert.match(await line("产品评审纪要").innerText(), /明天 15:00/);
   assert.equal(await row("发布清单").count(), 1);
   await button("新建任务").click();
   const title = tasks.getByLabel("任务内容");
@@ -101,7 +102,7 @@ export async function testTodos({ hub, page, tasks, button, out }) {
   await draftNotes.fill("重点记录首次使用的阻碍，附三条原始反馈。");
   await draftNotes.press("Control+Enter");
   await button("标记完成").waitFor();
-  assert.match(await row("整理用户访谈记录").innerText(), /18:30/);
+  assert.match(await line("整理用户访谈记录").innerText(), /18:30/);
   await button("编辑").click();
   const memo = "按使用场景分类，附三条原始反馈。";
   await draftNotes.fill(memo);
@@ -149,6 +150,19 @@ export async function testTodos({ hub, page, tasks, button, out }) {
     await goBack.click();
   }
   await page.setViewportSize({ width: 1330, height: 850 });
+  const category = tasks.getByLabel("按分类筛选");
+  const origin = tasks.getByLabel("按来源筛选");
+  const changeCategory = async (name, from, to) => {
+    await row(name).click();
+    await button("修改分类 · " + (from || "未分类")).click();
+    if (to) await tasks.getByLabel("任务分类", { exact: true }).fill("  " + to + "  ");
+    else await button("清除分类").click();
+    await button("保存").click();
+    await button("修改分类 · " + (to || "未分类")).waitFor();
+    await button("关闭详情").click();
+  };
+  await changeCategory("产品评审纪要", "", "会议");
+  await category.selectOption(":会议");
   await button("添加待办").click();
   const quick = tasks.getByLabel("快速添加任务");
   await quick.fill("明天 15:00 提交周报");
@@ -166,7 +180,19 @@ export async function testTodos({ hub, page, tasks, button, out }) {
   assert.equal(await row("准备周会").count(), 0);
   await quick.press("Enter");
   await row("准备周会").waitFor();
-  assert.equal(await row("准备周会").locator(".tt-due").innerText(), "明天 15:00");
+  assert.equal(await line("准备周会").locator(".tt-due").innerText(), "明天 15:00");
+  assert.equal(await category.inputValue(), ":会议");
+  assert.equal(await tasks.locator(".tt-row").count(), 2);
+  await origin.selectOption("manual");
+  await row("产品评审纪要").waitFor({ state: "hidden" });
+  assert.equal(await tasks.locator(".tt-row").count(), 1);
+  assert.equal(await row("准备周会").count(), 1);
+  await origin.selectOption("all");
+  await category.selectOption("all");
+  await changeCategory("准备周会", "会议", "");
+  await changeCategory("产品评审纪要", "会议", "");
+  console.log("PASS: category edits, quick-entry inheritance, combined source filter and clearing");
+  await button("添加待办").click();
   await quick.fill("日常安排");
   await quick.press("Enter");
   await row("日常安排").waitFor();
@@ -177,47 +203,156 @@ export async function testTodos({ hub, page, tasks, button, out }) {
   assert.equal(await row("日常安排").count(), 0);
   await button("撤销").click();
   await row("日常安排").waitFor();
+  // A collapsed quick entry must keep the exact date the owner saw.
+  await button("添加待办").click();
+  const plan = "明天 15:00 核对日程";
+  const planNote = "保留完整的个人记录。".repeat(250);
+  await quick.fill(plan);
+  await quick.press("Escape");
+  await button("继续草稿").click();
+  assert.equal(await tasks.getByLabel("截止日期").inputValue(), date(1));
+  assert.equal(await tasks.getByLabel("截止时刻").inputValue(), "15:00");
+  await draftNotes.fill(planNote);
+  await button("添加任务").click();
+  await tasks.locator(".tt-note-block .tt-note").filter({ hasText: planNote }).waitFor();
+  await button("关闭详情").click();
+  const schedule = line(plan).locator(".tt-date-action");
+  const dialog = tasks.getByRole("dialog", { name: "截止时间" });
+  const adjust = (name) => dialog.getByRole("button", { name, exact: true }).click();
+  const planId = (await hub.taskPanel.board.read("owner", { search: "核对日程" })).items[0].id;
+  const details = () => hub.taskPanel.board.details("owner", planId);
+  const beforeMove = await details();
+  // Search and the list are hidden behind details in a narrow desktop window.
+  for (const width of [1330, 768]) {
+    await page.setViewportSize({ width, height: 740 });
+    await row(plan).press("Enter");
+    await tasks.locator(".tt-detail:focus").waitFor();
+    await page.keyboard.press("Escape");
+    await line(plan).locator(".tt-row:focus").waitFor();
+  }
+  await row(plan).press("Enter");
+  await tasks.locator(".tt-detail:focus").waitFor();
+  await page.keyboard.press("/");
+  await tasks.locator('input[type="search"]:focus').waitFor();
+  assert.equal(await tasks.locator(".tt-detail").count(), 0);
+  await page.setViewportSize({ width: 1330, height: 850 });
+  await schedule.click();
+  await adjust("今天");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual(await details(), beforeMove);
+  assert.equal(await tasks.locator(".tt-detail").count(), 0);
+  const requests = [];
+  const observe = (request) => {
+    const url = new URL(request.url());
+    if (url.pathname !== "/api/task-panel") return;
+    if (url.searchParams.has("item")) requests.push("item");
+    if (request.method() === "POST") requests.push(Object.keys(request.postDataJSON()).sort());
+  };
+  page.on("request", observe);
+  try {
+    await schedule.press("Enter");
+    await adjust("下周一");
+    assert.equal(await dialog.getByLabel("截止时刻").inputValue(), "15:00");
+    const monday = date(8 - (today.getDay() || 7));
+    assert.equal(await dialog.getByLabel("截止日期").inputValue(), monday);
+    await dialog.getByRole("button", { name: "保存日期" }).press("Enter");
+    await dialog.waitFor({ state: "hidden" });
+    await line(plan).locator(".tt-date-action:focus").waitFor();
+    assert.equal((await details()).deadline, new Date(monday + "T15:00").toISOString());
+    assert.equal((await details()).notes, planNote);
+    assert.deepEqual(requests, [["deadline", "id", "op", "revision"]]);
+  } finally {
+    page.off("request", observe);
+  }
+  console.log(
+    "PASS: keyboard opens details, returns to the row or search and retains focus after rescheduling",
+  );
+  await schedule.click();
+  await adjust("清除截止时间");
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal((await details()).deadline, "");
+  assert.equal((await details()).notes, planNote);
+  assert.equal(await attempts(), before);
+  console.log("PASS: resume quick date, cancel, reschedule and clear without fetching or writing notes");
   if (process.env.QA_SHARED) {
     // The owner may close details and keep typing before a slow save arrives.
     // The receipt only owns the submitted draft, never its successor.
     await row("日常安排").click();
     await button("编辑").click();
     await draftNotes.fill("第一版备注");
-    const { promise: gate, resolve: release } = Promise.withResolvers();
-    const { promise: stored, resolve: signal } = Promise.withResolvers();
-    const board = hub.taskPanel.board;
-    const write = board.act;
-    let committed = 0;
-    board.act = async function (owner, input, validate) {
-      const receipt = await write.call(this, owner, input, validate);
-      if (input.op === "update") {
-        committed++;
-        signal();
-        await gate;
+    const slowReceipt = async (op, submit, during) => {
+      const { promise: gate, resolve: release } = Promise.withResolvers();
+      const { promise: stored, resolve: signal } = Promise.withResolvers();
+      const board = hub.taskPanel.board;
+      const write = board.act;
+      let committed = 0;
+      board.act = async function (owner, input, validate) {
+        const receipt = await write.call(this, owner, input, validate);
+        if (input.op === op) {
+          committed++;
+          signal();
+          await gate;
+        }
+        return receipt;
+      };
+      try {
+        await submit();
+        await Promise.race([
+          stored,
+          page.waitForTimeout(5000).then(() => assert.fail(`${op} did not reach the Host`)),
+        ]);
+        await during();
+      } finally {
+        board.act = write;
+        release();
       }
-      return receipt;
+      await page.waitForFunction(() => document.querySelector(".tt-refresh")?.disabled === false);
+      assert.equal(committed, 1);
     };
-    try {
-      await button("保存").click();
-      await Promise.race([
-        stored,
-        page.waitForTimeout(5000).then(() => assert.fail("Update did not reach the Host")),
-      ]);
-      await button("关闭详情").click();
-      await row("日常安排").click();
-      await draftNotes.fill("保存期间补写的内容");
-    } finally {
-      board.act = write;
-      release();
-    }
+    await slowReceipt(
+      "update",
+      () => button("保存").click(),
+      async () => {
+        await button("关闭详情").click();
+        await row("日常安排").click();
+        await draftNotes.fill("保存期间补写的内容");
+      },
+    );
     await button("保留我的修改").waitFor();
-    assert.equal(committed, 1);
     assert.equal(await draftNotes.inputValue(), "保存期间补写的内容");
     await button("保留我的修改").click();
     await button("保存").click();
     await tasks.locator(".tt-note").filter({ hasText: "保存期间补写的内容" }).waitFor();
     await button("关闭详情").click();
     console.log("PASS: a delayed save cannot erase a new edit of the same task");
+    await button("添加待办").click();
+    await quick.fill("等待回执时查找清单");
+    const search = tasks.getByLabel("搜索任务");
+    await slowReceipt(
+      "create",
+      () => quick.press("Enter"),
+      async () => {
+        await search.fill("核对日程");
+        await row("核对日程").waitFor();
+      },
+    );
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve())));
+    assert.equal(await search.inputValue(), "核对日程");
+    assert.equal(await search.evaluate((el) => el === document.activeElement), true);
+    await search.clear();
+    await row("等待回执时").click();
+    await slowReceipt(
+      "dismiss",
+      () => button("移除").click(),
+      async () => {
+        await row("核对日程").click();
+        await tasks.locator(".tt-detail h3").filter({ hasText: plan }).waitFor();
+      },
+    );
+    assert.equal(await tasks.locator(".tt-detail h3").textContent(), plan);
+    await button("关闭详情").click();
+    console.log("PASS: delayed receipts preserve search, focus and the next open task");
     const other = await page
       .context()
       .browser()
@@ -231,6 +366,22 @@ export async function testTodos({ hub, page, tasks, button, out }) {
       await other.getByRole("button", { name: "任务", exact: true }).first().click();
       const otherTasks = other.getByRole("main", { name: "任务面板" });
       const press = (name) => otherTasks.getByRole("button", { name, exact: true }).click();
+      await schedule.click();
+      await adjust("今天");
+      await otherTasks.locator(".tt-line").filter({ hasText: plan }).locator(".tt-date-action").click();
+      await press("明天");
+      await press("保存日期");
+      await dialog.getByText(/最新截止时间为明天/).waitFor();
+      assert.equal(await dialog.getByLabel("截止日期").isDisabled(), true);
+      assert.equal(await dialog.getByRole("button", { name: "保存日期" }).count(), 0);
+      const updated = await details();
+      await adjust("载入最新日期");
+      assert.equal(await dialog.getByLabel("截止日期").inputValue(), date(1));
+      assert.equal(await dialog.getByRole("button", { name: "保存日期" }).isDisabled(), true);
+      await adjust("关闭日期选择");
+      assert.equal((await details()).revision, updated.revision);
+      assert.equal(updated.notes, planNote);
+      console.log("PASS: a stale date editor can load the latest date without writing another revision");
       await otherTasks.locator(".tt-row").filter({ hasText: "日常安排" }).click();
       await other.setViewportSize({ width: 375, height: 810 });
       await press("编辑");
@@ -342,6 +493,38 @@ export async function testTodos({ hub, page, tasks, button, out }) {
   await button("交给中枢").click();
   if (process.env.QA_SHARED) {
     await button("确认分配").waitFor();
+    // The dark theme uses a light primary surface. Check the rendered
+    // foreground and background on the real assignment control in both modes.
+    const contrast = await button("确认分配").evaluate((button) => {
+      const root = document.documentElement;
+      const original = root.dataset.theme;
+      const context = document.createElement("canvas").getContext("2d");
+      function luminance(color) {
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        const [r, g, b] = Array.from(context.getImageData(0, 0, 1, 1).data, (value) => {
+          const v = value / 255;
+          return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      }
+      try {
+        return ["light", "dark"].map((mode) => {
+          root.dataset.theme = mode;
+          const style = getComputedStyle(button);
+          const a = luminance(style.color),
+            b = luminance(style.backgroundColor);
+          return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        });
+      } finally {
+        if (original) root.dataset.theme = original;
+        else delete root.dataset.theme;
+      }
+    });
+    assert.ok(
+      contrast.every((value) => value >= 4.5),
+      "assignment button contrast: " + contrast.join(", "),
+    );
     const original = (await hub.taskPanel.board.read("owner", {})).items.find((r) => r.source === "weixin");
     const update = {
       op: "update",

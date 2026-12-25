@@ -2861,6 +2861,15 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
     if (usageOverviewOpen) closeUsageOverview();
     setTaskRoute("tasks");
   };
+  // A channel may link to the paired app, never to a bearer credential.
+  // Navigation alone cannot start the microphone or submit a turn.
+  useEffect(() => {
+    if (!visible || pane) return;
+    const openTalk = () => { if (location.hash === "#polaris-talk") openTasks(); };
+    openTalk();
+    window.addEventListener("hashchange", openTalk);
+    return () => window.removeEventListener("hashchange", openTalk);
+  }, [visible, pane, taskPageVisible]);
   const openSuperAgent = () => {
     if (superAgentVisible) return;
     leaveWorkbench(); setDetails(false); closeSearch(); setSettings(false); closeMenu();

@@ -1,15 +1,14 @@
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { taskHostDirectory } from "./host-directory.mjs";
 import { setTimeout as wait } from "node:timers/promises";
 import qr from "qrcode-terminal";
 import { weixinHeaders, configSchema, Feishu } from "../dist/src/hub/task-panel/channels.js";
 import { saveConfig, loadConfig, origin } from "./config.mjs";
-process.umask(0o077);
-const [, , mode, which] = process.argv;
-const dir = resolve(which || taskHostDirectory());
-async function ask(label, hidden = false) {
+
+async function prompt(label, hidden = false) {
   const sink = hidden
     ? new Writable({
         write(chunk, encoding, done) {
@@ -26,22 +25,43 @@ async function ask(label, hidden = false) {
     if (hidden) process.stdout.write("\n");
   }
 }
-async function wx() {
+
+// Only these local, static messages may be shown on failure. Never print
+// response bodies, Zod diagnostics, tokens or request URLs.
+class SetupError extends Error {}
+
+async function wx({ ask, print, transport, showQr, pause }) {
   let base = "https://ilinkai.weixin.qq.com";
   async function request(path, post = false) {
-    const response = await fetch(origin(base) + "/ilink/bot/" + path, {
+    const response = await transport(origin(base) + "/ilink/bot/" + path, {
       redirect: "error",
+      credentials: "omit",
       signal: AbortSignal.timeout(38000),
-      headers: weixinHeaders(),
+      headers: weixinHeaders(post),
       ...(post ? { method: "POST", body: JSON.stringify({ local_token_list: [] }) } : {}),
     });
-    if (!response.ok) throw Error("HTTP");
-    return response.json();
+    if (!response.ok || response.redirected || !response.body) throw Error("HTTP");
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response.body) {
+      size += chunk.byteLength;
+      if (size > 65536) throw Error("QR");
+      chunks.push(chunk);
+    }
+    const reply = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (reply.ret || reply.errcode) throw Error("QR");
+    return reply;
   }
   const login = await request("get_bot_qrcode?bot_type=3", true);
-  if (!login.qrcode || !login.qrcode_img_content) throw Error("QR");
-  console.log("请用本人微信扫码并在手机确认。不要转发或截图。不读取微信聊天数据库。");
-  qr.generate(login.qrcode_img_content, { small: true });
+  if (
+    !login.qrcode ||
+    typeof login.qrcode !== "string" ||
+    !login.qrcode_img_content ||
+    typeof login.qrcode_img_content !== "string"
+  )
+    throw Error("QR");
+  print("请用本人微信扫码并在手机确认。不要转发或截图。不读取微信聊天数据库。");
+  showQr(login.qrcode_img_content);
   const until = Date.now() + 240000;
   let code = "";
   while (Date.now() < until) {
@@ -61,38 +81,184 @@ async function wx() {
         user: reply.ilink_user_id,
         token: reply.bot_token,
       };
-    if (reply.status === "scaned_but_redirect") base = origin("https://" + reply.redirect_host);
-    else if (reply.status === "need_verifycode") {
-      code = await ask("仅在本机输入手机显示的数字：", true);
-      if (!/^\d{1,12}$/.test(code)) throw Error("code");
-    } else if (!["wait", "scaned"].includes(reply.status)) throw Error("expired");
-    await wait(1100);
+    if (reply.status === "scaned_but_redirect") {
+      base = origin("https://" + reply.redirect_host);
+      code = "";
+    } else if (typeof reply.status === "string" && reply.status.includes("need_verifycode")) {
+      code = await ask("仅在本机输入手机显示的数字（不回显） ", true);
+      if (!/^\d{1,12}$/.test(code)) throw new SetupError("请输入手机显示的数字验证码。");
+    } else if (reply.status === "scaned") code = "";
+    else if (reply.status === "binded_redirect")
+      throw new SetupError("机器人已绑定，未收到新凭据，已保留原配置。");
+    else if (reply.status !== "wait") throw new SetupError("二维码或验证码已失效，请重新运行微信配置。");
+    await pause(1100);
   }
-  throw Error("expired");
+  throw new SetupError("扫码超时，请重新运行微信配置。");
 }
-async function main() {
-  if (
-    !["feishu", "tasklist", "weixin", "status", "off-feishu", "off-tasklist", "off-weixin"].includes(mode)
-  ) {
-    console.log(
-      "用法：node task-plugin/setup.mjs feishu|tasklist|weixin|status|off-feishu|off-tasklist|off-weixin [任务版主机目录]",
+
+const modes = [
+  "feishu",
+  "tasklist",
+  "weixin",
+  "mobile-feishu",
+  "mobile-weixin",
+  "speech",
+  "status",
+  "off-feishu",
+  "off-tasklist",
+  "off-weixin",
+  "off-speech",
+];
+const names = { tasks: "只管待办", hub: "中枢", agent: "固定 Agent" };
+function status(channel, speech) {
+  if (!channel) return "未配置";
+  const m = channel.mobile;
+  if (!m) return "已配置，手机回信关闭";
+  const voice = m.voice ? (speech ? "开启" : "已选，未配置语音服务") : "关闭";
+  return (
+    names[m.mode] +
+    "，语音回复" +
+    voice +
+    "，进度回信" +
+    (m.notify ? "开启" : "关闭") +
+    "，通话链接" +
+    (m.talkUrl ? "已配置" : "关闭")
+  );
+}
+
+async function yes(ask, label) {
+  const value = await ask(label + " [y/N] ");
+  if (/^(?:y|yes|是)$/i.test(value)) return true;
+  if (!value || /^(?:n|no|否)$/i.test(value)) return false;
+  throw new SetupError("请输入 y 或 n。未修改配置。");
+}
+
+async function configureMobile(kind, data, { ask, print }) {
+  const channel = data[kind];
+  if (!channel) throw new SetupError("请先用 " + kind + " 绑定本人的收件账号。");
+  print("手机回信仅用于本人和机器人的单聊。关闭回信仍可收件，重新绑定后默认关闭回信。");
+  const choice = await ask("0 关闭  ·  1 只管待办  ·  2 中枢  ·  3 固定 Agent  ·  回车取消\n> ");
+  if (!choice) return false;
+  if (choice === "0") {
+    delete channel.mobile;
+    return true;
+  }
+  const mode = { 1: "tasks", 2: "hub", 3: "agent" }[choice];
+  if (!/^[123]$/.test(choice)) throw new SetupError("请选择 0、1、2 或 3。未修改配置。");
+  if (kind === "feishu") {
+    if (channel.users.length !== 1)
+      throw new SetupError("飞书回信仅允许一个用户。请用 feishu 重新绑定本人的机器人单聊和唯一 open_id。");
+    print("飞书机器人需有单聊消息读取和发送权限。请确认所选会话不是群聊。");
+    if (!(await yes(ask, "确认会话和唯一 open_id 属于你本人与机器人的单聊吗？"))) return false;
+  }
+  print(
+    "本次单聊可查看本机各来源的任务标题、分类、期限和状态，能改期、改分类和勾选个人待办。请只绑定本人账号。",
+  );
+  let agents = [];
+  if (mode === "tasks") print("只管待办不会授权本机 Agent。");
+  else {
+    print(
+      "授权后，来自该单聊的新请求可使用本机 Agent、模型和工具，可能读取或修改工作区文件。回复可能包含工作内容。",
     );
+    agents = [
+      ...new Set(
+        (
+          await ask(
+            "允许使用的 Agent ID（逗号分隔，" + (mode === "agent" ? "首个为默认，" : "") + "最多 20 个） ",
+          )
+        )
+          .split(/[,，]/)
+          .map((v) => v.trim()),
+      ),
+    ];
+    if (agents.length > 20 || agents.some((id) => !/^[a-zA-Z0-9_.-]{1,128}$/.test(id)))
+      throw new SetupError("请填写 1 至 20 个有效的 Agent ID，仅支持字母、数字、点、下划线和连字符。");
+    print(
+      (mode === "agent" ? "默认 Agent 为 " + agents[0] + "，" : "中枢会从可用助手中选择，") +
+        "授权名单为 " +
+        agents.join("、") +
+        "。",
+    );
+  }
+  print(
+    "语音回复会把待合成的文字交给你选择的语音服务。" +
+      (kind === "weixin" ? "微信接收 MP3 附件。" : "飞书语音需要 Ogg Opus。"),
+  );
+  const voice = await yes(ask, "开启语音回复吗？");
+  if (voice && !data.speech) print("当前仅回文字。请另用 speech 启用语音服务。");
+  print(
+    "进度回信只通知从该入口新建任务的进度变化和完成状态。不会附上私人备注、验收要求或结果正文。会话过期后不主动发送。",
+  );
+  const notify = await yes(ask, "开启进度回信吗？");
+  print("可选。发送「通话」时，已配对主机的通话页链接会发回绑定私聊。留空不发送网址。");
+  const root = await ask("主机 HTTPS 根地址（不要粘贴配对链接、令牌或路径，回车跳过） ");
+  if (
+    root &&
+    (root.length > 2048 || !/^https:\/\/[^\s\\/%?#@\p{Cc}\p{Cs}]+\/?$/iu.test(root) || !URL.canParse(root))
+  )
+    throw new SetupError("请只填写主机 HTTPS 根地址，不含用户信息、路径、查询参数或锚点。");
+  const talkUrl = root ? new URL(root).origin : undefined;
+  const word = mode === "tasks" ? "开启" : "授权";
+  if (
+    (await ask(
+      "输入「" +
+        word +
+        "」确认启用" +
+        names[mode] +
+        (agents.length ? "并允许使用以上本机 Agent" : "") +
+        "，回车取消\n> ",
+    )) !== word
+  )
+    return false;
+  channel.mobile = { sinceMs: Date.now(), mode, agents, voice, notify, ...(talkUrl && { talkUrl }) };
+  return true;
+}
+
+async function configureSpeech(data, { ask, print }) {
+  print(
+    "只有已选择语音回复的入口或已配对的通话需要合成语音时，Polaris 才会向该服务发送待合成的回复文字。内容可能涉及工作信息。",
+  );
+  print("配置会替换现有语音服务，适用于已开启的入口。请仅使用可信服务。此步骤不会发送测试内容。");
+  const url = await ask("完整语音接口地址（通常以 /v1/audio/speech 结尾，不含凭据、参数或锚点） ");
+  const model = await ask("语音模型 model ");
+  const voice = await ask("音色 voice ");
+  const token = await ask("访问令牌 token（不回显，无需令牌可留空） ", true);
+  const speech = { url, model, voice, ...(token && { token }) };
+  if (!configSchema.safeParse({ speech }).success)
+    throw new SetupError(
+      "请检查完整的 HTTPS 语音接口地址、模型、音色和令牌。仅本机回环地址可用 HTTP，请勿在地址中包含凭据、参数或锚点。",
+    );
+  if ((await ask("输入「启用」确认允许向该服务发送待合成的文字，回车取消\n> ")) !== "启用") return false;
+  data.speech = speech;
+  return true;
+}
+
+export async function runSetup(mode, dir, overrides = {}) {
+  const io = {
+    ask: prompt,
+    print: console.log,
+    transport: fetch,
+    pause: wait,
+    showQr: (value) => qr.generate(value, { small: true }),
+    interactive: process.stdin.isTTY && process.stdout.isTTY,
+    ...overrides,
+  };
+  const { ask, print, transport } = io;
+  if (!modes.includes(mode)) {
+    print("用法  node task-plugin/setup.mjs " + modes.join("|") + " [任务版主机目录]");
     return;
   }
   const data = await loadConfig(dir);
   if (mode === "status") {
-    console.log(
-      "飞书：" +
-        (data.feishu ? "已配置" : "未配置") +
-        "；飞书清单：" +
-        (data.tasklist ? "已配置" : "未配置") +
-        "；微信：" +
-        (data.weixin ? "已配置" : "未配置"),
-    );
+    print("飞书消息  " + status(data.feishu, data.speech));
+    print("飞书清单  " + (data.tasklist ? "已配置" : "未配置"));
+    print("微信  " + status(data.weixin, data.speech));
+    print("语音服务  " + (data.speech ? "已启用" : "未配置"));
     return;
   }
-  if (!process.stdin.isTTY || !process.stdout.isTTY) throw Error("tty");
-  console.log("只写入所选 Polaris 主机：" + dir);
+  if (!io.interactive) throw new SetupError("请在本机交互式终端中修改配置。");
+  print("只写入所选 Polaris 主机 " + dir);
+  const original = JSON.stringify(data);
   if (mode === "feishu") {
     const appId = await ask("飞书自建应用 App ID："),
       chatId = await ask("指定会话 chat_id（oc_…）：");
@@ -103,7 +269,7 @@ async function main() {
     data.feishu = { appId, secret, chatId, users, since: Math.floor(Date.now() / 1000) };
     configSchema.parse(data);
     // Verify read permissions with a bounded request. Never print messages or tokens.
-    await new Feishu({ ...data.feishu, since: data.feishu.since - 10 }).poll(
+    await new Feishu({ ...data.feishu, since: data.feishu.since - 10 }, transport).poll(
       undefined,
       AbortSignal.timeout(32000),
     );
@@ -113,23 +279,39 @@ async function main() {
     const secret = await ask("App Secret（不回显）：", true);
     data.tasklist = { appId, listId, secret };
     configSchema.parse(data);
-    await new Feishu(data.tasklist).poll(undefined, AbortSignal.timeout(32000));
-  } else if (mode === "weixin") data.weixin = await wx();
-  else delete data[mode.slice(4)];
+    await new Feishu(data.tasklist, transport).poll(undefined, AbortSignal.timeout(32000));
+  } else if (mode === "weixin") data.weixin = await wx(io);
+  else if (mode.startsWith("mobile-")) {
+    if (!(await configureMobile(mode.slice(7), data, io))) return print("已取消，保留原配置。");
+  } else if (mode === "speech") {
+    if (!(await configureSpeech(data, io))) return print("已取消，保留原配置。");
+  } else delete data[mode.slice(4)];
   if ((mode === "feishu" || mode === "weixin") && !data.capture) {
     const modeChoice = await ask(
-      "自动识别授权消息中的明确委托？仅收件，须手动派发。回车开启，输入 n 仅识别任务标记：",
+      "自动识别授权消息中的明确委托？此步骤仅设置收件，手机回信默认关闭。回车开启，输入 n 仅识别任务标记：",
     );
     data.capture = /^n(o)?$/i.test(modeChoice) ? "marked" : "requests";
   }
+  // A long QR flow or prompt must not resurrect a binding another terminal revoked.
+  if (JSON.stringify(await loadConfig(dir)) !== original)
+    throw new SetupError("配置已被其他操作更新，请重新核对后再保存。");
   await saveConfig(dir, data);
-  console.log("已保存。运行中的 Polaris 主机会自动读取配置，请在任务页的「收件」中检查连接。");
+  if (mode === "feishu" || mode === "weixin")
+    print("该来源仅收件，手机回信已关闭。如需启用请单独运行 mobile-" + mode + "。");
+  print("已保存。运行中的 Polaris 主机会自动读取配置。");
 }
-main().catch((e) => {
-  console.error(
-    e.name === "ZodError"
-      ? "配置字段不完整，请检查 App ID、会话和发件人，或重新扫码。"
-      : "配置失败。请检查终端、文件权限、账号授权和网络；未输出凭据。",
-  );
-  process.exitCode = 1;
-});
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  process.umask(0o077);
+  const [, , mode, which] = process.argv;
+  runSetup(mode, resolve(which || taskHostDirectory())).catch((e) => {
+    console.error(
+      e instanceof SetupError
+        ? e.message
+        : e.name === "ZodError"
+          ? "配置字段不完整，请检查 App ID、会话和发件人，或重新扫码。"
+          : "配置失败。请检查终端、文件权限、账号授权和网络。未输出凭据。",
+    );
+    process.exitCode = 1;
+  });
+}

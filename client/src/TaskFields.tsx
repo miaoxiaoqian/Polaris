@@ -1,10 +1,14 @@
-import { useEffect, useState } from "react";
-import { CalendarDays, NotebookPen, Pencil, X } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { CalendarDays, ChevronDown, NotebookPen, Pencil, Tag, X } from "lucide-react";
 import { deadlineParts, displayDeadline, dueAt, localDay, toDeadline } from "../../src/task-deadline.js";
 import type { HubConnection } from "./connection.js";
+import { categoryInput, fillRecoveredFields } from "./task-drafts.js";
+import { useBackAction } from "./back-navigation.js";
 import {
   compareTaskEdit,
+  editedField,
   ended,
+  reviseTaskEdit,
   startTaskEdit,
   type TaskItem as Item,
   type TaskEdit as Edit,
@@ -39,7 +43,13 @@ export function useTaskFields(connection: HubConnection, summary?: Item) {
   if (!full || full.id !== id || full.revision !== revision) {
     return { item: summary, pending: true, failed, retry: () => retry((v) => v + 1) };
   }
-  const item: Item = { ...summary, notes: full.notes, more_notes: 0, more_content: 0 };
+  const item: Item = {
+    ...summary,
+    category: full.category ?? summary.category,
+    notes: full.notes,
+    more_notes: 0,
+    more_content: 0,
+  };
   if (!summary.task_state) {
     item.text = full.text;
     item.criteria = full.criteria;
@@ -70,59 +80,224 @@ export function DeadlineFields({
   value,
   change,
   now,
+  compact = false,
 }: {
   value: string;
   change: (value: string) => void;
   now: number;
+  compact?: boolean;
 }) {
-  const { day, time } = deadlineParts(value);
-  const tomorrow = new Date(now);
-  tomorrow.setDate(tomorrow.getDate() + 1);
+  const [invalid, setInvalid] = useState<{ day: string; time: string }>();
+  const { day, time } = invalid ?? deadlineParts(value);
+  const clock = useRef<HTMLInputElement>(null);
+  const errorId = useId();
+  const error = invalid ? `本地时区当天没有 ${time}，请调整日期或时刻。` : "";
+  useLayoutEffect(() => {
+    clock.current?.setCustomValidity(error);
+  }, [error]);
+  const choose = (day: string, time: string) => {
+    const deadline = toDeadline(day, time);
+    if (day && time && !deadline) {
+      // Keep both inputs editable without replacing the last valid draft.
+      setInvalid({ day, time });
+      return;
+    }
+    setInvalid(undefined);
+    change(deadline);
+  };
+  const today = new Date(now);
+  const nextMonday = 8 - (today.getDay() || 7);
+  const shortcuts = [
+    ["今天", 0],
+    ["明天", 1],
+    ["下周一", nextMonday],
+  ] as const;
   return (
     <div className="tt-date-edit">
-      <span>
-        <CalendarDays size={15} />
-        截止时间
-      </span>
-      <div>
+      {!compact && (
+        <span>
+          <CalendarDays size={15} />
+          截止时间
+        </span>
+      )}
+      <div className="tt-date-shortcuts">
+        {shortcuts.map(([label, offset]) => {
+          const date = new Date(now);
+          date.setDate(date.getDate() + offset);
+          const target = localDay(date);
+          return (
+            <button
+              key={label}
+              type="button"
+              title={target}
+              aria-pressed={target === day}
+              onClick={() => choose(target, time)}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+      <div className="tt-date-inputs">
         <input
           type="date"
           aria-label="截止日期"
+          min="0001-01-01"
           max="9999-12-31"
           value={day}
-          onChange={(e) => change(toDeadline(e.target.value, time))}
+          onChange={(e) => choose(e.target.value, time)}
         />
-        {day && (
-          <input
-            type="time"
-            aria-label="截止时刻"
-            value={time}
-            onChange={(e) => change(toDeadline(day, e.target.value))}
-          />
-        )}
-        {!day && (
-          <>
-            <button type="button" onClick={() => change(localDay(new Date(now)))}>
-              今天
-            </button>
-            <button type="button" onClick={() => change(localDay(tomorrow))}>
-              明天
-            </button>
-          </>
-        )}
-        {day && (
-          <button type="button" aria-label="清除截止时间" onClick={() => change("")}>
+        <input
+          type="time"
+          ref={clock}
+          aria-label="截止时刻"
+          aria-invalid={invalid ? true : undefined}
+          aria-describedby={invalid ? errorId : undefined}
+          title="不填时刻则为全天"
+          disabled={!day}
+          value={time}
+          onChange={(e) => choose(day, e.target.value)}
+        />
+        {day && !compact && (
+          <button type="button" aria-label="清除截止时间" title="清除截止时间" onClick={() => choose("", "")}>
             <X size={14} />
           </button>
         )}
       </div>
+      {invalid && (
+        <p id={errorId} role="alert">
+          {error}
+        </p>
+      )}
     </div>
+  );
+}
+
+// The user is editing the date on the row they opened. Keep that revision
+// until they close it or explicitly load an updated version.
+export function DeadlineDialog({
+  item,
+  now,
+  latest,
+  reload,
+  busy,
+  blocked,
+  save,
+  close,
+}: {
+  item: Item;
+  now: number;
+  latest?: Item;
+  reload: (item: Item) => void;
+  busy: boolean;
+  blocked: boolean;
+  save: (deadline: string) => Promise<boolean>;
+  close: () => void;
+}) {
+  const popup = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const original = item.deadline ?? "";
+  const [value, setValue] = useState(original);
+  useLayoutEffect(() => {
+    const dialog = popup.current!;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const workspace = dialog.closest(".tb-task");
+    const keyboard = opener?.matches(":focus-visible");
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      // A save can disable or remove the opener before native focus return.
+      requestAnimationFrame(() => {
+        if (document.activeElement !== document.body) return;
+        const target =
+          opener?.isConnected && !opener.matches(":disabled")
+            ? opener
+            : workspace?.querySelector<HTMLButtonElement>(".tt-tabs [aria-pressed=true]");
+        target?.focus({ preventScroll: !keyboard });
+      });
+    };
+  }, []);
+  useBackAction(popup, close);
+  const changed = !latest || latest.revision !== item.revision;
+  const disabled = busy || blocked || changed;
+  const submit = async (deadline: string) => {
+    if (disabled || deadline === original) return;
+    if (await save(deadline)) close();
+  };
+  return (
+    <dialog
+      className="tt-calendar"
+      aria-labelledby={titleId}
+      ref={popup}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit(value);
+        }}
+      >
+        <header>
+          <h3 id={titleId}>截止时间</h3>
+          <button type="button" aria-label="关闭日期选择" onClick={close}>
+            <X size={17} />
+          </button>
+        </header>
+        <p dir="auto" className="tt-calendar-task">
+          {item.text.split("\n")[0]}
+        </p>
+        <fieldset disabled={changed || busy}>
+          <DeadlineFields value={value} change={setValue} now={now} compact />
+        </fieldset>
+        {blocked ? (
+          <p role="alert">任务暂时无法更新，请关闭后刷新清单。</p>
+        ) : changed ? (
+          <p role="alert">
+            {!latest
+              ? "任务已变化，请关闭后核对。"
+              : latest.deadline
+                ? "任务已更新，最新截止时间为" + displayDeadline(latest.deadline, now) + "。"
+                : "任务已更新，目前没有截止时间。"}
+          </p>
+        ) : (
+          <p role="status">
+            {value
+              ? displayDeadline(value, now) + (value.length === 10 ? " · 全天" : "")
+              : "选择日期，时刻可留空"}
+          </p>
+        )}
+        <footer>
+          {original && !changed && (
+            <button type="button" disabled={disabled} onClick={() => void submit("")}>
+              清除截止时间
+            </button>
+          )}
+          {changed && latest && !blocked ? (
+            <button type="button" className="tt-main" disabled={busy} onClick={() => reload(latest)}>
+              载入最新日期
+            </button>
+          ) : (
+            <button className="tt-main" disabled={disabled || !value || value === original}>
+              保存日期
+            </button>
+          )}
+        </footer>
+      </form>
+    </dialog>
   );
 }
 export function Deadline({ item, now }: { item: Item; now: number }) {
   if (!item.deadline) return null;
   const { day, time } = deadlineParts(item.deadline);
   const overdue = !ended(item) && dueAt(item.deadline) < now;
+  const label = displayDeadline(day, now);
+  const compact = label.includes("月") ? day.slice(5).replace("-", "/") : undefined;
   return (
     <time
       className="tt-due"
@@ -132,8 +307,21 @@ export function Deadline({ item, now }: { item: Item; now: number }) {
       title={day + " " + time}
     >
       <CalendarDays size={14} />
-      {overdue && "逾期 · "}
-      {displayDeadline(item.deadline, now)}
+      <span className="tt-date-label">
+        {overdue && (
+          <span className="tt-past">
+            逾期<span> · </span>
+          </span>
+        )}
+        <span className={compact ? "tt-day-full" : undefined}>{label}</span>
+        {compact && <span className="tt-day-short">{compact}</span>}
+        {time && (
+          <>
+            {" "}
+            <span>{time}</span>
+          </>
+        )}
+      </span>
     </time>
   );
 }
@@ -154,18 +342,94 @@ export function Requirements({ value, change }: { value: string; change: (value:
   );
 }
 
+export function CategoryField({
+  value,
+  categories,
+  change,
+  focus,
+}: {
+  value: string;
+  categories: string[];
+  change: (value: string) => void;
+  focus?: boolean;
+}) {
+  const id = useId();
+  const input = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    input.current?.setCustomValidity(value !== categoryInput(value) ? "分类不能包含控制字符或换行" : "");
+  }, [value]);
+  return (
+    <div className="tt-category-field">
+      <label htmlFor={id}>分类</label>
+      <div>
+        <input
+          id={id}
+          ref={input}
+          aria-label="任务分类"
+          type="text"
+          autoComplete="off"
+          autoFocus={focus}
+          value={value}
+          maxLength={32}
+          placeholder={categories.length ? "输入或选择分类" : "未分类，输入新分类"}
+          onChange={(event) => change(categoryInput(event.target.value))}
+        />
+        {value && (
+          <button
+            type="button"
+            aria-label="清除分类"
+            onClick={() => {
+              change("");
+              input.current?.focus();
+            }}
+          >
+            <X size={15} />
+          </button>
+        )}
+        {!!categories.length && (
+          <span>
+            <ChevronDown size={17} aria-hidden />
+            <select
+              aria-label="选择已有分类"
+              title="选择已有分类"
+              value={categories.includes(value) ? value : ""}
+              onChange={(event) => change(event.target.value)}
+            >
+              <option value="">未分类</option>
+              {categories.map((name) => (
+                <option value={name} key={name}>
+                  {categoryLabel(name)}
+                </option>
+              ))}
+            </select>
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Keep user-created names distinct from the built-in filters.
+export function categoryLabel(name: string) {
+  return name === "未分类" || name === "全部分类" ? "「" + name + "」" : name;
+}
+
 export function NoteFields({
   item,
+  categories,
   working,
   now,
-  edit: draft,
+  edit: stored,
+  schedule,
   update,
   save,
 }: {
   item: Item;
+  categories?: string[];
   working: boolean;
   now: number;
   edit?: Edit;
+  schedule?: (item: Item) => void;
   update: (edit?: Edit) => void;
   save: (fields: Edit) => Promise<boolean>;
 }) {
@@ -173,10 +437,20 @@ export function NoteFields({
   const personal = !item.task_state && item.state === "queued";
   const editableTitle = item.source === "manual" && personal;
   const revision = item.revision ?? 0;
-  const fields = { text: item.text, deadline: item.deadline ?? "", notes, criteria: item.criteria ?? "" };
-  const begin = () => update(startTaskEdit(fields, revision));
-  const locked =
-    !!draft && !personal && (draft.text !== draft.base.text || draft.criteria !== draft.base.criteria);
+  const fields = {
+    text: item.text,
+    deadline: item.deadline ?? "",
+    category: item.category ?? "",
+    notes,
+    criteria: item.criteria ?? "",
+  };
+  const draft = stored?.recovered ? fillRecoveredFields(stored, fields) : stored;
+  const [focusCategory, setFocusCategory] = useState(false);
+  const begin = () => {
+    setFocusCategory(false);
+    update(startTaskEdit(fields, revision));
+  };
+  const locked = !!draft && !personal && (editedField(draft, "text") || editedField(draft, "criteria"));
   const changed = !!draft && (draft.revision !== revision || locked);
   const comparison = changed ? compareTaskEdit(draft, fields, revision) : undefined;
   const conflicts = comparison?.conflicts ?? [];
@@ -187,7 +461,27 @@ export function NoteFields({
     return (
       <section className="tt-note-block">
         <div className="tt-note-line">
-          {item.deadline ? (
+          {schedule ? (
+            <button
+              type="button"
+              className="tt-quiet tt-note-date"
+              disabled={working}
+              aria-haspopup="dialog"
+              onClick={() => schedule(item)}
+            >
+              {item.deadline ? (
+                <>
+                  <span className="tt-sr">调整截止时间 · </span>
+                  <Deadline item={item} now={now} />
+                </>
+              ) : (
+                <>
+                  <CalendarDays size={15} />
+                  设置截止时间
+                </>
+              )}
+            </button>
+          ) : item.deadline ? (
             <Deadline item={item} now={now} />
           ) : (
             <span>
@@ -195,14 +489,36 @@ export function NoteFields({
               无截止时间
             </span>
           )}
+          {categories && (
+            <button
+              type="button"
+              className="tt-quiet tt-note-category"
+              disabled={working}
+              title="修改分类"
+              aria-label={"修改分类 · " + (item.category || "未分类")}
+              onClick={() => {
+                setFocusCategory(true);
+                update(startTaskEdit(fields, revision));
+              }}
+            >
+              <Tag size={14} />
+              <span dir="auto">{categoryLabel(item.category || "") || "未分类"}</span>
+            </button>
+          )}
           <button type="button" className="tt-quiet" disabled={working} onClick={begin}>
             <Pencil size={13} />
             编辑
           </button>
         </div>
         {notes ? (
-          <div className="tt-note" dir="auto">
-            {notes}
+          <div className="tt-memo">
+            <div className="tt-memo-label">
+              <NotebookPen size={14} />
+              备注
+            </div>
+            <div className="tt-note" dir="auto">
+              {notes}
+            </div>
           </div>
         ) : (
           <button type="button" className="tt-quiet tt-note-add" disabled={working} onClick={begin}>
@@ -212,7 +528,8 @@ export function NoteFields({
         )}
       </section>
     );
-  const setField = (patch: Partial<Fields>) => update({ ...((stale && draft) || edit), ...patch });
+  const setField = (patch: Partial<Fields>) =>
+    update(reviseTaskEdit((stale && draft) || edit, patch, working || stale));
   return (
     <form
       className="tt-note-block"
@@ -244,12 +561,20 @@ export function NoteFields({
           </label>
         )}
         <DeadlineFields value={edit.deadline} change={(deadline) => setField({ deadline })} now={now} />
+        {categories && (
+          <CategoryField
+            categories={categories}
+            value={edit.category}
+            focus={focusCategory}
+            change={(category) => setField({ category })}
+          />
+        )}
         <label>
           备注
           <textarea
             aria-label="详细备注"
             className="tt-notes"
-            autoFocus
+            autoFocus={!focusCategory}
             maxLength={4000}
             placeholder="补充背景、链接或检查清单"
             value={edit.notes}
@@ -266,10 +591,8 @@ export function NoteFields({
                 ? "任务状态已更新，名称和验收要求无法再修改。"
                 : "另一端也修改了相同的内容。请选择要保留的版本。"}
             </p>
-            {locked && draft.text !== draft.base.text && <div>未保存的名称 · {draft.text}</div>}
-            {locked && draft.criteria !== draft.base.criteria && (
-              <div>未保存的验收要求 · {draft.criteria}</div>
-            )}
+            {locked && editedField(draft, "text") && <div>未保存的名称 · {draft.text}</div>}
+            {locked && editedField(draft, "criteria") && <div>未保存的验收要求 · {draft.criteria}</div>}
             {conflicts.map((key) => (
               <div key={key} dir="auto">
                 另一端的
@@ -277,9 +600,11 @@ export function NoteFields({
                   ? "任务名称"
                   : key === "deadline"
                     ? "截止时间"
-                    : key === "criteria"
-                      ? "验收要求"
-                      : "备注"}{" "}
+                    : key === "category"
+                      ? "分类"
+                      : key === "criteria"
+                        ? "验收要求"
+                        : "备注"}{" "}
                 ·{" "}
                 {key === "deadline" && fields[key]
                   ? displayDeadline(fields[key], now)
@@ -293,13 +618,16 @@ export function NoteFields({
                   onClick={() =>
                     update({
                       ...draft,
+                      restored: draft.restored?.filter(
+                        (field) => field === "deadline" || field === "notes" || field === "category",
+                      ),
                       text: fields.text,
                       criteria: fields.criteria,
                       base: { ...draft.base, text: fields.text, criteria: fields.criteria },
                     })
                   }
                 >
-                  只保留时间和备注
+                  {categories ? "只保留时间、分类和备注" : "只保留时间和备注"}
                 </button>
               ) : (
                 <>

@@ -28,7 +28,7 @@ try {
   const board = hub.taskPanel.board;
   const create = (text, deadline) =>
     board.act("owner", { op: "create", text, deadline, requestId: crypto.randomUUID() }, async () => {});
-  await create("全天甲", day);
+  const first = await create("全天甲", day);
   await create("全天乙", nextDay);
   await create("定时丙", new Date(end + 5 * 60000).toISOString());
   await hub.store.db.transaction(() =>
@@ -60,7 +60,7 @@ try {
   const local = await paired("Asia/Shanghai");
   const remote = await paired("America/Los_Angeles");
   const active = async ({ tasks }, names) => {
-    const rows = tasks.locator(".tt-row");
+    const rows = tasks.locator(".tt-line");
     await rows.last().waitFor();
     for (const name of names) await rows.filter({ hasText: name }).waitFor();
     assert.equal(await rows.count(), names.length);
@@ -88,13 +88,30 @@ try {
   await active(remote, ["全天甲", "定时丙"]);
   const tabs = local.tasks.locator(".tt-tabs button");
   await tabs.first().click();
-  const past = local.tasks.locator(".tt-row").filter({ hasText: "全天甲" });
+  const past = local.tasks.locator(".tt-line").filter({ hasText: "全天甲" });
   await past.filter({ hasText: "逾期" }).waitFor();
-  assert.deepEqual(errors, []);
   console.log(
     "PASS: rollover updates >300 tasks, overdue label and both today filters",
     new Date().toISOString(),
   );
+  await remote.tasks.locator(".tt-line").filter({ hasText: "全天甲" }).locator(".tt-date-action").click();
+  const dialog = remote.tasks.getByRole("dialog");
+  const clock = dialog.getByLabel("截止时刻");
+  const save = dialog.getByRole("button", { name: "保存日期" });
+  await dialog.getByLabel("截止日期").fill("2027-03-14");
+  await clock.fill("02:30");
+  await dialog.getByRole("alert").filter({ hasText: "02:30" }).waitFor();
+  await save.click();
+  assert.equal(await clock.inputValue(), "02:30");
+  assert.equal(await clock.evaluate((el) => el.validity.customError), true);
+  assert.equal((await board.details("owner", first)).deadline, day);
+  await clock.fill("03:30");
+  assert.equal(await dialog.getByRole("alert").count(), 0);
+  await save.click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal((await board.details("owner", first)).deadline, "2027-03-14T10:30:00.000Z");
+  assert.deepEqual(errors, []);
+  console.log("PASS: skipped local time remains editable until corrected");
 } finally {
   await browser?.close();
   await hub.close();

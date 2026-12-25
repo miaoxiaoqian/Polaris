@@ -64,6 +64,7 @@ export function feishuPage(
       m?.msg_type !== "text" ||
       m.chat_id !== chat ||
       m.sender?.sender_type !== "user" ||
+      (m.sender.id_type !== undefined && m.sender.id_type !== "open_id") ||
       !users.includes(m.sender.id)
     )
       return [];
@@ -81,15 +82,26 @@ export function feishuPage(
     }
   });
 }
-export function weixinPage(items: Packet[], user: string, infer = true): Incoming[] {
+// Older inbound-only packets omitted the recipient. If a recipient is
+// present it must match, and a live reply always requires an exact match.
+export function directWeixin(m: Record<string, unknown>, user: string, bot?: string) {
+  return (
+    m?.message_type === 1 &&
+    m.from_user_id === user &&
+    (bot === undefined || m.to_user_id === undefined || m.to_user_id === bot) &&
+    (m.message_state === undefined || m.message_state === 2) &&
+    (m.delete_time_ms === undefined || m.delete_time_ms === 0) &&
+    !m.is_group &&
+    (m.chat_type === undefined || m.chat_type === "p2p" || m.chat_type === "private") &&
+    [m.group_id, m.room_id, m.chatroom_id, m.chat_room_id].every((v) => v === undefined || v === "")
+  );
+}
+export function weixinPage(items: Packet[], user: string, infer = true, bot?: string): Incoming[] {
   return items.flatMap((m) => {
     if (
-      m?.message_type !== 1 ||
-      m.delete_time_ms ||
-      m.group_id ||
-      m.room_id ||
-      m.from_user_id !== user ||
-      !Array.isArray(m.item_list)
+      !directWeixin(m, user, bot) ||
+      !Array.isArray(m.item_list) ||
+      m.item_list.some((i: Packet) => i?.is_completed !== undefined && i.is_completed !== true)
     )
       return [];
     const parts = m.item_list.filter((i: Packet) => i?.type === 1 && typeof i.text_item?.text === "string");

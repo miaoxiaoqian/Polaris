@@ -1,0 +1,245 @@
+import { createHash } from "node:crypto";
+import { recentMessage, type MobileMessage, type MobilePoll } from "./mobile-types.js";
+
+const base = "https://open.feishu.cn/open-apis/im/v1/";
+const maxAudio = 8 * 1024 * 1024;
+const maxJson = 128 * 1024;
+const audioFormats = Object.freeze(["opus", "mp3"]);
+const identifier = /^[\w-]{1,256}$/;
+type Packet = Record<string, unknown>;
+
+function record(value: unknown): Packet {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Packet) : {};
+}
+
+function parse(content: string) {
+  try {
+    return record(JSON.parse(content));
+  } catch {
+    return {};
+  }
+}
+
+// Feishu may serve audio as application/octet-stream. Do not send an API
+// error body or a renamed attachment to the speech recognizer.
+function audioFormat(bytes: Uint8Array) {
+  const head = Buffer.from(bytes.subarray(0, 64)).toString("latin1");
+  if (head.startsWith("OggS") && head.includes("OpusHead")) return "opus";
+  if (head.startsWith("ID3") || (bytes[0] === 0xff && (bytes[1] & 0xe6) === 0xe2)) return "mp3";
+}
+
+function incoming(item: unknown, chat: string, user: string, since: number) {
+  const m = record(item);
+  const sender = record(m.sender);
+  const id = m.message_id;
+  const sentAt =
+    typeof m.create_time === "string" && /^\d{1,16}$/.test(m.create_time)
+      ? Number(m.create_time)
+      : m.create_time;
+  if (
+    typeof sentAt !== "number" ||
+    !recentMessage(id, sentAt, since) ||
+    !identifier.test(id) ||
+    m.chat_id !== chat ||
+    (m.chat_type !== undefined && m.chat_type !== "p2p") ||
+    (m.chat_mode !== undefined && m.chat_mode !== "p2p") ||
+    m.deleted ||
+    m.upper_message_id ||
+    sender.sender_type !== "user" ||
+    sender.id !== user ||
+    (sender.id_type !== undefined && sender.id_type !== "open_id")
+  )
+    return;
+  const raw = record(m.body).content;
+  if (typeof raw !== "string" || raw.length > 32_768) return;
+  const content = parse(raw);
+  if (m.msg_type === "text" && typeof content.text === "string") {
+    const text = content.text.trim();
+    if (text && text.length <= 4000) return { id, sentAt, text };
+  }
+  if (m.msg_type === "audio" && typeof content.file_key === "string" && identifier.test(content.file_key))
+    return { id, sentAt, fileKey: content.file_key };
+}
+
+export async function feishuMobile(
+  items: unknown[],
+  { transport, token, signal, sinceMs, chatId, user }: MobilePoll & { chatId: string; user: string },
+): Promise<MobileMessage[]> {
+  if (!/^oc_[\w-]{1,252}$/.test(chatId) || !/^ou_[\w-]{1,252}$/.test(user)) throw Error("permissions");
+  const seen = new Set<string>();
+  const messages = [];
+  for (const item of items) {
+    const message = incoming(item, chatId, user, sinceMs);
+    if (!message || seen.has(message.id)) continue;
+    seen.add(message.id);
+    messages.push(message);
+  }
+  if (!messages.length) return [];
+  if (!/^[!-~]{1,8192}$/.test(token)) throw Error("expired");
+
+  // Never expose fetch errors, response snippets, credential headers or full
+  // URLs to the polling diagnostics. Enforce the cap even without a length.
+  async function request(path: string, operation: AbortSignal, body?: string | FormData, audio = false) {
+    const active = AbortSignal.any([signal, operation, AbortSignal.timeout(15_000)]);
+    let failure = "request_failed";
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    const cancel = () => void reader?.cancel().catch(() => {});
+    try {
+      active.throwIfAborted();
+      const response = await transport(base + path, {
+        method: body ? "POST" : "GET",
+        redirect: "error",
+        credentials: "omit",
+        signal: active,
+        headers: {
+          Authorization: "Bearer " + token,
+          ...(typeof body === "string" ? { "Content-Type": "application/json" } : {}),
+        },
+        body,
+      });
+      reader = response.body?.getReader();
+      active.throwIfAborted();
+      active.addEventListener("abort", cancel, { once: true });
+      if ((response.status !== 200 && response.status !== 400) || response.redirected || !reader) {
+        if (response.status === 401) failure = "expired";
+        if (response.status === 403) failure = "permissions";
+        if (response.status === 429) failure = "rate_limit";
+        throw Error();
+      }
+      const mime = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+      const audioBody =
+        audio &&
+        response.ok &&
+        (!mime || /^(?:audio\/(?:ogg|opus|mpeg|mp3)|application\/(?:ogg|octet-stream))$/.test(mime));
+      const limit = audioBody ? maxAudio : maxJson;
+      const declared = Number(response.headers.get("content-length"));
+      if (!Number.isSafeInteger(declared) || declared < 0 || declared > limit) {
+        failure = "response_size";
+        throw Error();
+      }
+      let length = 0;
+      const chunks: Uint8Array[] = [];
+      for (;;) {
+        const { done, value } = await reader.read();
+        active.throwIfAborted();
+        if (done) break;
+        length += value.byteLength;
+        if (length > limit) {
+          failure = "response_size";
+          throw Error();
+        }
+        if (value.byteLength) chunks.push(value);
+      }
+      if (!length) throw Error();
+      const bytes = Buffer.concat(chunks, length);
+      const format = audioBody && audioFormat(bytes);
+      if (format) return { bytes, format };
+      if (length > maxJson) throw Error();
+      const packet = parse(bytes.toString("utf8"));
+      if (packet.code === 99991663 || packet.code === 99991665) failure = "expired";
+      else if (typeof packet.code === "number" && packet.code !== 0) failure = "permissions";
+      if (
+        audio ||
+        !response.ok ||
+        packet.code !== 0 ||
+        !packet.data ||
+        typeof packet.data !== "object" ||
+        Array.isArray(packet.data)
+      )
+        throw Error();
+      return { data: record(packet.data) };
+    } catch {
+      cancel();
+      throw Error(failure);
+    } finally {
+      active.removeEventListener("abort", cancel);
+      reader?.releaseLock();
+    }
+  }
+
+  // History messages have a chat_id but do not establish the chat mode.
+  // A group (including a private group) must never reach the mobile session.
+  const { data: chat } = await request("chats/" + chatId, signal);
+  if (chat?.chat_mode !== "p2p" || (chat.chat_id !== undefined && chat.chat_id !== chatId))
+    throw Error("permissions");
+
+  return messages.map(({ id, sentAt, text, fileKey }): MobileMessage => {
+    function current() {
+      if (!recentMessage(id, sentAt, sinceMs)) throw Error("message_expired");
+    }
+    async function send(
+      type: "text" | "audio" | "file",
+      content: Packet,
+      operation: AbortSignal,
+      notice?: string,
+    ) {
+      current();
+      // Idempotent across overlapping polls. Only the bound user receives a
+      // reply, even if the originating conversation becomes unavailable.
+      const uuid = createHash("sha256")
+        .update([chatId, user, id, type, notice ?? ""].join(":"))
+        .digest("hex")
+        .slice(0, 32);
+      await request(
+        "messages?receive_id_type=open_id",
+        operation,
+        JSON.stringify({
+          receive_id: user,
+          msg_type: type,
+          content: JSON.stringify(content),
+          uuid,
+        }),
+      );
+    }
+    return {
+      id,
+      sentAt,
+      ...(fileKey
+        ? {
+            voice: true as const,
+            async loadAudio(operation: AbortSignal) {
+              current();
+              const result = await request(
+                `messages/${id}/resources/${fileKey}?type=file`,
+                operation,
+                undefined,
+                true,
+              );
+              if (!result.bytes) throw Error("request_failed");
+              return { bytes: result.bytes, format: result.format };
+            },
+          }
+        : { text }),
+      async reply(value, operation, notice) {
+        if (!value.trim() || value.length > 4000) throw Error("invalid_text");
+        await send("text", { text: value }, operation, notice);
+      },
+      audioFormats,
+      async replyAudio({ bytes, format }, operation) {
+        current();
+        if (
+          !(bytes instanceof Uint8Array) ||
+          !bytes.byteLength ||
+          bytes.byteLength > maxAudio ||
+          !audioFormats.includes(format) ||
+          audioFormat(bytes) !== format
+        )
+          throw Error("invalid_audio");
+        const voice = format === "opus";
+        const name = "reply." + format;
+        const body = new FormData();
+        body.set("file_type", voice ? "opus" : "stream");
+        body.set("file_name", name);
+        body.set(
+          "file",
+          new Blob([new Uint8Array(bytes)], { type: voice ? "audio/ogg" : "audio/mpeg" }),
+          name,
+        );
+        const { data } = await request("files", operation, body);
+        if (typeof data?.file_key !== "string" || !identifier.test(data.file_key))
+          throw Error("request_failed");
+        await send(voice ? "audio" : "file", { file_key: data.file_key }, operation);
+      },
+    };
+  });
+}

@@ -98,7 +98,7 @@ it("pins the original request, target and mode after an ambiguous network respon
 import { compareTaskEdit, startTaskEdit } from "../src/task-edit.js";
 
 it("merges owner fields without overwriting a simultaneous edit or a clear", () => {
-  const original = { text: "整理周会", notes: "待补充", criteria: "", deadline: "2028-03-01" };
+  const original = { text: "整理周会", category: "", notes: "待补充", criteria: "", deadline: "2028-03-01" };
   const draft = { ...startTaskEdit(original, 2), deadline: "", notes: "我的记录" };
   const concurrent = { ...original, text: "整理周会纪要" };
   const merged = compareTaskEdit(draft, concurrent, 3);

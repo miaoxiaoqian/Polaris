@@ -114,7 +114,7 @@ try {
   }
   await button("添加").tap();
   await row.waitFor();
-  assert.match(await row.innerText(), /明天 09:00/);
+  assert.match(await tasks.locator(".tt-line").filter({ hasText: "整理访谈记录" }).innerText(), /明天 09:00/);
   await aboveKeyboard(button("查看详情"));
   await button("查看详情").tap();
   await tasks.locator(".tt-detail h3").waitFor();
@@ -131,6 +131,12 @@ try {
   await capture("phone-detail");
   const back = () =>
     page.evaluate(() => !window.dispatchEvent(new Event("tarocub-native-back", { cancelable: true })));
+  await tasks.locator(".tt-note-date").tap();
+  const calendar = tasks.getByRole("dialog", { name: "截止时间" });
+  await calendar.getByRole("button", { name: "今天", exact: true }).tap();
+  assert.ok(await back(), "native back closes only the date picker");
+  await calendar.waitFor({ state: "hidden" });
+  assert.match(await tasks.locator(".tt-note-date").innerText(), /明天 09:00/);
   const center = page.getByRole("main", { name: "SuperAgent 中枢" });
   await button("交给中枢").tap();
   await center.waitFor();
@@ -205,7 +211,55 @@ try {
   await search.clear();
   await button("继续编辑草稿").tap();
   assert.equal(await tasks.getByLabel("任务内容").inputValue(), "未提交的草稿");
+  const pending = "第一段备注\n留待核对";
+  await tasks.getByLabel("详细备注").fill(pending);
   await button("返回任务列表").tap();
+  await row.tap();
+  await button("编辑").tap();
+  await tasks.getByLabel("详细备注").fill("手机上尚未保存的修改");
+  await page.reload();
+  const board = hub.taskPanel.board;
+  const [original] = (await board.read("owner", {})).items;
+  assert.equal(original.notes, memo);
+  await board.act(
+    "owner",
+    {
+      op: "update",
+      id: original.id,
+      revision: String(original.revision),
+      notes: "电脑刚刚保存的记录",
+      deadline: original.deadline,
+    },
+    async () => {},
+  );
+  await entry.tap();
+  await row.getByText("有未保存的编辑").waitFor();
+  await row.tap();
+  assert.equal(await tasks.getByLabel("详细备注").inputValue(), "手机上尚未保存的修改");
+  assert.ok(await button("保存").isDisabled());
+  await button("采用另一端修改").tap();
+  assert.equal(await tasks.getByLabel("详细备注").inputValue(), "电脑刚刚保存的记录");
+  await button("取消").tap();
+  await button("返回任务列表").tap();
+  await button("继续编辑草稿").tap();
+  assert.equal(await tasks.getByLabel("任务内容").inputValue(), "未提交的草稿");
+  assert.equal(await tasks.getByLabel("详细备注").inputValue(), pending);
+  page.once("dialog", (d) => d.dismiss());
+  await button("丢弃草稿").tap();
+  assert.equal(await tasks.getByLabel("详细备注").inputValue(), pending);
+  page.once("dialog", (d) => d.accept());
+  await button("丢弃草稿").tap();
+  await button("添加待办").waitFor();
+  await page.reload();
+  await entry.tap();
+  await button("添加待办").waitFor();
+  assert.equal(await button("继续草稿").count(), 0);
+  assert.equal(await row.getByText("有未保存的编辑").count(), 0);
+  assert.equal((await board.read("owner", {})).items.length, 1);
+  assert.equal((await board.details("owner", original.id)).notes, "电脑刚刚保存的记录");
+  console.log(
+    "PASS: refresh preserves two unsaved drafts, detects a conflict, and respects explicit discard",
+  );
   await button("返回聊天").tap();
   await entry.waitFor();
   console.log(

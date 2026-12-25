@@ -1,22 +1,29 @@
-import {
-  ended,
-  status,
-  sources,
-  type TaskItem as Item,
-  type TaskEdit as Edit,
-  type TaskFields as Fields,
-} from "./task-edit.js";
+import { ended, status, sources, type TaskItem as Item, type TaskEdit as Edit } from "./task-edit.js";
+import { emptyDraft, hasEdits, reviseDraft, taskDrafts, type TaskDraft as Draft } from "./task-drafts.js";
 import { useBackAction } from "./back-navigation.js";
 import { messageDeadline, localDay, deadlineParts, dueAt, displayDeadline } from "../../src/task-deadline.js";
 import { pollVisible } from "./visible-poll.js";
 import { keywordSearch } from "./keyword-search.js";
 import { resolveAgentEmblem } from "./agent-emblems.js";
-import { memo, useMemo, useState, useEffect, useCallback, useRef, useSyncExternalStore } from "react";
+import {
+  memo,
+  useMemo,
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useCallback,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import {
   ArrowLeft,
+  AudioLines,
   CalendarDays,
+  CalendarPlus,
+  Trash2,
   X,
   ListChecks,
+  Tag,
   Monitor,
   Plus,
   RefreshCw,
@@ -35,16 +42,23 @@ import type { HubConnection } from "./connection.js";
 import { TaskDetail, states, type TaskHost, type TaskFocus, type InboxGoal } from "./PolarisTasks.js";
 import {
   Deadline,
+  DeadlineDialog,
   DeadlineFields,
+  CategoryField,
+  categoryLabel,
   Requirements,
   NoteFields,
   submitTaskShortcut,
   useTaskFields,
 } from "./TaskFields.js";
+import MobileTalk from "./MobileTalk.js";
+import UnlistedTaskEdits from "./UnlistedTaskEdits.js";
 import "./task-panel.css";
 
 export type TaskData = {
   unified?: boolean;
+  dateOnly?: boolean;
+  categories?: string[];
   createdId?: string;
   focusOnly?: string;
   dismissed?: { id: string; revision: number };
@@ -59,6 +73,14 @@ export type TaskData = {
   bots: { id: string; online: boolean; name: string }[];
   channels: { feishu: string; tasklist: string; weixin: string };
   receiptError: boolean;
+  mobile?: {
+    talk: boolean;
+    speech: boolean;
+    modes: Partial<
+      Record<"feishu" | "weixin", { mode: "tasks" | "hub" | "agent"; voice: boolean; notify: boolean }>
+    >;
+    issues: Partial<Record<"feishu" | "weixin", string>>;
+  };
 };
 type Host = { id: string; name: string; connection?: HubConnection };
 type Props = {
@@ -114,18 +136,7 @@ function TaskAgentBadge({ name }: { name: string }) {
     </span>
   );
 }
-type Draft = Fields & { open: boolean; requestId: string };
-const emptyDraft: Draft = { text: "", deadline: "", notes: "", criteria: "", open: false, requestId: "" };
 const tabs = { all: "全部", today: "今天", todo: "待处理", active: "进行中", closed: "已结束" };
-function hasEdits(edit?: Edit) {
-  return (
-    !!edit &&
-    (edit.text !== edit.base.text ||
-      edit.deadline !== edit.base.deadline ||
-      edit.notes !== edit.base.notes ||
-      edit.criteria !== edit.base.criteria)
-  );
-}
 function canCheck(item: Item) {
   return !item.task_state && (item.state === "queued" || !!item.checked);
 }
@@ -179,6 +190,15 @@ function Assignee({
   );
 }
 
+function mobileMode(mode: NonNullable<TaskData["mobile"]>["modes"]["weixin"]) {
+  if (!mode) return "仅收件";
+  return (
+    { tasks: "待办助手", hub: "中枢对话", agent: "指定 Agent" }[mode.mode] +
+    (mode.voice ? " · 语音" : "") +
+    (mode.notify ? " · 进度" : "")
+  );
+}
+
 function Channels({
   data,
   working,
@@ -191,13 +211,17 @@ function Channels({
   return (
     <div className="tt-setup">
       <h3>消息收件</h3>
-      <p>收到的任务先进入待办。只有你确认指派后，Agent 才会收到任务。</p>
+      <p>收到的任务先进入待办。分类和个人备注不会随任务发给 Agent。</p>
       <div className="tt-channels" role="group" aria-label="收件状态">
         {(["feishu", "weixin", "tasklist"] as const).map((s) => (
           <div key={s} data-ok={data.channels[s] === "已连接"}>
             <strong>{sources[s]}</strong>
             <span>{data.channels[s]}</span>
+            {s !== "tasklist" && data.mobile && (
+              <span className="tt-mode">{mobileMode(data.mobile.modes[s])}</span>
+            )}
             {data.synced?.[s] && <time>上次同步 {stamp(data.synced[s]!)}</time>}
+            {s !== "tasklist" && data.mobile?.issues[s] && <span role="status">{data.mobile.issues[s]}</span>}
           </div>
         ))}
       </div>
@@ -218,6 +242,26 @@ function Channels({
           : "只收带「任务：」「待办：」「TODO:」或「/task 」标记的消息。"}
         飞书清单单独同步未完成事项。
       </p>
+      {data.mobile && (
+        <details>
+          <summary>在微信或飞书里对话</summary>
+          <p>
+            先接入本人和机器人的单聊，再在主机上开启回信。可选择只管待办、让中枢选助手，或直接找指定 Agent。
+          </p>
+          <code>node task-plugin/setup.mjs mobile-weixin</code>
+          <code>node task-plugin/setup.mjs mobile-feishu</code>
+          <p>
+            试着发「我的待办」「记一下明天下午三点前交周报」或「找 项目助理
+            讨论下周计划」。已授权的对话会发送给对应 Agent。
+          </p>
+          <p>
+            语音消息可转写后回复文字。连续对话请点任务页顶部的语音图标，或在已配置链接的私聊里发「通话」。
+          </p>
+          <p>{data.mobile.speech ? "主机已配置语音回复。" : "如需语音回复，请在主机配置语音服务。"}</p>
+          <code>node task-plugin/setup.mjs speech</code>
+          <p>开启后，回复文字会发给所选语音服务。飞书可发语音，微信回传音频文件。</p>
+        </details>
+      )}
       <details>
         <summary>如何接入</summary>
         <p>
@@ -251,14 +295,15 @@ export function TaskPanel({
     if (focus) choose(focus.hostId);
   }, [focus]);
   const host = hosts.find((h) => h.id === id);
-  // Keep drafts in this panel only, scoped to the paired host and device.
   const identity = host?.connection?.identity;
-  const scope = JSON.stringify([
+  const user = host?.connection?.state.user;
+  const drafts = taskDrafts(
     id,
     identity?.hubPublicKey,
     identity?.deviceId,
-    host?.connection?.state.user?.id,
-  ]);
+    user?.role === "owner" && !host?.connection?.isRevoked ? user.id : undefined,
+  );
+  const { draft, edits, volatile } = useSyncExternalStore(drafts.subscribe, drafts.get);
   const target =
     focus?.hostId === id &&
     focus.hub === identity?.hubPublicKey &&
@@ -274,39 +319,6 @@ export function TaskPanel({
       h.connection.state.status === "online" &&
       h.connection.state.user?.role === "owner" &&
       !h.connection.isReadOnly,
-  );
-  const [drafts, setDrafts] = useState(() => new Map<string, Draft>());
-  const updateDraft = useCallback(
-    (change: (current: Draft) => Draft) => {
-      setDrafts((previous) => {
-        const current = previous.get(scope) ?? emptyDraft;
-        const next = change(current);
-        if (current === next) return previous;
-        const copy = new Map(previous);
-        if (next.open || next.text.trim() || next.notes.trim() || next.deadline || next.criteria.trim())
-          copy.set(scope, next);
-        else copy.delete(scope);
-        return copy;
-      });
-    },
-    [scope],
-  );
-  const [pendingEdits, keepEdits] = useState(() => new Map<string, Map<string, Edit>>());
-  const setEdit = useCallback(
-    (taskId: string, value?: Edit, expected?: Edit) => {
-      keepEdits((previous) => {
-        // A delayed save only clears the exact draft it submitted.
-        if (expected && previous.get(scope)?.get(taskId) !== expected) return previous;
-        const copy = new Map(previous);
-        const changes = new Map(previous.get(scope));
-        if (value) changes.set(taskId, value);
-        else changes.delete(taskId);
-        if (changes.size) copy.set(scope, changes);
-        else copy.delete(scope);
-        return copy;
-      });
-    },
-    [scope],
   );
   const back = useRef<HTMLButtonElement>(null);
   const backToList = useRef<HTMLButtonElement>(null);
@@ -373,17 +385,18 @@ export function TaskPanel({
     <div className="tb-task">
       {host?.connection ? (
         <Board
-          key={JSON.stringify([scope, target?.taskId])}
-          draft={drafts.get(scope) ?? emptyDraft}
-          updateDraft={updateDraft}
+          key={JSON.stringify([id, drafts.key, target?.taskId])}
+          draft={draft}
+          volatile={volatile}
+          updateDraft={drafts.updateDraft}
           active={active}
           hostPicker={hostPicker}
           host={{ id, name: host.name, connection: host.connection }}
           others={others}
           focus={target}
           openTask={openTask}
-          edits={pendingEdits.get(scope)}
-          setEdit={setEdit}
+          edits={edits}
+          setEdit={drafts.setEdit}
           delegate={delegate}
           open={(cid, mid) => open(id, cid, mid)}
         />
@@ -396,8 +409,19 @@ export function TaskPanel({
     </div>
   );
 }
+
+// Let the new pane mount first. A restored editor or another user action
+// may already have taken focus by the next frame.
+function focusAfterNavigation(focus: () => void) {
+  const trigger = document.activeElement;
+  requestAnimationFrame(() => {
+    if (document.activeElement === trigger || document.activeElement === document.body) focus();
+  });
+}
+
 function Board({
   draft,
+  volatile,
   updateDraft,
   host,
   others,
@@ -421,6 +445,7 @@ function Board({
   active: boolean;
   hostPicker: (backToTasks?: () => void) => React.ReactNode;
   draft: Draft;
+  volatile: boolean;
   updateDraft: (change: (current: Draft) => Draft) => void;
 }) {
   const { connection } = host;
@@ -440,6 +465,11 @@ function Board({
   };
   const [filter, setFilter] = useState("all");
   const [source, setSource] = useState("all");
+  const [category, setCategory] = useState<string>();
+  // Missing means all categories. An empty string is a real filter.
+  const categories = data?.categories;
+  const options =
+    category && categories && !categories.includes(category) ? [category, ...categories] : categories;
   const change = (value: string) => {
     setPage(0);
     setFilter(value);
@@ -449,7 +479,9 @@ function Board({
     setSource(value);
   };
   const [selected, select] = useState(focus?.taskId ?? "");
+  const [scheduling, schedule] = useState<Item>();
   const [settings, setSettings] = useState(false);
+  const [talk, setTalk] = useState(false);
   const [now, tick] = useState(Date.now);
   const listRef = useRef<HTMLDivElement>(null);
   const detailRef = useRef<HTMLDivElement>(null);
@@ -476,6 +508,7 @@ function Board({
   useEffect(() => {
     if (!active) {
       setSettings(false);
+      schedule(undefined);
       select("");
       setQuick(false);
     }
@@ -509,16 +542,24 @@ function Board({
       setSettings(false);
       setQuick(false);
     }
-    updateDraft((current) => ({ ...current, open }));
+    updateDraft((current) => ({
+      ...current,
+      open,
+      ...(open && current === emptyDraft && category ? { category } : {}),
+    }));
   };
+  const enterDetail = useCallback(() => {
+    focusAfterNavigation(() => detailRef.current?.focus({ preventScroll: true }));
+  }, []);
   const pickRow = useCallback(
-    (id: string) => {
+    (id: string, keyboard = false) => {
       select(id);
       setSettings(false);
       setQuick(false);
       updateDraft((current) => (current.open ? { ...current, open: false } : current));
+      if (keyboard) enterDetail();
     },
-    [updateDraft],
+    [updateDraft, enterDetail],
   );
   useEffect(() => {
     if (!focus) return;
@@ -527,10 +568,10 @@ function Board({
     query("");
     change("all");
     from("all");
+    setCategory(undefined);
   }, [focus, pickRow]);
   const changeDraft = (patch: Partial<Draft>, open = true) => {
-    const requestId = crypto.randomUUID();
-    updateDraft((current) => ({ ...current, ...patch, open, requestId }));
+    updateDraft((current) => reviseDraft(current, patch, open));
   };
   const edit = (value: string) => changeDraft({ text: value });
   const [busy, setBusy] = useState(false);
@@ -543,6 +584,20 @@ function Board({
   );
   const promptCopySequence = useRef(0);
   const searchInput = useRef<HTMLInputElement>(null);
+  const settingsButton = useRef<HTMLButtonElement>(null);
+  const focusSearch = useCallback(() => {
+    const input = searchInput.current;
+    if (!input) return;
+    const focus = () => {
+      input.focus();
+      input.select();
+    };
+    if (getComputedStyle(input).visibility === "hidden" || !input.getClientRects().length) {
+      // A single-column window hides the list while details are open.
+      pickRow("");
+      focusAfterNavigation(focus);
+    } else focus();
+  }, [pickRow]);
   const draftButton = useRef<HTMLButtonElement>(null);
   const returnToDraftButton = useRef(false);
   const closeDraft = () => {
@@ -625,11 +680,51 @@ function Board({
   const subscribe = useCallback((notify: () => void) => connection.subscribe(notify), [connection]);
   const online = useSyncExternalStore(subscribe, () => connection.state.status === "online");
   const [stale, setStale] = useState(true);
+  const canTalk = !!(
+    active &&
+    online &&
+    data?.mobile?.talk &&
+    connection.state.user?.role === "owner" &&
+    !connection.isReadOnly
+  );
+  useEffect(() => {
+    if (!canTalk) {
+      setTalk(false);
+      return;
+    }
+    const linked = () => {
+      if (location.hash !== "#polaris-talk") return;
+      history.replaceState(history.state, "", location.pathname + location.search);
+      setTalk(true);
+    };
+    linked();
+    window.addEventListener("hashchange", linked);
+    return () => window.removeEventListener("hashchange", linked);
+  }, [canTalk]);
   const blocked = !online || connection.isReadOnly || stale || !!error;
   useEffect(() => {
     if (!online) setStale(true);
   }, [online]);
   const seq = useRef(0);
+  // Acknowledging a write and navigating to its result are separate. The
+  // user may already have opened another row, started searching or moved on.
+  const navigation = useRef(0);
+  useLayoutEffect(() => {
+    navigation.current++;
+  }, [
+    active,
+    selected,
+    settings,
+    quick,
+    newTask,
+    requestId,
+    filter,
+    source,
+    category,
+    page,
+    searchText,
+    typingIn,
+  ]);
   const refresh = useCallback(
     async (input?: Record<string, string>, manual = false, quickAdd = false): Promise<boolean> => {
       if (lock.current || connection.state.status !== "online") return false;
@@ -641,6 +736,7 @@ function Board({
         setReloading(true);
       }
       const request = ++seq.current;
+      const origin = navigation.current;
       if (!input) reading.current = request;
       try {
         const next = await connection.taskPanel(input, {
@@ -648,11 +744,12 @@ function Board({
           previous: manual ? undefined : lastRead.current,
         });
         if (request !== seq.current) return false;
+        const follow = origin === navigation.current;
         retry.current = { paused: false, failures: 0, skip: 0 };
         lastRead.current = next;
         setData(next);
         if (input || manual) {
-          setMatches(undefined);
+          if (follow) setMatches(undefined);
           invalidateQuery((revision) => revision + 1);
         }
         setSyncedAt(Date.now());
@@ -661,26 +758,45 @@ function Board({
         if (input?.op === "create") {
           // A successful response only owns the draft that was sent.
           updateDraft((current) => (current.requestId === input.requestId ? emptyDraft : current));
-          query("");
-          change("all");
-          from("all");
-          const created =
-            next.createdId ??
-            next.items.find((i) => i.source === "manual" && i.text === input.text.trim())?.id;
-          select(quickAdd ? "" : (created ?? ""));
-          if (quickAdd) {
+          if (follow) {
+            query("");
+            change("all");
+            from("all");
+            setCategory((selected) => (selected === undefined ? undefined : input.category || ""));
+            const created =
+              next.createdId ??
+              next.items.find((i) => i.source === "manual" && i.text === input.text.trim())?.id;
+            select(quickAdd ? "" : (created ?? ""));
+          }
+          if (quickAdd || !follow) {
             announce({ text: "已添加 · " + input.text.trim().slice(0, 68), taskId: next.createdId });
-            requestAnimationFrame(() => quickInput.current?.focus({ preventScroll: true }));
+          }
+          if (quickAdd && follow) {
+            requestAnimationFrame(() => {
+              const input = quickInput.current;
+              if (
+                input?.getClientRects().length &&
+                (document.activeElement === document.body || input.form?.contains(document.activeElement))
+              ) {
+                input.focus({ preventScroll: true });
+              }
+            });
           }
         }
-        if (input?.op === "dispatch") {
+        if (input?.op === "update" && input.category !== undefined && follow) {
+          announce({
+            text: input.category ? "已移至「" + input.category + "」" : "已移至未分类",
+            taskId: input.id,
+          });
+        }
+        if (input?.op === "dispatch" && follow) {
           query("");
           from("all");
           change("all");
           select(input.id);
         }
         if (input?.op === "dismiss") {
-          select("");
+          if (selectedRef.current === input.id) select("");
           setUndo(next.dismissed);
         }
         if (input?.op === "restore") {
@@ -769,8 +885,12 @@ function Board({
   // Filter loaded rows instantly. Search bodies on the host after the IME
   // commits. Large inboxes also filter and page on the host before truncation.
   const day = localDay(new Date(now));
-  const remoteQuery = !!(search.trim() || page || (data?.more && (filter !== "all" || source !== "all")));
-  const requestKey = JSON.stringify([search, source, filter, page, day]);
+  const remoteQuery = !!(
+    search.trim() ||
+    page ||
+    (data?.more && (filter !== "all" || source !== "all" || category !== undefined))
+  );
+  const requestKey = JSON.stringify([search, source, category, filter, page, day]);
   const previousMatches = useRef(matches);
   previousMatches.current = matches;
   const queryEnabled = active && online && !!data?.unified && remoteQuery && !error;
@@ -791,6 +911,7 @@ function Board({
             {
               search,
               source,
+              category,
               filter,
               page,
               previous: previous?.key === requestKey ? previous.data : undefined,
@@ -811,7 +932,7 @@ function Board({
       4500,
       search.trim() ? 240 : 10,
     );
-  }, [connection, queryEnabled, search, filter, source, page, requestKey, queryRevision]);
+  }, [connection, queryEnabled, search, filter, source, category, page, requestKey, queryRevision]);
   const result = queryEnabled && matches?.key === requestKey ? matches.data : undefined;
   const querying = queryEnabled && !result && !queryError;
   const { items, counts, visible } = useMemo(() => {
@@ -826,6 +947,7 @@ function Board({
       // A deep link can carry an extra item for its detail pane only.
       if (!remote && task.id === data?.focusOnly) continue;
       if (source !== "all" && source !== task.source) continue;
+      if (category !== undefined && category !== (task.category ?? "")) continue;
       if (!remote && !matchesTask(task.text, task.result, task.bot_name, task.notes ?? "", task.criteria))
         continue;
       const keys = ["all", ended(task) ? "closed" : task.state === "active" ? "active" : "todo"];
@@ -838,19 +960,34 @@ function Board({
         Number(ended(a)) - Number(ended(b)) ||
         (ended(a) ? (b.finished_at ?? 0) - (a.finished_at ?? 0) : dueAt(a.deadline) - dueAt(b.deadline)),
     );
-    const totals = result?.counts ?? (!remoteQuery ? data?.counts : undefined);
+    const totals =
+      result?.counts ??
+      (!remoteQuery && category === undefined && source === "all" ? data?.counts : undefined);
     return { items, counts: totals ?? counts, visible };
-  }, [data, result, source, search, filter, now, remoteQuery, page]);
+  }, [data, result, source, category, search, filter, now, remoteQuery, page]);
+  const unlisted = useMemo(() => {
+    if (!edits?.size || !data?.unified || !online || error || stale || querying || queryError) return [];
+    const known = new Set([...items, ...(result?.items ?? [])].map((item) => item.id));
+    return [...edits].filter(([id, edit]) => hasEdits(edit) && !known.has(id));
+  }, [edits, data, items, result, online, error, stale, querying, queryError]);
   const more = result?.more ?? (!remoteQuery && data?.more);
+  const emptyList = !!data && !items.length && !querying && !queryError;
   const switchPage = (next: number) => {
     select("");
     setPage(next);
     if (listRef.current) listRef.current.scrollTop = 0;
   };
   const selectedItem =
-    !remoteQuery && selected === data?.focusOnly && filter === "all" && source === "all"
+    !remoteQuery &&
+    selected === data?.focusOnly &&
+    filter === "all" &&
+    source === "all" &&
+    category === undefined
       ? items.find((i) => i.id === selected)
       : visible.find((i) => i.id === selected);
+  const scheduledItem =
+    scheduling &&
+    (selectedItem?.id === scheduling.id ? selectedItem : visible.find((i) => i.id === scheduling.id));
   const fields = useTaskFields(connection, selectedItem);
   const { item } = fields;
   // Leaving an untouched editor should never lock the checkbox. Real edits
@@ -887,8 +1024,7 @@ function Board({
       const primary = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
       if (primary && !event.altKey && !event.shiftKey && event.code === "KeyK") {
         event.preventDefault();
-        searchInput.current?.focus();
-        searchInput.current?.select();
+        focusSearch();
         return;
       }
       if (primary && !event.altKey && !event.shiftKey && event.code === "KeyN") {
@@ -901,8 +1037,7 @@ function Board({
       if (editable || event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.key === "/" && !newTask) {
         event.preventDefault();
-        searchInput.current?.focus();
-        searchInput.current?.select();
+        focusSearch();
       } else if (
         (event.key === "n" || event.key === "N") &&
         !newTask &&
@@ -919,15 +1054,17 @@ function Board({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, newTask, data, busy, blocked, text, reloading, online, refresh]);
+  }, [active, newTask, data, busy, blocked, text, reloading, online, refresh, focusSearch]);
   const working = busy || blocked;
   const closeDetail = () => {
     const current = listRef.current?.querySelector<HTMLButtonElement>(".tt-current .tt-row");
     if (newTask) closeDraft();
-    else if (settings) setSettings(false);
-    else {
+    else if (settings) {
+      setSettings(false);
+      settingsButton.current?.focus({ preventScroll: true });
+    } else {
       select("");
-      requestAnimationFrame(() => current?.focus({ preventScroll: true }));
+      focusAfterNavigation(() => current?.focus({ preventScroll: true }));
     }
   };
   const viewing = !!(newTask || settings || item);
@@ -953,7 +1090,9 @@ function Board({
         key={item.id}
         item={item}
         now={now}
+        categories={categories}
         edit={edits?.get(item.id)}
+        schedule={data.dateOnly && !ended(item) ? schedule : undefined}
         working={working}
         update={(next) => setEdit(item.id, next, next ? undefined : edits?.get(item.id))}
         save={(fields) =>
@@ -961,6 +1100,9 @@ function Board({
             op: "update",
             id: item.id,
             notes: fields.notes,
+            ...(categories && fields.category.trim() !== (item.category ?? "")
+              ? { category: fields.category.trim() }
+              : {}),
             deadline: fields.deadline,
             revision: String(fields.revision),
             ...(!item.task_state && item.state === "queued" && fields.criteria !== (item.criteria ?? "")
@@ -1019,18 +1161,46 @@ function Board({
   );
   return (
     <>
+      {talk && canTalk && data && (
+        <MobileTalk
+          host={host.name}
+          speech={data.mobile?.speech}
+          agents={data.bots.filter((bot) => bot.online)}
+          turn={(input, signal) => connection.taskTalk(input, signal)}
+          onClose={() => {
+            setTalk(false);
+            void refresh(undefined, true);
+          }}
+        />
+      )}
       <div className="tt-bar">
         {hostPicker(viewing ? closeDetail : undefined)}
+        {data?.mobile?.talk && (
+          <button
+            type="button"
+            disabled={!canTalk}
+            className="tt-settings tt-talk"
+            title="语音对话"
+            aria-label="语音对话"
+            aria-haspopup="dialog"
+            onClick={() => setTalk(true)}
+          >
+            <AudioLines size={18} aria-hidden />
+            <span>语音</span>
+          </button>
+        )}
         <button
           type="button"
           disabled={!data}
           aria-pressed={settings}
           className="tt-settings"
+          ref={settingsButton}
           title="飞书和微信收件"
-          onClick={() => {
+          onClick={(event) => {
             create(false);
             setQuick(false);
             setSettings(!settings);
+            if (!settings && event.detail === 0) enterDetail();
           }}
           aria-label="收件"
         >
@@ -1051,7 +1221,7 @@ function Board({
           ref={draftButton}
           className="tt-main"
           aria-label={hasDraft && !newTask ? "继续草稿" : "新建任务"}
-          title="新建任务 (N)"
+          title={hasDraft && !newTask ? "继续草稿 (N)" : "新建任务 (N)"}
           disabled={!data || busy || newTask || (blocked && !hasDraft)}
           onClick={() => create(true)}
         >
@@ -1071,54 +1241,121 @@ function Board({
           )}
         </div>
       )}
+      {volatile && (hasDraft || (item && hasEdits(edits?.get(item.id)))) && (
+        <div className="tt-error" role="status">
+          此窗口无法暂存草稿，刷新前请保存。
+        </div>
+      )}
+      {active && scheduling && (
+        <DeadlineDialog
+          key={scheduling.id + ":" + scheduling.revision}
+          item={scheduling}
+          now={now}
+          busy={busy}
+          blocked={blocked}
+          latest={
+            data?.dateOnly && scheduledItem && !ended(scheduledItem) && !edits?.has(scheduling.id)
+              ? scheduledItem
+              : undefined
+          }
+          reload={schedule}
+          save={(deadline) =>
+            refresh({
+              op: "update",
+              id: scheduling.id,
+              revision: String(scheduling.revision ?? 0),
+              deadline,
+            })
+          }
+          close={() => schedule((current) => (current === scheduling ? undefined : current))}
+        />
+      )}
       <div className="tt-cols" data-viewing={viewing}>
-        <div className="tt-inbox" data-typing={quick ? typingIn : "search"} onKeyDown={navigateResults}>
-          <div className="tt-tools">
-            <label>
-              {querying ? <RefreshCw className="spin" size={15} /> : <Search size={15} />}
-              <input
-                ref={searchInput}
-                onFocus={() => setTypingIn("search")}
-                type="search"
-                aria-keyshortcuts="ArrowDown"
-                aria-label="搜索任务"
-                maxLength={160}
-                value={searchText}
-                placeholder="搜索任务、备注或结果"
-                title="搜索任务、备注、Agent 或结果。按 ↓ 浏览任务。"
-                onChange={(e) => {
-                  if ((e.nativeEvent as InputEvent).isComposing) setSearchText(e.currentTarget.value);
-                  else query(e.currentTarget.value);
-                }}
-                onCompositionEnd={(e) => query(e.currentTarget.value)}
-                onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
-                  if (e.key === "Escape" && searchText) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    query("");
-                  }
-                }}
-              />
-            </label>
-            <select aria-label="按来源筛选" value={source} onChange={(e) => from(e.target.value)}>
-              <option value="all">全部来源</option>
-              {Object.entries(sources).map(([k, v]) => (
-                <option key={k} value={k}>
+        <div
+          className="tt-inbox"
+          data-empty={emptyList}
+          data-typing={quick ? typingIn : "search"}
+          onKeyDown={navigateResults}
+        >
+          <div className="tt-filters">
+            <div className="tt-tools">
+              <label>
+                {querying ? <RefreshCw className="spin" size={15} /> : <Search size={15} />}
+                <input
+                  ref={searchInput}
+                  onFocus={() => setTypingIn("search")}
+                  type="search"
+                  aria-keyshortcuts="/ ArrowDown"
+                  aria-label="搜索任务"
+                  maxLength={160}
+                  value={searchText}
+                  placeholder="搜索任务"
+                  title="搜索任务、备注、Agent 或结果。按 ↓ 浏览任务。"
+                  onChange={(e) => {
+                    if ((e.nativeEvent as InputEvent).isComposing) setSearchText(e.currentTarget.value);
+                    else query(e.currentTarget.value);
+                  }}
+                  onCompositionEnd={(e) => query(e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+                    if (e.key === "Escape" && searchText) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      query("");
+                    }
+                  }}
+                />
+                <kbd aria-hidden="true">/</kbd>
+              </label>
+              {options && (
+                <select
+                  aria-label="按分类筛选"
+                  title={category === undefined ? "全部分类" : category || "未分类"}
+                  value={category === undefined ? "all" : ":" + category}
+                  data-selected={category !== undefined}
+                  onChange={(event) => {
+                    const next = event.target.value === "all" ? undefined : event.target.value.slice(1);
+                    setPage(0);
+                    setCategory(next);
+                    if (quick) changeDraft({ category: next ?? "" }, false);
+                  }}
+                >
+                  <option value="all">全部分类</option>
+                  <option value=":">未分类</option>
+                  {options.map((name) => (
+                    <option key={name} value={":" + name}>
+                      {categoryLabel(name)}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <select
+                data-selected={source !== "all"}
+                aria-label="按来源筛选"
+                value={source}
+                onChange={(e) => from(e.target.value)}
+              >
+                <option value="all">全部来源</option>
+                {Object.entries(sources).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="tt-tabs" role="group" aria-label="任务状态">
+              {Object.entries(tabs).map(([k, v]) => (
+                <button key={k} aria-pressed={filter === k} onClick={() => change(k)}>
                   {v}
-                </option>
+                  {!!counts[k] && <small>{counts[k]}</small>}
+                </button>
               ))}
-            </select>
-          </div>
-          <div className="tt-tabs">
-            {Object.entries(tabs).map(([k, v]) => (
-              <button key={k} aria-pressed={filter === k} onClick={() => change(k)}>
-                {v}
-                {!!counts[k] && <small>{counts[k]}</small>}
-              </button>
-            ))}
+            </div>
           </div>
           <div className="tt-rows" ref={listRef} aria-busy={querying}>
+            {!!unlisted.length && (
+              <UnlistedTaskEdits edits={unlisted} discard={(id, edit) => setEdit(id, undefined, edit)} />
+            )}
             {visible.map((i) => (
               <TaskRow
                 key={i.id}
@@ -1127,6 +1364,7 @@ function Board({
                 selected={item?.id === i.id && !newTask && !settings}
                 pick={pickRow}
                 change={check}
+                schedule={data?.dateOnly ? schedule : undefined}
                 unsaved={hasEdits(edits?.get(i.id))}
                 disabled={working || !!edits?.has(i.id) || !data?.unified}
               />
@@ -1136,15 +1374,15 @@ function Board({
                 暂时无法搜索完整列表，稍后重试。
               </p>
             )}
-            {!visible.length && !querying && (
+            {!visible.length && !querying && !queryError && (
               <div className="tt-empty">
-                <ListChecks size={28} />
+                <ListChecks size={26} aria-hidden="true" />
                 <span>
                   {!data
                     ? "正在连接主机…"
                     : !items.length
                       ? "还没有待办"
-                      : filter === "today" && !search && source === "all"
+                      : filter === "today" && !search && source === "all" && category === undefined
                         ? "今天没有到期的任务"
                         : "没有匹配的任务"}
                 </span>
@@ -1155,17 +1393,13 @@ function Board({
                     onClick={() => {
                       query("");
                       from("all");
+                      setCategory(undefined);
                       change("all");
                     }}
                   >
                     清除筛选
                   </button>
                 ) : null}
-                {data && !items.length && (
-                  <button className="tt-link" onClick={() => setSettings(true)}>
-                    从飞书或微信收件
-                  </button>
-                )}
               </div>
             )}
           </div>
@@ -1194,9 +1428,15 @@ function Board({
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (!blocked && !busy && text.trim()) {
-                    const deadline = messageDeadline(text, Date.now(), "draft");
+                    const deadline = draft.deadline;
                     void refresh(
-                      { op: "create", requestId, text, ...(deadline ? { deadline } : {}) },
+                      {
+                        op: "create",
+                        requestId,
+                        text,
+                        ...(deadline ? { deadline } : {}),
+                        ...(categories && draft.category.trim() ? { category: draft.category.trim() } : {}),
+                      },
                       false,
                       true,
                     );
@@ -1223,36 +1463,36 @@ function Board({
                     }
                     if (e.key === "Enter" && e.shiftKey) {
                       e.preventDefault();
-                      if (suggestedDeadline) changeDraft({ deadline: suggestedDeadline });
                       create(true);
                     }
                   }}
-                  placeholder="输入任务，按回车添加"
-                  onChange={(e) => changeDraft({ text: e.target.value }, false)}
+                  placeholder={emptyList ? "明天 15:00 交周报" : "输入任务，按回车添加"}
+                  onChange={(e) => changeDraft({ text: e.target.value, category: category ?? "" }, false)}
                 />
                 <button
                   type="button"
                   title={
-                    suggestedDeadline
-                      ? "识别到截止时间 · " + displayDeadline(suggestedDeadline, now)
+                    draft.deadline
+                      ? "识别到截止时间 · " + displayDeadline(draft.deadline, now)
                       : "设置日期和备注"
                   }
                   aria-label="设置日期和备注"
-                  onClick={() => {
-                    const deadline = messageDeadline(text, Date.now(), "draft");
-                    if (deadline) changeDraft({ deadline });
-                    create(true);
-                  }}
+                  onClick={() => create(true)}
                 >
                   <CalendarDays size={16} />
-                  {suggestedDeadline && (
-                    <span className="tt-detected">{displayDeadline(suggestedDeadline, now)}</span>
+                  {draft.deadline && (
+                    <span className="tt-detected">{displayDeadline(draft.deadline, now)}</span>
                   )}
                 </button>
                 <button type="submit" className="tt-main" disabled={working || !text.trim()}>
                   添加
                 </button>
               </form>
+            )}
+            {emptyList && !quick && !viewing && (
+              <button type="button" className="tt-link tt-import" onClick={() => setSettings(true)}>
+                从飞书或微信收件
+              </button>
             )}
             {message && (
               <div role="status" className="tt-flash">
@@ -1267,6 +1507,7 @@ function Board({
                       query("");
                       change("all");
                       from("all");
+                      setCategory(undefined);
                       pickRow(id);
                       announce(undefined);
                       // An undated item can be outside the first page.
@@ -1311,6 +1552,9 @@ function Board({
           <div
             className="tt-detail"
             ref={detailRef}
+            tabIndex={-1}
+            role="region"
+            aria-label={settings ? "收件设置" : newTask ? "新建任务" : "任务详情"}
             onKeyDown={(e) => {
               if (
                 e.key === "Escape" &&
@@ -1321,7 +1565,10 @@ function Board({
               ) {
                 e.preventDefault();
                 e.stopPropagation();
-                closeDetail();
+                if (searchText.trim() && !settings && !newTask) {
+                  select("");
+                  focusSearch();
+                } else closeDetail();
               }
             }}
             key={newTask ? "create" : settings ? "settings" : item?.id}
@@ -1342,6 +1589,7 @@ function Board({
                       requestId,
                       text,
                       ...(draft.notes ? { notes: draft.notes } : {}),
+                      ...(categories && draft.category.trim() ? { category: draft.category.trim() } : {}),
                       ...(draft.deadline ? { deadline: draft.deadline } : {}),
                       ...(draft.criteria ? { criteria: draft.criteria } : {}),
                     });
@@ -1378,11 +1626,18 @@ function Board({
                     {suggestedDeadline && (
                       <button
                         type="button"
-                        className="tt-quiet"
+                        className="tt-quiet tt-use-deadline"
                         onClick={() => changeDraft({ deadline: suggestedDeadline })}
                       >
                         使用识别的截止时间 · {displayDeadline(suggestedDeadline, now)}
                       </button>
+                    )}
+                    {categories && (
+                      <CategoryField
+                        value={draft.category}
+                        categories={categories}
+                        change={(category) => changeDraft({ category })}
+                      />
                     )}
                     <label>
                       备注 <small>不会发给 Agent</small>
@@ -1406,6 +1661,23 @@ function Board({
                       : "先加入待办，随时可以指派 Agent。"}
                 </small>
                 <div className="tt-actions">
+                  {hasDraft && (
+                    <button
+                      type="button"
+                      className="tt-quiet tt-discard"
+                      title="丢弃草稿"
+                      aria-label="丢弃草稿"
+                      disabled={busy}
+                      onClick={() => {
+                        if (!window.confirm("丢弃这份未提交的任务草稿？")) return;
+                        returnToDraftButton.current = true;
+                        updateDraft((current) => (current === draft ? emptyDraft : current));
+                      }}
+                    >
+                      <Trash2 size={15} />
+                      丢弃
+                    </button>
+                  )}
                   <button type="button" disabled={busy} onClick={closeDraft}>
                     {hasDraft ? "收起草稿" : "取消"}
                   </button>
@@ -1460,15 +1732,17 @@ function Board({
               />
             ) : item ? (
               <>
+                {!(edits?.has(item.id) && item.source === "manual" && item.state === "queued") && (
+                  <h3 dir="auto">{item.text}</h3>
+                )}
                 {meta(item, item.text)}
-                <h3 dir="auto">{item.text}</h3>
                 {notes}
                 {item.criteria && !edits?.has(item.id) && (
                   <p className="tt-note">验收要求 · {item.criteria}</p>
                 )}
                 {item.state === "queued" ? (
                   <>
-                    <div className="tt-actions tt-actions-start">
+                    <div className="tt-actions tt-actions-start" hidden={edits?.has(item.id)}>
                       {data?.unified && (
                         <button
                           className="tt-main"
@@ -1494,8 +1768,31 @@ function Board({
                         {item.source === "manual" ? "移除" : "忽略"}
                       </button>
                     </div>
-                    <section className="tt-delegate">
-                      <h4>指派 Agent</h4>
+                    <section className="tt-delegate" hidden={edits?.has(item.id)}>
+                      <header>
+                        <h4>指派 Agent</h4>
+                        {data?.unified && (
+                          <button
+                            type="button"
+                            className="tt-link"
+                            disabled={working || !!edits?.has(item.id)}
+                            onClick={() =>
+                              delegate({
+                                hostId: host.id,
+                                taskId: item.id,
+                                text: item.text,
+                                criteria: item.criteria,
+                                source: sources[item.source],
+                                hub: connection.identity.hubPublicKey!,
+                                owner: connection.state.user!.id,
+                              })
+                            }
+                          >
+                            交给中枢
+                            <ArrowUpRight size={14} />
+                          </button>
+                        )}
+                      </header>
                       <Assignee
                         key={item.id}
                         bots={data?.bots ?? []}
@@ -1509,27 +1806,6 @@ function Board({
                           })
                         }
                       />
-                      {data?.unified && (
-                        <button
-                          type="button"
-                          className="tt-link"
-                          disabled={working || !!edits?.has(item.id)}
-                          onClick={() =>
-                            delegate({
-                              hostId: host.id,
-                              taskId: item.id,
-                              text: item.text,
-                              criteria: item.criteria,
-                              source: sources[item.source],
-                              hub: connection.identity.hubPublicKey!,
-                              owner: connection.state.user!.id,
-                            })
-                          }
-                        >
-                          交给中枢
-                          <ArrowUpRight size={14} />
-                        </button>
-                      )}
                     </section>
                   </>
                 ) : item.checked ? (
@@ -1626,14 +1902,16 @@ const TaskRow = memo(function TaskRow({
   selected,
   pick,
   change,
+  schedule,
   unsaved,
   disabled,
 }: {
   item: Item;
   now: number;
   selected: boolean;
-  pick: (id: string) => void;
+  pick: (id: string, keyboard: boolean) => void;
   change: (item: Item) => void;
+  schedule?: (item: Item) => void;
   unsaved: boolean;
   disabled: boolean;
 }) {
@@ -1659,7 +1937,7 @@ const TaskRow = memo(function TaskRow({
           className="tt-indicator"
           title={labelFor(item)}
           aria-label={labelFor(item) + " · " + title}
-          onClick={() => pick(item.id)}
+          onClick={(event) => pick(item.id, event.detail === 0)}
         >
           {checked ? (
             <CheckCircle2 size={18} />
@@ -1670,7 +1948,12 @@ const TaskRow = memo(function TaskRow({
           )}
         </button>
       )}
-      <button type="button" className="tt-row" aria-pressed={selected} onClick={() => pick(item.id)}>
+      <button
+        type="button"
+        className="tt-row"
+        aria-pressed={selected}
+        onClick={(event) => pick(item.id, event.detail === 0)}
+      >
         <span className="tt-title">
           <strong dir="auto">{title}</strong>
           {unsaved ? (
@@ -1685,6 +1968,12 @@ const TaskRow = memo(function TaskRow({
           )}
         </span>
         <span className="tt-info">
+          {item.category && (
+            <span className="tt-category" title={item.category}>
+              <Tag size={12} />
+              <span dir="auto">{categoryLabel(item.category)}</span>
+            </span>
+          )}
           {item.source !== "manual" && <span className="tt-source">{sources[item.source]}</span>}
           {item.bot_name && (
             <span className="tt-owner">
@@ -1697,9 +1986,30 @@ const TaskRow = memo(function TaskRow({
               {labelFor(item)}
             </span>
           )}
-          {item.deadline && <Deadline item={item} now={now} />}
         </span>
       </button>
+      {schedule && !ended(item) ? (
+        <button
+          type="button"
+          className="tt-date-action"
+          title={item.deadline ? "调整截止时间" : "设置截止时间"}
+          aria-label={item.deadline ? undefined : "设置截止时间 · " + title}
+          aria-haspopup="dialog"
+          disabled={disabled}
+          onClick={() => schedule(item)}
+        >
+          {item.deadline ? (
+            <>
+              <span className="tt-sr">调整截止时间 · {title} · </span>
+              <Deadline item={item} now={now} />
+            </>
+          ) : (
+            <CalendarPlus size={16} />
+          )}
+        </button>
+      ) : (
+        <Deadline item={item} now={now} />
+      )}
     </div>
   );
 });

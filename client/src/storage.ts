@@ -6,6 +6,7 @@ import { isGeneratedVoiceFilename } from "../../src/client-protocol/voice-presen
 import { clearAttachmentDiskCache } from "./attachment-disk-cache.js";
 import type { DesignPersistSidecar } from "./workbench-design-session.js";
 import { designDocumentSchema, encodeDesignFile, decodeDesignFile, type DesignFile, type DesignDocument } from "./workbench-design.js";
+import { clearTaskDrafts } from "./task-drafts.js";
 import { clearNoteRecoveries } from "./workbench-note-recovery.js";
 import { isWorkbenchItemKind, ownedWorkbenchConversation, type StoredWorkbenchDeletion, type StoredWorkbenchItem, type WorkbenchItemKind, type WorkbenchOwner } from "./workbench-library.js";
 import { markdownDocumentSchema, type MarkdownDocument } from "./workbench-markdown.js";
@@ -903,7 +904,7 @@ export class ClientCache {
     this.notifyMessageMutation(undefined);
     this.diffReviewsChanged();
     this.desktopConversationShortcutsChanged();
-    if (identity) clearNoteRecoveries(identity.deviceId);
+    if (identity) { clearNoteRecoveries(identity.deviceId); clearTaskDrafts(identity.deviceId); }
     if (identity) this.clearSelectionHint(this.selectionHintKey(identity, await this.generation));
   }
   async finishReset(): Promise<void> {
@@ -965,7 +966,7 @@ export class ClientCache {
       await tx.objectStore("downloadMeta").clear(); await tx.objectStore("downloadChunks").clear();
     }
     await tx.done;
-    if (current && draftOwner(current) === draftOwner(identity)) { this.diffReviewsChanged(); await clearAttachmentDiskCache(); }
+    if (current && draftOwner(current) === draftOwner(identity)) { clearTaskDrafts(identity.deviceId); this.diffReviewsChanged(); await clearAttachmentDiskCache(); }
   }
   async saveIdentity(identity: Identity): Promise<void> {
     const previous = await this.identity();
@@ -1032,7 +1033,7 @@ export class ClientCache {
     this.notifyMessageMutation(undefined);
     // Large downloads live on disk, outside these stores; drop them with the rest.
     await clearAttachmentDiskCache();
-    if (identity) { clearNoteRecoveries(identity.deviceId); this.clearSelectionHint(this.selectionHintKey(identity, generation as string | undefined)); }
+    if (identity) { clearNoteRecoveries(identity.deviceId); clearTaskDrafts(identity.deviceId); this.clearSelectionHint(this.selectionHintKey(identity, generation as string | undefined)); }
     // Quota readings are saved per Host outside these stores (Bot ids, pool names, percentages); the forgotten Host's go too.
     if (identity?.hubPublicKey) forgetSavedQuotaHost(identity.hubPublicKey);
     this.draftsChanged();

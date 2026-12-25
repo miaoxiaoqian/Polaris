@@ -230,11 +230,12 @@ export const HOST_CLI_HELP = `Polaris · 桌面与命令行共用同一台任务
                                         Claude 原生待处理消息：立即发送或原子撤回
     只补充指定当前任务；结果未确认时用原编号和原内容核对，不会排成下一轮。
     拒绝、未采纳或结果未确认时退出码为 1，原回执仍输出为 JSON；Bot 常规协作补充请用 messages send。
-  superagent inbox [--match 关键词] [--state all|today|todo|active|closed] [--source 来源] [--page 1]
-  superagent todo --text 内容 [--due YYYY-MM-DD] [--notes 备注] [--criteria 验收要求] [--request-id UUID]
+  superagent inbox [--match 关键词] [--state all|today|todo|active|closed] [--source 来源] [--category 分类] [--page 1]
+  superagent todo --text 内容 [--due YYYY-MM-DD] [--notes 备注] [--criteria 验收要求] [--category 分类] [--request-id UUID]
   superagent chat --conversation ID --message ID     将指定聊天消息加入清单
-  superagent item ID                       读取完整备注、截止时间和 revision
-  superagent edit ID --revision N [--text 内容] [--due 日期] [--notes 备注] [--criteria 验收要求]
+  superagent item ID                       读取完整备注、截止时间、分类和 revision
+  superagent edit ID --revision N [--text 内容] [--due 日期] [--notes 备注] [--criteria 验收要求] [--category 分类]
+    inbox 省略 --category 查询全部分类，--category "" 只查未分类。edit ID --revision N --category "" 清空分类。
   superagent check|reopen ID --revision N    勾选或重新打开个人待办
   superagent dismiss ID --revision N --yes
   superagent restore ID --revision N      按移除回执中的 dismissed.revision 恢复
@@ -426,7 +427,7 @@ export async function runHostCli(argv: string[]): Promise<void> {
     participants: { type: "string" }, supersedes: { type: "string" }, then: { type: "string" }, "if-running": { type: "boolean" }, recover: { type: "boolean" },
     member: { type: "string" }, history: { type: "string" }, "new-session": { type: "boolean" }, "needs-you": { type: "boolean" },
     criteria: { type: "string" }, notes: { type: "string" }, due: { type: "string" }, "expected-version": { type: "string" },
-    source: { type: "string" }, page: { type: "string" },
+    source: { type: "string" }, category: { type: "string" }, page: { type: "string" },
     "project-id": {type:"string"}, decompose: {type:"boolean"}, "independent-review": {type:"boolean"},
     state: { type: "string" }, scope: { type: "string" }, auto: { type: "boolean" }, "confirm-side-effect": { type: "boolean" },
   } });

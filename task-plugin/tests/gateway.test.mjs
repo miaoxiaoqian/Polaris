@@ -1,4 +1,4 @@
-// A real loopback Gateway and paired HTTP client. Only the model response is a fixture.
+// A real loopback Gateway and paired HTTP client. Channel inputs and model replies are fixtures.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -8,6 +8,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { createCoreServiceRuntime } from "../../src/core/runtime.ts";
 import { attachGateway } from "../../src/gateway/service.ts";
 import { hashSecret } from "../../src/hub/auth.ts";
+import { MobileBridge } from "../../src/hub/task-panel/mobile.ts";
 import { host } from "./host.mjs";
 
 async function until(read, matches) {
@@ -21,53 +22,63 @@ async function until(read, matches) {
   assert.fail("Unexpected final state: " + JSON.stringify(value)?.slice(0, 300));
 }
 
+async function pairedGateway(t) {
+  const { hub, request, session, stateDir, close } = await host();
+  const botId = "agent_wire",
+    secret = randomBytes(32).toString("base64url");
+  let gateway;
+  t.after(async () => {
+    try {
+      await gateway?.disconnect();
+    } finally {
+      await close();
+    }
+  });
+  const botDir = join(stateDir, "bots", botId);
+  await mkdir(botDir, { recursive: true });
+  await writeFile(join(botDir, "config.json"), JSON.stringify({ engine: "custom-acp", locale: "zh" }));
+  await hub.store.db.serial(() =>
+    hub.store.db.run("INSERT INTO bots (id,name,engine,secret_hash,online) VALUES(?,?,'custom-acp',?,0)", [
+      botId,
+      "Fixture Agent",
+      hashSecret(secret),
+    ]),
+  );
+  const received = [];
+  gateway = await attachGateway({
+    stateDir: botDir,
+    botId,
+    secret,
+    engine: "custom-acp",
+    url: hub.instanceUrl.replace("http", "ws") + "/instance",
+    runtime: createCoreServiceRuntime(),
+    bridge: {
+      async handleAuthorizedMessage(turn) {
+        received.push(turn.text);
+        return { text: "第" + received.length + "次模拟回复" };
+      },
+    },
+  });
+  const board = async (input) => {
+    const res = await request(input, { view: "unified" });
+    assert.equal(res.status, 200);
+    return res.json();
+  };
+  await until(board, (data) => data.bots.some((b) => b.id === botId && b.online));
+  return { hub, botId, botDir, board, session, received };
+}
+
 test(
   "paired task approval, delivery, revision and acceptance use one real Gateway conversation",
   { timeout: 40000 },
   async (t) => {
-    const { hub, request, session, stateDir, close } = await host();
-    const botId = "agent_wire",
-      secret = randomBytes(32).toString("base64url");
-    let gateway;
-    t.after(async () => {
-      try {
-        await gateway?.disconnect();
-      } finally {
-        await close();
-      }
-    });
-    const botDir = join(stateDir, "bots", botId);
-    await mkdir(botDir, { recursive: true });
-    await writeFile(join(botDir, "config.json"), JSON.stringify({ engine: "custom-acp", locale: "zh" }));
-    await hub.store.db.serial(() =>
-      hub.store.db.run("INSERT INTO bots (id,name,engine,secret_hash,online) VALUES(?,?,'custom-acp',?,0)", [
-        botId,
-        "Fixture Agent",
-        hashSecret(secret),
-      ]),
-    );
-    const received = [];
-    gateway = await attachGateway({
-      stateDir: botDir,
-      botId,
-      secret,
-      engine: "custom-acp",
-      url: hub.instanceUrl.replace("http", "ws") + "/instance",
-      runtime: createCoreServiceRuntime(),
-      bridge: {
-        async handleAuthorizedMessage(turn) {
-          received.push(turn.text);
-          return { text: "第" + received.length + "次模拟回复" };
-        },
-      },
-    });
-    const board = async (input) => {
-      const res = await request(input, { view: "unified" });
-      assert.equal(res.status, 200);
-      return res.json();
+    const { hub, botId, botDir, board, session, received } = await pairedGateway(t);
+    const fields = {
+      notes: "私人核对表",
+      category: "个人分类",
+      deadline: "2028-05-09",
+      criteria: "列出每个变更的原因",
     };
-    await until(board, (data) => data.bots.some((b) => b.id === botId && b.online));
-    const fields = { notes: "私人核对表", deadline: "2028-05-09", criteria: "列出每个变更的原因" };
     const { createdId: id } = await board({
       op: "create",
       requestId: crypto.randomUUID(),
@@ -118,6 +129,7 @@ test(
     assert.equal(received.length, 2);
     assert.ok(received[1].includes("再列出测试结果"));
     assert.ok(!received[1].includes(fields.notes));
+    assert.ok(received.every((input) => !input.includes(fields.category)));
     const latest = await hub.superAgentEngine.taskDetail("owner", id);
     assert.equal(latest.task.result, "第2次模拟回复");
     assert.deepEqual(
@@ -131,7 +143,72 @@ test(
     const accepted = await item();
     assert.equal(accepted.state, "done");
     assert.equal(accepted.notes, fields.notes);
+    assert.equal(accepted.category, fields.category);
     assert.equal(accepted.deadline, fields.deadline);
     assert.equal(received.length, 2);
+  },
+);
+
+test(
+  "paired follow-ups and two private channels receive only their own real gateway replies",
+  { timeout: 30000 },
+  async (t) => {
+    const { hub, botDir, botId, session, received, board } = await pairedGateway(t);
+    await mkdir(join(botDir, "workspace"));
+    const call = crypto.randomUUID();
+    let previous;
+    const talk = async (text, agent) => {
+      const id = crypto.randomUUID();
+      const res = await fetch(hub.url + "/api/task-panel/talk", {
+        method: "POST",
+        headers: { authorization: "Bearer " + session.token, "content-type": "application/json" },
+        body: JSON.stringify({ id, session: call, previous, text, agent }),
+        signal: AbortSignal.timeout(10000),
+      });
+      assert.equal(res.status, 200);
+      const result = await res.json();
+      assert.equal(result.transcript, text);
+      previous = id;
+      return result.text;
+    };
+    assert.match(await talk("解释月相", botId), /第1次模拟回复/);
+    assert.match(await talk("展开说说新月", botId), /第2次模拟回复/);
+    assert.match(await talk("解释太阳的颜色"), /第3次模拟回复/);
+
+    const sinceMs = Date.now();
+    const unexpected = () => assert.fail("unexpected voice service");
+    const bridge = new MobileBridge(hub.taskPanel.board, { transcribe: unexpected, synthesize: unexpected });
+    const replies = [];
+    for (const [source, mode, text] of [
+      ["weixin", "hub", "介绍湖泊"],
+      ["feishu", "agent", "介绍海洋"],
+    ]) {
+      await bridge.deliver(
+        source,
+        "gateway-test",
+        { mode, agents: [botId], notify: false, voice: false, sinceMs },
+        {
+          text,
+          id: crypto.randomUUID(),
+          sentAt: Date.now(),
+          reply: async (answer) => {
+            replies.push(answer);
+          },
+        },
+        false,
+        new AbortController().signal,
+      );
+    }
+    assert.equal(replies.length, 2);
+    assert.match(replies[0], /第4次模拟回复/);
+    assert.match(replies[1], /第5次模拟回复/);
+    assert.equal(received.length, 5);
+    assert.deepEqual((await board()).items, []);
+    const chats = await hub.store.db.serial(() =>
+      hub.store.db.all(
+        "SELECT conversation_id,COUNT(*) AS n FROM messages WHERE author_type='user' GROUP BY conversation_id",
+      ),
+    );
+    assert.deepEqual(chats.map((c) => c.n).sort(), [1, 1, 3]);
   },
 );

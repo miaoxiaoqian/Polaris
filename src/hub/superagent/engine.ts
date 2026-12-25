@@ -431,7 +431,11 @@ export class SuperAgentEngine {
       weights: settings.routerWeights,
       ...(input.targetBotId ? { manualOverride: { botId: input.targetBotId, hostId: input.targetHostId ?? this.hooks.hostId } } : {}),
     });
-    const risk = assessRisk({ prompt: input.prompt, target: { hostId: input.targetHostId ?? this.hooks.hostId, botId: input.targetBotId ?? null, workspacePath: input.workspacePath ?? null } });
+    const risk = assessRisk({
+      prompt: input.prompt,
+      target: { hostId: input.targetHostId ?? this.hooks.hostId, botId: input.targetBotId ?? null, workspacePath: input.workspacePath ?? null },
+      policy: { approvalForMedium: settings.approvalForMedium },
+    });
     return { ...outcome, risk };
   }
 

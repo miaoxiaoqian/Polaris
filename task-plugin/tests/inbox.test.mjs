@@ -15,6 +15,7 @@ test("Feishu: exact chat + sender + explicit marker, no ordinary chat, bot or de
     { ...msg, deleted: true },
     { ...msg, sender: { id: "ou_y", sender_type: "user" } },
     { ...msg, sender: { id: "ou_x", sender_type: "app" } },
+    { ...msg, sender: { id: "ou_x", sender_type: "user", id_type: "union_id" } },
     { ...msg, body: { content: '{"text":"普通消息"}' } },
   ];
   assert.deepEqual(feishuPage(messages, "oc_a", ["ou_x"]), [{ id: "om_a", text: "核对版本" }]);
@@ -23,6 +24,17 @@ test("iLink: exact uint64 ids, scanner DMs only, never group or self messages", 
   const msg = parsePacket(
     '{"message_id":17776665554443332221,"message_type":1,"from_user_id":"id1","item_list":[{"type":1,"text_item":{"text":"/task 检查构建"}}]}',
   );
+  for (const flags of [
+    { is_group: true },
+    { chatroom_id: "g" },
+    { chat_room_id: "g" },
+    { chat_type: "group" },
+    { message_state: 1 },
+    { to_user_id: "another" },
+    { item_list: [{ ...msg.item_list[0], is_completed: false }] },
+  ])
+    assert.deepEqual(weixinPage([{ ...msg, ...flags }], "id1", true, "bot"), []);
+  assert.equal(weixinPage([{ ...msg, to_user_id: "bot" }], "id1", true, "bot").length, 1);
   assert.deepEqual(
     weixinPage(
       [msg, { ...msg, group_id: "g" }, { ...msg, message_type: 2 }, { ...msg, from_user_id: "id2" }],
@@ -88,6 +100,20 @@ test("deadlines honor send time and distinguish calendar days from instants", ()
   assert.equal(validDeadline("2027-02-29"), false);
   assert.equal(validDeadline("2028-02-29"), true);
   assert.equal(validDeadline(toDeadline("2028-02-29", "17:00")), true);
+});
+
+test("manual deadlines reject skipped local times without shifting the hour", (t) => {
+  const zone = process.env.TZ;
+  t.after(() => {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  });
+  process.env.TZ = "America/Los_Angeles";
+  assert.equal(toDeadline("2027-03-14", "02:30"), "");
+  assert.equal(toDeadline("2027-03-14", "03:30"), "2027-03-14T10:30:00.000Z");
+  assert.equal(toDeadline("2027-03-13", "02:30"), "2027-03-13T10:30:00.000Z");
+  assert.equal(toDeadline("2027-03-14"), "2027-03-14");
+  assert.equal(localDay(new Date("0001-01-01T12:00")), "0001-01-01");
 });
 
 test("automatic capture still requires an authorized sender and an allowed conversation", () => {

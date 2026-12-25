@@ -1,6 +1,9 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { TaskBoard } from "./board.js";
 import { Feishu, Weixin } from "./channels.js";
+import { MobileBridge } from "./mobile.js";
+import { MobileSpeech } from "./mobile-speech.js";
+import type { AnnounceConversation } from "./mobile-chat.js";
 import { readChannelConfig } from "./channel-config.js";
 
 function channelStatus(error: unknown) {
@@ -23,6 +26,10 @@ export class TaskPanelPlugin {
   private revision?: string;
   private channels = { feishu: "未配置", tasklist: "未配置", weixin: "未配置" };
   private error = false;
+  private readonly bridge: MobileBridge;
+  private modes: Partial<
+    Record<"weixin" | "feishu", { mode: "tasks" | "hub" | "agent"; voice: boolean; notify: boolean }>
+  > = {};
   private defaultCapture: "marked" | "requests" = "marked";
   private synced: Partial<Record<"feishu" | "tasklist" | "weixin", number>> = {};
 
@@ -30,7 +37,11 @@ export class TaskPanelPlugin {
     readonly board: TaskBoard,
     private dir: string,
     private transport: typeof fetch = fetch,
-  ) {}
+    announce?: AnnounceConversation,
+    speech = new MobileSpeech(dir, transport),
+  ) {
+    this.bridge = new MobileBridge(board, speech, announce);
+  }
   async start() {
     await this.board.init();
     await this.reloadChannels();
@@ -66,6 +77,28 @@ export class TaskPanelPlugin {
     const status = config ? "未配置" : "配置或权限有误";
     this.channels = { feishu: status, tasklist: status, weixin: status };
     this.defaultCapture = config?.capture ?? "marked";
+    this.bridge.configure(config?.speech);
+    this.modes = {};
+    for (const key of ["feishu", "weixin"] as const) {
+      const mobile = config?.[key]?.mobile;
+      if (mobile) {
+        const { mode, voice, notify } = mobile;
+        this.modes[key] = { mode, voice, notify };
+      }
+    }
+    if (Object.values(this.modes).some((m) => m.notify)) {
+      const signal = AbortSignal.any([this.root.signal, this.subscriptions.signal]);
+      this.run(
+        signal,
+        async () => {
+          await this.bridge.notify(signal);
+          return 6000;
+        },
+        () => {
+          this.error = true;
+        },
+      );
+    }
     if (config?.feishu) this.connect(new Feishu(config.feishu, this.transport));
     if (config?.tasklist) this.connect(new Feishu(config.tasklist, this.transport));
     if (config?.weixin) this.connect(new Weixin(config.weixin, this.transport));
@@ -82,6 +115,14 @@ export class TaskPanelPlugin {
         const capture = (await this.board.capture("owner")) ?? this.defaultCapture;
         signal.throwIfAborted();
         const page = await channel.poll(pos, signal, capture === "requests");
+        signal.throwIfAborted();
+        if (kind !== "tasklist" && channel.mobile && "mobile" in page && page.mobile) {
+          for (const message of page.mobile) {
+            signal.throwIfAborted();
+            const enabled = ((await this.board.capture("owner")) ?? this.defaultCapture) === "requests";
+            await this.bridge.deliver(kind, scope, channel.mobile, message, enabled, signal);
+          }
+        }
         signal.throwIfAborted();
         if (page.items.length || pos !== page.pos)
           await this.board.importPage(kind, scope, page.items, page.pos, signal);
@@ -116,10 +157,26 @@ export class TaskPanelPlugin {
       await wait(delay, undefined, { signal, ref: false }).catch(() => {});
     }
   }
+  async talk(
+    owner: string,
+    device: string,
+    raw: unknown,
+    signal: AbortSignal,
+    validate: () => Promise<unknown>,
+  ) {
+    const active = AbortSignal.any([
+      signal,
+      this.root.signal,
+      this.subscriptions.signal,
+      AbortSignal.timeout(150_000),
+    ]);
+    return this.bridge.turn(owner, device, raw, active, validate);
+  }
   async read(owner: string, view?: Parameters<TaskBoard["read"]>[1]) {
     return {
       ...(await this.board.read(owner, view)),
       channels: { ...this.channels },
+      mobile: { ...this.bridge.summary(), modes: { ...this.modes } },
       receiptError: this.error,
       capture: (await this.board.capture(owner)) ?? this.defaultCapture,
       synced: { ...this.synced },

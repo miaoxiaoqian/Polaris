@@ -29,6 +29,7 @@ export type TaskItem = {
   needs_acceptance?: number;
   child_attention?: number;
   deadline?: string | null;
+  category?: string;
   notes?: string | null;
   more_notes?: number;
   more_content?: number;
@@ -46,11 +47,41 @@ export function ended(item: TaskItem) {
   return item.state === "done" || item.task_state === "cancelled";
 }
 
-export type TaskFields = { text: string; deadline: string; notes: string; criteria: string };
-export type TaskEdit = TaskFields & { base: TaskFields; revision: number };
+export type TaskFields = {
+  text: string;
+  category: string;
+  deadline: string;
+  notes: string;
+  criteria: string;
+};
+export const editableFields = ["text", "deadline", "category", "notes", "criteria"] as const;
+export type TaskEdit = TaskFields & {
+  base: TaskFields;
+  revision: number;
+  recovered?: boolean;
+  restored?: (keyof TaskFields)[];
+};
 
 export function startTaskEdit(fields: TaskFields, revision: number): TaskEdit {
   return { ...fields, base: fields, revision };
+}
+
+export function editedField(edit: TaskEdit, key: keyof TaskFields) {
+  return edit[key] !== edit.base[key] || (Array.isArray(edit.restored) && edit.restored.includes(key));
+}
+
+// Returning to the original value while a write is outstanding is an edit.
+// The host may already have saved a different value, even for an empty note.
+export function reviseTaskEdit(edit: TaskEdit, patch: Partial<TaskFields>, uncertain: boolean) {
+  const next = { ...edit, ...patch };
+  const restored = editableFields.filter(
+    (key) =>
+      next[key] === edit.base[key] &&
+      (edit.restored?.includes(key) || (uncertain && next[key] !== edit[key])),
+  );
+  if (restored.length) next.restored = restored;
+  else delete next.restored;
+  return next;
 }
 
 // Only reuse a new revision when the two edits affect different fields, or
@@ -59,8 +90,8 @@ export function compareTaskEdit(local: TaskEdit, latest: TaskFields, revision: n
   const mine = startTaskEdit(latest, revision);
   const theirs = startTaskEdit(latest, revision);
   const conflicts: (keyof TaskFields)[] = [];
-  for (const key of ["text", "deadline", "notes", "criteria"] as const) {
-    if (local[key] === local.base[key]) continue;
+  for (const key of editableFields) {
+    if (!editedField(local, key)) continue;
     mine[key] = local[key];
     if (latest[key] === local.base[key] || latest[key] === local[key]) {
       theirs[key] = local[key];

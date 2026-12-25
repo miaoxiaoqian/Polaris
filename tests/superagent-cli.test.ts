@@ -94,6 +94,26 @@ it("keeps a paired owner's CLI, todo list and agent workflow on the same record"
     await cli("restore", id, "--revision", String(dismissed.revision));
     expect(await cli("item", id)).toMatchObject({ notes: memo, deadline: today });
     await expect(cli("restore", id, "--revision", String(dismissed.revision))).rejects.toThrow();
+
+    const category = "设计 & C++";
+    const second = await cli("todo", "--text", "核对原型", "--category", ` ${category} `);
+    expect((await cli("inbox")).items).toHaveLength(2);
+    expect((await cli("inbox", "--category", "")).items).toMatchObject([{ id }]);
+    const design = await cli("inbox", "--source", "manual", "--category", category);
+    expect(design.categories).toEqual([category]);
+    expect(design.items).toMatchObject([{ id: second.createdId, category }]);
+    const edit = async (...args: string[]) => {
+      const { revision } = await cli("item", id);
+      await cli("edit", id, "--revision", String(revision), ...args);
+      return cli("item", id);
+    };
+    expect(await edit("--category", "跟进")).toMatchObject({ category: "跟进", notes: memo, deadline: today });
+    expect(await edit("--criteria", "列出日期")).toMatchObject({ category: "跟进" });
+    const cleared = await edit("--category", "");
+    expect(cleared).not.toHaveProperty("category");
+    expect(cleared).toMatchObject({ notes: memo, deadline: today, criteria: "列出日期" });
+    expect((await cli("inbox", "--category", "跟进")).items).toEqual([]);
+    await expect(cli("list", "--category", category)).rejects.toThrow(/不支持 --category/);
   } finally {
     log.mockRestore();
     err.mockRestore();
@@ -104,9 +124,39 @@ it("keeps a paired owner's CLI, todo list and agent workflow on the same record"
   }
 }, 30000);
 
+function mockHost(response: unknown = {}) {
+  const request = vi.fn<LocalHostClient["request"]>().mockResolvedValue(response);
+  // Vitest erases the per-call response type of the generic request method.
+  return { request, client: { request: request as LocalHostClient["request"] } };
+}
+
+it("rejects category filters ignored by older hosts while keeping unfiltered requests usable", async () => {
+  const legacy = { items: [{ id: "all" }] };
+  const { request, client } = mockHost(legacy);
+  const inbox = (category?: string) => runSuperAgentCommand(client, "inbox", undefined, { category });
+  await expect(inbox()).resolves.toEqual(legacy);
+  expect(request.mock.calls[0][0]).not.toContain("category=");
+  await expect(inbox("设计")).rejects.toThrow(/升级主机/);
+  await expect(inbox("")).rejects.toThrow(/升级主机/);
+  expect(request.mock.calls.at(-1)![0]).toContain("category=");
+  request.mockResolvedValueOnce({ ...legacy, categories: [null] });
+  await expect(inbox("设计")).rejects.toThrow(/升级主机/);
+});
+
+it("checks category length and control characters before contacting the host", async () => {
+  const { request, client } = mockHost();
+  const create = (category: string) =>
+    runSuperAgentCommand(client, "todo", undefined, { text: "核对", category });
+  const limit = "🌌".repeat(16);
+  for (const value of [limit + "a", "分类\n", "内\t部", "\u007f", "\u2028", "\u2029", "\ud800"])
+    await expect(create(value)).rejects.toThrow(/--category/);
+  expect(request).not.toHaveBeenCalled();
+  await create(` ${limit} `);
+  expect(request.mock.calls[0][2]).toMatchObject({ category: limit });
+});
+
 it("binds acceptance to the result version and does not auto-run a revision", async () => {
-  const request = vi.fn(async () => ({}));
-  const client = { request };
+  const { request, client } = mockHost();
   await runSuperAgentCommand(client, "accept", "a", { "expected-version": "7" });
   expect(request).toHaveBeenLastCalledWith("/api/superagent/tasks/a/accept", "POST", { expectedVersion: 7 });
   await runSuperAgentCommand(client, "revise", "a", { text: "补充出处", "expected-version": "8" });

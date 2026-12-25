@@ -12,6 +12,7 @@ export type SuperAgentCliOptions = {
   match?: string;
   page?: string;
   source?: string;
+  category?: string;
   mode?: string;
   message?: string;
   conversation?: string;
@@ -36,15 +37,15 @@ export type SuperAgentCliOptions = {
 export function superAgentFlags(command?: string): string[] {
   switch (command) {
     case "inbox":
-      return ["match", "state", "page", "source"];
+      return ["match", "state", "page", "source", "category"];
     case "todo":
-      return ["text", "text-file", "criteria", "due", "notes", "request-id"];
+      return ["text", "text-file", "criteria", "due", "notes", "category", "request-id"];
     case "chat":
       return ["conversation", "message"];
     case "item":
       return ["task"];
     case "edit":
-      return ["task", "revision", "text", "text-file", "due", "notes", "criteria"];
+      return ["task", "revision", "text", "text-file", "due", "notes", "criteria", "category"];
     case "check":
     case "reopen":
     case "restore":
@@ -82,6 +83,14 @@ export function superAgentFlags(command?: string): string[] {
   }
 }
 
+function categoryName(value?: string) {
+  if (value === undefined) return undefined;
+  const name = value.trim();
+  if (name.length > 32 || /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(value))
+    throw new Error("--category 最多 32 个 UTF-16 码元，不能包含换行或控制字符。");
+  return name;
+}
+
 /** Host CLI entry for Polaris SuperAgent. Reuses the authenticated HTTP API so risk/approval/idempotency rules are identical. */
 export async function runSuperAgentCommand(
   client: Pick<LocalHostClient, "request">,
@@ -91,6 +100,7 @@ export async function runSuperAgentCommand(
   receipt?: (id: string) => void,
 ): Promise<unknown> {
   const taskId = argument ?? options.task;
+  const category = categoryName(options.category);
   const requiredId = () => {
     if (!taskId || !/^[A-Za-z0-9_-]{1,200}$/.test(taskId))
       throw new Error(
@@ -164,11 +174,19 @@ export async function runSuperAgentCommand(
           throw new Error("--source 指定的来源无效。");
         q.set("source", options.source);
       }
+      if (category !== undefined) q.set("category", category);
       if (options.page !== undefined) {
         if (!/^[1-9]\d{0,5}$/.test(options.page)) throw new Error("--page 从 1 开始。");
         q.set("page", String(Number(options.page) - 1));
       }
-      return client.request("/api/task-panel?" + q);
+      const result = await client.request<{ categories?: unknown }>("/api/task-panel?" + q);
+      // Older hosts ignore unknown query parameters and return the unfiltered page.
+      if (
+        category !== undefined &&
+        (!Array.isArray(result?.categories) || !result.categories.every((name) => typeof name === "string"))
+      )
+        throw new Error("当前主机不支持 --category 分类筛选，请升级主机后重试。");
+      return result;
     }
     case "item":
       return details();
@@ -181,6 +199,7 @@ export async function runSuperAgentCommand(
         requestId: issueId(),
         criteria: options.criteria,
         notes: options.notes,
+        ...(category === undefined ? {} : { category }),
         deadline,
       });
     }
@@ -197,9 +216,10 @@ export async function runSuperAgentCommand(
         text === undefined &&
         options.notes === undefined &&
         deadline === undefined &&
+        category === undefined &&
         options.criteria === undefined
       )
-        throw new Error("请指定 --text、--notes、--due 或 --criteria。");
+        throw new Error("请指定 --text、--notes、--due、--criteria 或 --category。");
       const saved = await details();
       if (String(saved.revision) !== rev) throw new Error("任务已更新，请重新读取 --revision 并核对内容。");
       return change({
@@ -209,6 +229,7 @@ export async function runSuperAgentCommand(
         text,
         criteria: options.criteria,
         notes: options.notes ?? saved.notes,
+        ...(category === undefined ? {} : { category }),
         deadline: deadline ?? saved.deadline,
       });
     }

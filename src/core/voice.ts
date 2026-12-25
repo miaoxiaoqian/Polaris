@@ -491,7 +491,9 @@ export function createDefaultTranscribeVoice(options: {
     // Snapshot host routing before probing: changing settings must not reroute
     // a recording that has already entered this pipeline.
     const cloudConfig = readCloudAsrConfig(cloudEnv);
-    const duration = await probeAudioDurationSeconds(audioPath, execFileImpl, ffprobePath, abortSignal);
+    const known = callOptions?.verifiedDurationSeconds;
+    const duration = callOptions?.mediaKind === "audio" && known !== undefined && Number.isFinite(known) && known > 0
+      ? known : await probeAudioDurationSeconds(audioPath, execFileImpl, ffprobePath, abortSignal);
 
     // Fixed modes override message keywords. Automatic routing keeps unknown
     // durations local unless the user explicitly requests cloud transcription.

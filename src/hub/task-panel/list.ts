@@ -5,8 +5,12 @@ export type PanelView = {
   search?: string;
   focus?: string;
   source?: string;
+  category?: string;
   filter?: string;
   page?: number;
+  // Internal phone messages only. Never populated from HTTP query strings.
+  mobile?: true;
+  previousPage?: { page: number; ids: string[] };
   day?: string;
   start?: string;
   end?: string;
@@ -23,17 +27,25 @@ type Row = {
   deadline?: string;
   revision?: number;
   notes?: string;
+  category?: string;
   updated_at: number;
 };
 
-const pageSize = 300;
-const categories = {
+const filters = {
   all: "1",
   todo: "NOT closed AND state!='active'",
   active: "state='active'",
   closed: "closed",
   today: "NOT closed AND due_today",
 } as const;
+
+// Used by both the task list and the private progress notices. A child
+// waiting for a decision takes priority over its running parent.
+export const childAttentionSQL = `(t.state IN ('planning','running','reviewing') AND EXISTS (
+  SELECT 1 FROM sa_tasks c WHERE c.parent_id=t.id AND c.state IN ('awaiting_approval','waiting_input','needs_attention')
+))`;
+export const needsAcceptanceSQL =
+  "(t.state='completed' AND t.acceptance_criteria IS NOT NULL AND t.user_accepted_at IS NULL)";
 
 // SQLite lower() only folds ASCII. Match simple case pairs and full-width
 // forms in the same bound pattern. Each ASCII character is a literal class,
@@ -65,23 +77,32 @@ function searchTerm(word: string) {
   return variants;
 }
 
-const countSQL = `SELECT json_object(${Object.entries(categories)
+const countSQL = `SELECT json_object(${Object.entries(filters)
   .map(([key, expression]) => `'${key}',COUNT(CASE WHEN ${expression} THEN 1 END)`)
   .join(",")}) AS totals FROM matched`;
 
 // Page on IDs first. In particular, SQLite must not materialize a large
 // result, prompt or long note for each row just to sort the inbox.
 export async function readBoard(db: HubDatabase, owner: string, view?: PanelView) {
+  const pageSize = view?.mobile ? 8 : 300;
   const terms = [...new Set(view?.search?.slice(0, 160).trim().split(/\s+/).filter(Boolean) ?? [])];
   const page = Number.isSafeInteger(view?.page) && view!.page! > 0 ? Math.min(view!.page!, 1_000_000) : 0;
   const filter =
-    view?.filter && Object.hasOwn(categories, view.filter) ? (view.filter as keyof typeof categories) : "all";
+    view?.filter && Object.hasOwn(filters, view.filter) ? (view.filter as keyof typeof filters) : "all";
   const source = view?.source && view.source !== "all" ? view.source : undefined;
   // Literal byte comparisons go first, before costlier mixed-case matches.
   const patterns = terms
     .map(searchTerm)
     .sort((a, b) => a.length - b.length || b[0]!.value.length - a[0]!.value.length);
   const values = patterns.flat().map((term) => term.value);
+  // Omitted means all categories. Empty also matches rows with no details yet.
+  const category =
+    view?.category === undefined
+      ? ""
+      : view.category
+        ? " AND d.category<>'' AND d.category=?"
+        : " AND COALESCE(d.category,'')=?";
+  if (view?.category !== undefined) values.unshift(view.category);
   const bindings = [Date.now() - 86400000, owner, ...values, owner, ...values];
   const search = (columns: string) =>
     patterns
@@ -105,7 +126,7 @@ export async function readBoard(db: HubDatabase, owner: string, view?: PanelView
       NULLIF(d.deadline,'') AS deadline,0 AS needs_acceptance,0 AS child_attention
     FROM task_plugin_items i
     LEFT JOIN task_plugin_details d ON d.owner_id=i.owner_id AND d.task_id=i.id
-    WHERE i.owner_id=? AND i.state NOT IN ('dismissed','managed')${inboxSearch}
+    WHERE i.owner_id=? AND i.state NOT IN ('dismissed','managed')${category}${inboxSearch}
     UNION ALL
     SELECT t.id,1,COALESCE(i.source,CASE WHEN t.handoff_json IS NULL THEN 'superagent' ELSE 'handoff' END),
       (t.state='cancelled' OR (t.state='completed' AND (t.acceptance_criteria IS NULL OR t.user_accepted_at IS NOT NULL))),
@@ -114,15 +135,12 @@ export async function readBoard(db: HubDatabase, owner: string, view?: PanelView
            WHEN t.state='completed' THEN 'done'
            WHEN t.state IN ('failed','cancelled') THEN 'failed' ELSE 'active' END,
       t.updated_at,t.rowid,NULLIF(d.deadline,''),
-      (t.state='completed' AND t.acceptance_criteria IS NOT NULL AND t.user_accepted_at IS NULL),
-      (t.state IN ('planning','running','reviewing') AND EXISTS (
-        SELECT 1 FROM sa_tasks c WHERE c.parent_id=t.id AND c.state IN ('awaiting_approval','waiting_input','needs_attention')
-      ))
+      ${needsAcceptanceSQL},${childAttentionSQL}
     FROM sa_tasks t
     LEFT JOIN task_plugin_items i ON i.owner_id=t.owner_id AND i.id=t.id AND i.state='managed'
     LEFT JOIN task_plugin_details d ON d.owner_id=t.owner_id AND d.task_id=t.id
     ${taskSearch ? "LEFT JOIN bots b ON b.id=t.target_bot_id" : ""}
-    WHERE t.owner_id=? AND t.parent_id IS NULL${view ? "" : " AND i.id IS NOT NULL"}${taskSearch}
+    WHERE t.owner_id=? AND t.parent_id IS NULL${view ? "" : " AND i.id IS NOT NULL"}${category}${taskSearch}
   ), matched AS ${terms.length ? "MATERIALIZED" : ""} (
     SELECT id,managed,source,closed,deadline,recent,sequence,needs_acceptance,child_attention,
       CASE WHEN child_attention OR needs_acceptance THEN 'review' ELSE state END AS state,
@@ -139,6 +157,10 @@ export async function readBoard(db: HubDatabase, owner: string, view?: PanelView
   // Count the matched keys in the same statement as the search. A separate
   // count would scan all long notes, prompts and results twice on every page.
   const totals = terms.length ? `,(${countSQL}) AS totals` : "";
+  // Check both adjacent pages in one read. A completed task, an insertion or
+  // a new deadline may otherwise move an unseen task behind the old offset.
+  const previous = view?.mobile && view.previousPage;
+  const first = previous ? Math.min(page, previous.page) : page;
   const keys = await db.all<{
     totals?: string;
     id: string;
@@ -149,15 +171,23 @@ export async function readBoard(db: HubDatabase, owner: string, view?: PanelView
   }>(
     candidates +
       ` SELECT id,managed,state,child_attention,needs_acceptance${totals} FROM matched
-    WHERE ${categories[filter]} ORDER BY closed, (NOT closed AND deadline IS NULL),
+    WHERE ${filters[filter]} ORDER BY closed, (NOT closed AND deadline IS NULL),
       CASE WHEN NOT closed THEN julianday(deadline)+(CASE WHEN length(deadline)=10 THEN 1+(?-1)/86400000.0 ELSE 0 END) END,
       (state='active'),recent DESC,sequence DESC,id LIMIT ? OFFSET ?`,
-    [...bindings, offset, pageSize + 1, page * pageSize],
+    [...bindings, offset, (previous ? 2 : 1) * pageSize + 1, first * pageSize],
   );
+  if (previous) {
+    const start = (previous.page - first) * pageSize;
+    const shown = keys.slice(start, start + pageSize);
+    if (shown.length !== previous.ids.length || shown.some(({ id }, i) => id !== previous.ids[i]))
+      return { items: [] as Row[], refresh: true, more: false, page };
+    if (page > first) keys.splice(0, pageSize);
+    else keys.splice(pageSize + 1);
+  }
   const more = keys.length > pageSize;
   if (more) keys.pop();
   let counts: Record<string, number> | undefined;
-  if (more || page || filter !== "all") {
+  if (!view?.mobile && (more || page || filter !== "all")) {
     const summary =
       keys[0]?.totals ?? (await db.get<{ totals: string }>(candidates + " " + countSQL, bindings))?.totals;
     if (summary) counts = JSON.parse(summary);
@@ -168,6 +198,7 @@ export async function readBoard(db: HubDatabase, owner: string, view?: PanelView
     !page &&
     !terms.length &&
     !source &&
+    !category &&
     filter === "all" &&
     more &&
     !keys.some((k) => k.id === view.focus)
@@ -184,18 +215,23 @@ export async function readBoard(db: HubDatabase, owner: string, view?: PanelView
   const inbox = keys.filter((k) => !k.managed).map((k) => k.id);
   const managed = keys.filter((k) => k.managed).map((k) => k.id);
   const params = (ids: string[]) => ids.map(() => "?").join(",");
-  const metadata = view
-    ? ",d.deadline,substr(d.notes,1,120) AS notes,length(d.notes)>120 AS more_notes,COALESCE(d.revision,0) AS revision"
-    : "";
-  const origin = view
-    ? ",CASE WHEN i.source='chat' THEN i.scope END AS origin_conversation_id,CASE WHEN i.source='chat' THEN i.external_id END AS origin_message_id"
-    : "";
+  const metadata = view?.mobile
+    ? ",d.deadline,NULLIF(d.category,'') AS category,COALESCE(d.revision,0) AS revision"
+    : view
+      ? ",d.deadline,NULLIF(d.category,'') AS category,substr(d.notes,1,120) AS notes,length(d.notes)>120 AS more_notes,COALESCE(d.revision,0) AS revision"
+      : "";
+  const origin =
+    view && !view.mobile
+      ? ",CASE WHEN i.source='chat' THEN i.scope END AS origin_conversation_id,CASE WHEN i.source='chat' THEN i.external_id END AS origin_message_id"
+      : "";
   // Personal tasks can contain several pages of text. Keep the full strings
   // in the search expression, but only send previews to the unified list.
-  const personalContent = view
-    ? `substr(i.text,1,200) AS text,substr(i.criteria,1,80) AS criteria,substr(i.result,1,200) AS result,
+  const personalContent = view?.mobile
+    ? "substr(i.text,1,200) AS text"
+    : view
+      ? `substr(i.text,1,200) AS text,substr(i.criteria,1,80) AS criteria,substr(i.result,1,200) AS result,
        (length(i.text)>200 OR length(i.criteria)>80 OR length(COALESCE(i.result,''))>200) AS more_content`
-    : "i.text,i.criteria,i.result";
+      : "i.text,i.criteria,i.result";
   const rows: Row[] = [];
   if (inbox.length)
     rows.push(
@@ -243,5 +279,27 @@ export async function readBoard(db: HubDatabase, owner: string, view?: PanelView
     }
     return item;
   });
-  return { items, ...(view ? { unified: true, more, page, counts, focusOnly } : {}) };
+  if (!view) return { items };
+  if (view.mobile) return { items, more, page };
+  // Read the partial category index independently of filters and pagination.
+  // Removed items retain their details for undo, but do not supply options.
+  const names = await db.all<{ category: string }>(
+    `SELECT DISTINCT d.category FROM task_plugin_details d
+     WHERE d.owner_id=? AND d.category<>'' AND (
+       EXISTS (SELECT 1 FROM task_plugin_items i WHERE i.id=d.task_id AND i.owner_id=d.owner_id
+               AND i.state NOT IN ('dismissed','managed'))
+       OR EXISTS (SELECT 1 FROM sa_tasks t WHERE t.id=d.task_id AND t.owner_id=d.owner_id AND t.parent_id IS NULL)
+     ) ORDER BY d.category`,
+    [owner],
+  );
+  return {
+    items,
+    unified: true,
+    dateOnly: true,
+    categories: names.map((row) => row.category),
+    more,
+    page,
+    counts,
+    focusOnly,
+  };
 }

@@ -90,8 +90,14 @@ try {
     const a = await read(fields);
     const edited = a.items.find((r) => r.id === id);
     assert.equal(edited.notes, note.slice(0, 120));
+    assert.equal(a.dateOnly, true);
+    const due = n % 2 ? new Date(Date.now() + 3600000).toISOString() : "";
+    await read({ op: "update", id, revision: String(edited.revision), deadline: due }, { focus: id });
     await board.importPage(channel, "demo", packet, String(n));
-    assert.equal((await board.details("owner", id)).notes, note);
+    const details = await board.details("owner", id);
+    assert.equal(details.notes, note);
+    assert.equal(details.deadline, due);
+    assert.equal(details.revision, edited.revision + 1);
     assert.equal((await hub.store.pendingForBot("agent_soak")).length, 0);
     if (n % 5 === 1) {
       await read({ op: "dispatch", id, botId: "agent_soak" });

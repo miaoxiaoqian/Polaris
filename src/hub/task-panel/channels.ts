@@ -1,7 +1,46 @@
 import { localDay } from "../../task-deadline.js";
-import { randomBytes, createHash } from "node:crypto";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { feishuPage, weixinPage, parsePacket } from "./inbox.js";
+
+import { weixinMobile, weixinBaseInfo, weixinHeaders } from "./weixin-mobile.js";
+import { feishuMobile } from "./feishu-mobile.js";
+import { speechConfig } from "./mobile-speech.js";
+import type { MobileMessage } from "./mobile-types.js";
+
+export { weixinHeaders };
+export const mobileConfig = z
+  .object({
+    sinceMs: z.number().int().positive().safe(),
+    mode: z.enum(["tasks", "hub", "agent"]),
+    agents: z.array(z.string().regex(/^[a-zA-Z0-9_.-]{1,128}$/)).max(20),
+    voice: z.boolean(),
+    notify: z.boolean(),
+    talkUrl: z
+      .string()
+      .max(2048)
+      .refine((value) => {
+        try {
+          const url = new URL(value);
+          return url.protocol === "https:" && (value === url.origin || value === url.origin + "/");
+        } catch {
+          return false;
+        }
+      })
+      .optional(),
+  })
+  .strict()
+  .refine(
+    ({ mode, agents }) =>
+      (mode === "tasks") === (agents.length === 0) && new Set(agents).size === agents.length,
+  );
+export type MobileConfig = z.infer<typeof mobileConfig>;
+
+function separate<T extends { id: string }>(items: T[], mobile: MobileMessage[]) {
+  if (!mobile.length) return { items, mobile };
+  const ids = new Set(mobile.map((m) => m.id));
+  return { items: items.filter((item) => !ids.has(item.id)), mobile };
+}
 
 const secret = z.string().min(1).max(8192).regex(/^\S+$/);
 const fsConfig = z
@@ -11,8 +50,10 @@ const fsConfig = z
     chatId: z.string().regex(/^oc_[\w-]+$/),
     users: z.array(z.string().regex(/^ou_[\w-]+$/)).nonempty(),
     since: z.number().int().positive(),
+    mobile: mobileConfig.optional(),
   })
-  .strict();
+  .strict()
+  .refine((c) => !c.mobile || c.users.length === 1);
 const listConfig = z
   .object({
     appId: z.string().regex(/^cli_[\w-]+$/),
@@ -22,6 +63,7 @@ const listConfig = z
   .strict();
 const wxConfig = z
   .object({
+    mobile: mobileConfig.optional(),
     bot: secret,
     user: secret,
     token: secret,
@@ -30,6 +72,7 @@ const wxConfig = z
   .strict();
 export const configSchema = z
   .object({
+    speech: speechConfig.optional(),
     capture: z.enum(["marked", "requests"]).optional(),
     feishu: fsConfig.optional(),
     tasklist: listConfig.optional(),
@@ -65,6 +108,9 @@ async function call(
 export class Feishu {
   readonly kind: "feishu" | "tasklist";
   readonly scope: string;
+  get mobile() {
+    return "chatId" in this.conf ? this.conf.mobile : undefined;
+  }
   private token = "";
   private until = 0;
   constructor(
@@ -161,24 +207,29 @@ export class Feishu {
     const { has_more, page_token, items } = data.data;
     if (has_more && (!page_token || page_token === prior.page)) throw Error("page");
     const next = has_more ? { start, end, page: page_token } : { start: Math.max(c.since, end - 30) };
+    const inbox = feishuPage(items ?? [], c.chatId, c.users, infer, c.since * 1000);
+    const mobile =
+      c.mobile &&
+      (await feishuMobile(items ?? [], {
+        token: this.token,
+        user: c.users[0]!,
+        chatId: c.chatId,
+        transport: this.transport,
+        sinceMs: Math.max(c.since * 1000, c.mobile.sinceMs),
+        signal,
+      }));
     return {
-      items: feishuPage(items ?? [], c.chatId, c.users, infer, c.since * 1000),
+      ...(mobile ? separate(inbox, mobile) : { items: inbox }),
       pos: JSON.stringify(next),
-      delay: has_more || end + 60 < Date.now() / 1000 ? 1200 : 20000,
+      delay: has_more || end + 60 < Date.now() / 1000 ? 1200 : c.mobile ? 4000 : 20000,
     };
   }
 }
-export function weixinHeaders() {
-  return {
-    "iLink-App-Id": "bot",
-    "iLink-App-ClientVersion": String((2 << 16) | (4 << 8) | 10),
-    "Content-Type": "application/json",
-    AuthorizationType: "ilink_bot_token",
-    "X-WECHAT-UIN": Buffer.from(String(randomBytes(4).readUInt32BE())).toString("base64"),
-  };
-}
 export class Weixin {
   readonly kind = "weixin";
+  get mobile() {
+    return this.conf.mobile;
+  }
   readonly scope: string;
   constructor(
     private conf: z.infer<typeof wxConfig>,
@@ -197,15 +248,27 @@ export class Weixin {
         headers: { ...weixinHeaders(), Authorization: "Bearer " + c.token },
         body: JSON.stringify({
           get_updates_buf: pos ?? "",
-          base_info: { channel_version: "2.4.10", bot_agent: "PolarisTasks/1.0.0" },
+          base_info: weixinBaseInfo,
         }),
       },
       40000,
     );
     if (data.ret === -14 || data.errcode === -14) throw Error("expired");
     if (data.ret || data.errcode || (!data.get_updates_buf && data.msgs?.length)) throw Error("getupdates");
+    const inbox = weixinPage(data.msgs ?? [], c.user, infer, c.bot);
+    const mobile =
+      c.mobile &&
+      (await weixinMobile(data.msgs ?? [], {
+        token: c.token,
+        base: c.base,
+        user: c.user,
+        bot: c.bot,
+        transport: this.transport,
+        sinceMs: c.mobile.sinceMs,
+        signal,
+      }));
     return {
-      items: weixinPage(data.msgs ?? [], c.user, infer),
+      ...(mobile ? separate(inbox, mobile) : { items: inbox }),
       pos: data.get_updates_buf || pos || "",
       delay: 1000,
     };
