@@ -16,6 +16,18 @@ node task-plugin/start.mjs --smoke
 
 [实例网关用例](../../task-plugin/tests/gateway.test.mjs)由 `npm run test:node:task-plugin` 自动执行。测试在临时目录启动主机和一个模拟 Agent，通过本机 WebSocket 传递任务与回执，不调用真实模型。使用缺失的工作目录模拟执行受阻，核对审批、恢复、两次交付、原会话复用和个人备注、分类隔离。另一用例从配对页连续提问三次，再从微信和飞书的已验证私聊入口各发一次合成消息。五次回复分别回到三个会话，清单保持为空。
 
+## 本机更新与回退
+
+先用[桌面更新测试](../../tests/desktop-update.test.ts)核对主机空闲等待、身份保留和失败恢复。用[主机终端测试](../../tests/host-terminal.test.ts)独立确认设备撤权后的输出拦截和关闭记录。两组都使用临时环境。
+
+```bash
+node_modules/.bin/vitest run tests/desktop-update.test.ts tests/desktop-host.test.ts tests/desktop-host-reenable.test.ts tests/host-terminal.test.ts tests/audit-log.test.ts tests/hub-audit-retention.test.ts --maxWorkers=2 --testTimeout=15000
+```
+
+仅在明确要求本机替换时操作现有安装。核对应用标识、签名、用户目录和运行中的主机归属，保留旧版。等工作结束后按[桌面更新流程](../entrypoint-map.md#macos-app-replacement-and-running-host-compatibility)切换。独立运行的主机不随窗口切换。已停用的主机保持停用。
+
+重新打开后，检查实际加载的前端和主机版本。对照任务、会话与设备的原有标识，确认备注、分类、期限和收件模式保持不变。旧版升级与回退演练使用合成数据，单独记录验证范围。公开报告不写入本机路径、账号、消息或配对信息。
+
 ## 手机通信与分类
 
 `npm run test:node:task-plugin` 包含以下隔离场景。只执行手机和分类回归时，先完成上方主机编译，再运行 `node --import tsx --test task-plugin/tests/*mobile*.test.mjs task-plugin/tests/category-http.test.mjs`。

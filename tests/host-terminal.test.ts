@@ -80,6 +80,18 @@ async function signTerminalConfigure(
   return { command: fullCommand, proof: { nonce: statement.nonce, signature } };
 }
 
+async function expectTerminalClosed(hub: HubServer, terminalId: string, reason: string) {
+  // A periodic sweep can remove the session before its shell exits and the audit commits.
+  await expect.poll(async () => {
+    const rows = await hub.store.db.all<{ reason: string }>(
+      `SELECT json_extract(detail_json, '$.reason') AS reason FROM audit_log
+       WHERE kind='terminal.closed' AND json_extract(detail_json, '$.terminalId')=?`,
+      [terminalId],
+    );
+    return rows.map((row) => row.reason);
+  }, { timeout: 4000 }).toEqual([reason]);
+}
+
 function isPidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -418,11 +430,7 @@ describe("Host terminal ANSI parser, security, lifecycle, PTY, and workspace (#1
       await hub.store.db.run("UPDATE devices SET revoked=1 WHERE id=?", [devA.deviceId]);
       await hub.hostTerminal.sweep();
 
-      // Audit must record terminal.closed with device_revoked and no live sessions remain
-      const closedAudits = await hub.store.db.all<{ detail_json: string }>(
-        "SELECT detail_json FROM audit_log WHERE kind='terminal.closed'",
-      );
-      expect(closedAudits.some((row) => row.detail_json.includes("device_revoked"))).toBe(true);
+      await expectTerminalClosed(hub, termId, "device_revoked");
     } finally {
       await hub.close();
     }
@@ -678,12 +686,7 @@ describe("Host terminal ANSI parser, security, lifecycle, PTY, and workspace (#1
       expect(exitedState.running).toBe(false);
       expect(exitedState.exitCode).toBe(0);
 
-      // Give async exit audit a tick to settle and check audit_log
-      await new Promise((r) => setTimeout(r, 100));
-      const exitAudits = await hub.store.db.all<{ detail_json: string }>(
-        "SELECT detail_json FROM audit_log WHERE kind='terminal.closed'",
-      );
-      expect(exitAudits.some((a) => a.detail_json.includes(create2.terminal.id) && a.detail_json.includes("process_exited"))).toBe(true);
+      await expectTerminalClosed(hub, create2.terminal.id, "process_exited");
 
       // Closing the already-exited tab must NOT duplicate terminal.closed
       expect((await fetch(`${hub.url}${HOST_TERMINALS_PATH}/${create2.terminal.id}`, {
