@@ -938,8 +938,22 @@ test(
         weixin: "需重新授权",
         tasklist: "正在重新验证",
       });
-      const next = await until((state) => state.synced.tasklist && state.channels.feishu === "需重新授权");
+      // Hold one panel read across both retries. A stale status alongside the
+      // new sync timestamp must fail even when the polls finish milliseconds apart.
+      const capture = board.capture.bind(board);
+      t.mock.method(
+        board,
+        "capture",
+        async (owner) => {
+          await until((state) => state.synced.tasklist && state.channels.feishu === "需重新授权");
+          return capture(owner);
+        },
+        { times: 1 },
+      );
+      const next = await plugin.read("owner", {});
+      assert.ok(next.synced.tasklist);
       assert.equal(next.channels.tasklist, "已连接");
+      assert.equal(next.channels.feishu, "需重新授权");
       assert.equal(next.synced.feishu, undefined);
       assert.deepEqual(next.items, []);
     } finally {

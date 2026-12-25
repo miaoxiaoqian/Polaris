@@ -24,6 +24,8 @@ node task-plugin/start.mjs --smoke
 node_modules/.bin/vitest run tests/desktop-update.test.ts tests/desktop-host.test.ts tests/desktop-host-reenable.test.ts tests/host-terminal.test.ts tests/audit-log.test.ts tests/hub-audit-retention.test.ts --maxWorkers=2 --testTimeout=15000
 ```
 
+打包使用 `npm run pack:standalone`，随后对安装了生产依赖的独立目录运行 `node scripts/verify-standalone-package.mjs <目录>`。[安装校验](../../scripts/verify-standalone-package.mjs)在临时目录加载随包提供的 Claude 历史读取组件，防止开发机上已安装的依赖掩盖缺件。若其间单独执行过 TypeScript 编译，打包前重新运行完整构建。
+
 仅在明确要求本机替换时操作现有安装。核对应用标识、签名、用户目录和运行中的主机归属，保留旧版。等工作结束后按[桌面更新流程](../entrypoint-map.md#macos-app-replacement-and-running-host-compatibility)切换。独立运行的主机不随窗口切换。已停用的主机保持停用。
 
 重新打开后，检查实际加载的前端和主机版本。对照任务、会话与设备的原有标识，确认备注、分类、期限和收件模式保持不变。旧版升级与回退演练使用合成数据，单独记录验证范围。公开报告不写入本机路径、账号、消息或配对信息。
@@ -148,6 +150,6 @@ CHANNEL_MODE=recovery SOAK_SECONDS=1800 node --expose-gc --import tsx task-plugi
 | `received`、`expected` | 实际收到的不同记录数等于该组预期数 |
 | `unexpectedErrors`、`pendingRecovery`、`missing`、`duplicates`、`dispatched` | 完成时意外错误、未恢复、遗漏、重复和自动派发均为 0 |
 
-[接口测试](../../task-plugin/tests/channels.test.mjs)单独核对重试上限、超大响应、读取中断和时间窗口。[面板测试](../../task-plugin/tests/board.test.mjs)覆盖重新验证、持续失效与重新授权的区别。
+[接口测试](../../task-plugin/tests/channels.test.mjs)单独核对重试上限、超大响应、读取中断和时间窗口。[面板测试](../../task-plugin/tests/board.test.mjs)让一次面板读取跨过飞书消息和清单的重试。清单恢复后，此次响应应同时带回成功同步时间和「已连接」。消息持续失效时应单独提示「需重新授权」，不写入成功时间。
 
 [技术报告](../polaris-technical-report.md) · [项目首页](../../README.md)

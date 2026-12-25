@@ -178,12 +178,16 @@ export class TaskPanelPlugin {
     return this.bridge.turn(owner, device, raw, active, validate);
   }
   async read(owner: string, view?: Parameters<TaskBoard["read"]>[1]) {
+    const page = await this.board.read(owner, view);
+    const capture = await this.board.capture(owner);
+    // A poll or account reload can finish during either read. Copy the channel
+    // status, mode and last successful sync together without yielding.
     return {
-      ...(await this.board.read(owner, view)),
+      ...page,
       channels: { ...this.channels },
       mobile: { ...this.bridge.summary(), modes: { ...this.modes } },
       receiptError: this.error,
-      capture: (await this.board.capture(owner)) ?? this.defaultCapture,
+      capture: capture ?? this.defaultCapture,
       synced: { ...this.synced },
     };
   }

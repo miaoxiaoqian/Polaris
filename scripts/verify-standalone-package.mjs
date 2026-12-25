@@ -1,6 +1,6 @@
 // Run from the source checkout against an independently installed production directory.
 import { createRequire } from 'node:module';
-import { mkdtemp, mkdir, readFile, writeFile, access, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, readFile, writeFile, access, rm } from 'node:fs/promises';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createServer } from 'node:net';
@@ -45,6 +45,11 @@ try {
  await mkdir(home);
  const env = { PATH: windows ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32') : '/usr/bin:/bin', HOME: home, TMPDIR: state,
   ...(windows ? { SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR, USERPROFILE: home, TEMP: state, TMP: state } : {}) };
+ // A TypeScript-only compile can replace the bundled helper with a bare SDK import.
+ // Load the shipped bytes outside the checkout so dev dependencies cannot hide it.
+ await copyFile(path.join(root, 'dist/src/codex/claude-history-native-helper.js'), path.join(home, 'history-helper.mjs'));
+ await promisify(execFile)(process.execPath, ['--input-type=module', '-e',
+  'import { handleClaudeHistoryRequest } from "./history-helper.mjs"'], { cwd: home, env, timeout: 10000 });
  const entry = path.join(root, 'dist/src/index.js');
  for (const file of ['bin/polaris.mjs', 'task-plugin/start.mjs', 'task-plugin/setup.mjs', 'task-plugin/config.mjs', 'task-plugin/host-directory.mjs']) {
   await access(path.join(root, file));

@@ -198,6 +198,8 @@ flowchart TD
 | 飞书消息、清单或私聊核验被限流 | 同时识别 HTTP 429 和旧接口的 HTTP 400 限流业务码，正常授权继续使用 | 显示「服务限流，稍后重试」 |
 | 微信轮询暂时不可用 | 延迟后重新提交原同步位置，写入成功后才推进位置 | 显示「重连中」，恢复后更新上次同步时间 |
 
+[面板读取](../src/hub/task-panel/plugin.ts)先等待清单和收件偏好读取完毕，再一次取出连接状态、对话模式和最近成功同步时间。若飞书清单在此期间恢复，响应同时显示「已连接」和新的同步时间。飞书消息的授权状态独立判断。后续再次断线时仍保留上次成功的时间。
+
 [重试实现](../src/hub/task-panel/channel-retry.ts)取本机退避和服务等待时间中的较长者。`x-ogw-ratelimit-reset` 使用秒数，`Retry-After` 支持秒数或 HTTP 日期。服务等待上限为 24 小时，取消授权会中断等待。收件重试仅用于读取。回信超时、派发状态不明时不自动重发。飞书接口行为参照[频率控制](https://open.feishu.cn/document/server-docs/api-call-guide/frequency-control)和[通用错误码](https://open.feishu.cn/document/server-docs/api-call-guide/generic-error-code)。
 
 [本机 HTTP 断线测试](../task-plugin/tests/channel-disconnect.mjs)包含四条不同记录。测试服务截断微信收件响应，再返回带 12 秒等待时间的 HTTP 503。重试沿用原位置。飞书消息在第二页更换令牌，飞书清单按要求等待 7 秒。四条记录均只入库一次。测试服务接到回信后立即断开，六次微信轮询中只出现一次回信请求。此时页面提示先核对原任务或会话，只有明确收到权限拒绝才建议检查发信权限。
