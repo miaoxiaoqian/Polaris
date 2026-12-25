@@ -16,6 +16,27 @@
    settings fixes also apply to the classic palettes; terminal/Pixel are untouched.
    ========================================================================== */
 
+/* Polaris keeps the reading plane bright and the navigation slightly cooler.
+   Reuse these neutrals in the preview as well as the actual workspace. */
+:root[data-palette=white-polaris], .palette-preview[data-palette=white-polaris]{
+  --surface:#f3f6fb; --surface-alt:#e9eff9; --hover:#f1f5fc;
+  --border:#e3e9f2; --border-strong:#c7d2e5; --dock:#f4f7fc;
+  --text:#17243a; --grey:#3f4d65; --muted:#586780; --label:#586780;
+  --selected-row:#e7efff;
+}
+:root[data-palette=white-polaris][data-theme=dark], :root[data-theme=dark] .palette-preview[data-palette=white-polaris]{
+  --bg:#131b29; --canvas:#0e1623; --canvas-hover:#1b2639; --raised:#1b2536; --hover:#202e43;
+  --surface:#1c283b; --surface-alt:#25334b; --border:#2a384e; --border-strong:#465a77;
+  --text:#edf3ff; --grey:#cad6ea; --muted:#a7b6d0; --label:#a7b6d0; --dock:#0e1623;
+}
+@media(prefers-color-scheme:dark){
+:root[data-palette=white-polaris][data-theme=system], :root[data-theme=system] .palette-preview[data-palette=white-polaris]{
+  --bg:#131b29; --canvas:#0e1623; --canvas-hover:#1b2639; --raised:#1b2536; --hover:#202e43;
+  --surface:#1c283b; --surface-alt:#25334b; --border:#2a384e; --border-strong:#465a77;
+  --text:#edf3ff; --grey:#cad6ea; --muted:#a7b6d0; --label:#a7b6d0; --dock:#0e1623;
+}
+}
+
 /* ---------- 1. Neutrals: Porcelain Violet ---------- */
 :root[data-palette=white-violet], .palette-preview[data-palette=white-violet]{
   --canvas:#f9f9fc; --canvas-hover:#f5f5f9; --hover:#f5f5f9;
@@ -507,6 +528,7 @@
   --on-primary:var(--mono-control-ink);
 }
 :root[data-palette=mono][data-mono-accent]:not([data-mono-accent=none]) .font-size-slider input:not(:disabled){--font-size-thumb:var(--mono-control-bg)}
+:root[data-palette=mono][data-mono-accent=none] .message.bot .markdown :is(ul,ol)>li::marker{color:inherit}
 :root[data-palette=mono][data-mono-accent]:not([data-mono-accent=none]) .message.bot .markdown :is(ul,ol)>li::marker{color:var(--mono-mark)}
 :root[data-palette=mono][data-mono-accent]:not([data-mono-accent=none]) .message.bot .markdown ol>li::marker{font-weight:600;color:color-mix(in srgb,var(--mono-mark) 62%,var(--text))}
 :root[data-palette=mono][data-mono-accent]:not([data-mono-accent=none]) .message.bot .markdown hr{height:1px;border:0;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--mono-mark) 60%,transparent) 50%,transparent)}

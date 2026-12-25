@@ -1508,20 +1508,35 @@ dialog:focus{outline:none}
 
 /* Palette choices preview the same tokens as the workspace. Native radio inputs
    provide keyboard navigation and expose selection without relying on colour. */
-.palette-picker{min-width:0;margin:22px 0 0;padding:0;border:0}
+.palette-picker{min-width:0;margin:22px 0 0;padding:0;border:0;container:palette-picker / inline-size}
 .palette-picker legend{padding:0;margin-bottom:10px;font-size:13px;font-weight:600;color:var(--text)}
+.palette-mode{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;min-height:44px;color:var(--muted);font-size:13px}
+.palette-mode select{max-width:100%;width:auto;cursor:pointer}
+.palette-current{display:inline-flex;align-items:center;margin-right:auto;gap:8px;font-weight:600;color:var(--text)}
+.palette-current::before{content:"";width:12px;height:12px;background:var(--accent);border-radius:50%;box-shadow:0 0 0 3px var(--accent-soft);margin-left:3px}
+.palette-picker>.settings-note{margin-top:12px}
 .palette-family{margin-top:18px}
 .palette-family>h4{margin:0 0 9px;font-size:12px;font-weight:600;color:var(--grey)}
 .palette-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+@container palette-picker (min-width:560px){
+  .palette-families{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 10px}
+  .palette-family[data-family=white]{grid-column:1/-1}
+  .palette-family[data-family=white] .palette-options{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .palette-family[data-family=classic]{grid-column:span 2}
+  .palette-family[data-family=expressive] .palette-options{grid-template-columns:minmax(0,1fr)}
+}
+@container palette-picker (min-width:740px){
+  .palette-families,.palette-family[data-family=white] .palette-options{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
 .palette-option{position:relative;min-width:0;cursor:pointer}
 .settings-content .palette-option>input[type=radio]{position:absolute;right:12px;top:89px;bottom:auto;width:15px;height:15px;min-height:15px;margin:0;padding:0;z-index:1;cursor:pointer}
-.palette-card{display:flex;flex-direction:column;gap:4px;padding:8px 8px 10px;border:1px solid var(--border);border-radius:10px;background:var(--raised);transition:border-color var(--t-fast),box-shadow var(--t-fast)}
+.palette-card{display:flex;height:100%;box-sizing:border-box;flex-direction:column;gap:4px;padding:8px 8px 10px;border:1px solid var(--border);border-radius:10px;background:var(--raised);transition:border-color var(--t-fast),box-shadow var(--t-fast)}
 .palette-option:hover .palette-card{border-color:var(--border-strong)}
 .palette-option>input:checked+.palette-card{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
 .palette-option>input:focus-visible{outline:none}
 .palette-option>input:focus-visible+.palette-card{outline:2px solid var(--focus);outline-offset:3px}
-.palette-name{padding:3px 28px 0 4px;font-size:13px;font-weight:600;color:var(--text)}
-.palette-description{padding:0 4px;color:var(--muted);font-size:11px;line-height:1.5}
+.palette-name{padding:3px 24px 0 4px;font-size:13px;font-weight:600;color:var(--text);overflow-wrap:anywhere}
+.palette-description{padding:0 4px;color:var(--muted);font-size:11px;line-height:1.5;overflow-wrap:anywhere}
 .palette-preview{display:flex;height:72px;border:1px solid var(--border);border-radius:5px;overflow:hidden;background:var(--bg)}
 .palette-preview-sidebar{display:flex;flex-direction:column;gap:6px;padding:12px 7px;width:28%;background:var(--canvas);border-right:1px solid var(--border)}
 .palette-preview-sidebar i{height:4px;border-radius:2px;background:var(--border-strong)}

@@ -1538,7 +1538,7 @@
 @media(min-width:361px){
   :root .mobile-home[data-tab=bots] .mh-bot-row button.mh-new-chat {
     justify-content:center;gap:3px;min-width:74px;height:32px;padding:0 8px;border-radius:10px;
-    box-shadow:none;background:var(--surface);color:var(--text);font-size:12px;font-weight:500;
+    box-shadow:inset 0 0 0 1px var(--border-strong);background:var(--surface);color:var(--text);font-size:12px;font-weight:500;
   }
   .mobile-home[data-tab=bots] .mh-bot-row .mh-new-chat svg { color:inherit;width:15px; }
   .mobile-home[data-tab=bots] .mh-bot-row .mh-new-chat::after { inset:-6px 0; }

@@ -47,17 +47,17 @@ test("palettes keep rich messages readable and persist through reload, dark mode
     await hub.store.db.run("INSERT INTO bots(id,name,secret_hash) VALUES('alpha','研究助手','fixture')");
     const chat = await hub.store.createConversation("owner", ["alpha"], "本周阅读清单", "palette");
     hub.linkPreviews.read = async (url) => ({ url, status: "ready", title: "让讨论和资料，在同一个地方", siteName: "TaroCub", description: "消息、附件和链接一起发送，电脑与手机同步查看。" });
-    // Fresh installs stay monochrome/light even when the OS prefers dark.
+    // Fresh installs stay Polaris Blue/light even when the OS prefers dark.
     await page.emulateMedia({ colorScheme: "dark" });
     const html = await (await page.request.get(hub.url)).text();
-    expect(html).toContain('data-theme="light"'); expect(html).toContain('data-palette="mono"');
+    expect(html).toContain('data-theme="light"'); expect(html).toContain('data-palette="white-polaris"');
     await page.goto(hub.url);
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-    await expect(page.locator("html")).toHaveAttribute("data-palette", "mono");
+    await expect(page.locator("html")).toHaveAttribute("data-palette", "white-polaris");
     await page.evaluate(() => localStorage.setItem("tarocub-appearance", "invalid"));
     await page.reload();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-    await expect(page.locator("html")).toHaveAttribute("data-palette", "mono");
+    await expect(page.locator("html")).toHaveAttribute("data-palette", "white-polaris");
     await preparePairing(page, hub); await page.getByRole("button", { name: "配对此设备", exact: true }).click();
     await hub.auth.approve(await page.getByLabel("配对码", { exact: true }).innerText(), "local-owner");
     await page.getByLabel("配对码", { exact: true }).waitFor({ state: "hidden" }); await showDisconnectedBots(page);
@@ -89,8 +89,11 @@ test("palettes keep rich messages readable and persist through reload, dark mode
     const bubbles = new Set<string>();
     for (const palette of colorPalettes) {
       await openSettings(page);
+      await expect(page.locator('input[name="color-palette"]').first()).toHaveValue(DEFAULT_PALETTE);
       await expect(page.locator(".palette-family").filter({ has: page.getByRole("heading", { name: "特色主题", exact: true }) }).locator('input[name="color-palette"]')).toHaveCount(1);
       await selectPaletteForCoverage(page, palette.id);
+      await expect(page.locator(".palette-current")).toHaveText(palette.name);
+      await expect(page.locator(".palette-mode #theme")).toHaveCount(palette.id === "cli" ? 0 : 1);
       await page.getByRole("button", { name: "关闭设置", exact: true }).click();
       await page.reload(); await expect(page.locator("html")).toHaveAttribute("data-palette", palette.id);
       // The synchronous palette mirror is ready before host/cache hydration.
@@ -143,6 +146,15 @@ test("palettes keep rich messages readable and persist through reload, dark mode
     for (const name of await page.locator(".palette-name").allTextContents()) expect(name).not.toMatch(/[\u4e00-\u9fff]/);
     const radio = page.locator('input[name="color-palette"]').nth(1);
     expect((await radio.boundingBox())!.height).toBe(15);
+    await page.setViewportSize({ width: 320, height: 700 });
+    await expect.poll(() => page.locator(".palette-option").evaluateAll(cards => cards
+      .filter(card => {
+        const range = document.createRange();
+        range.selectNodeContents(card.querySelector(".palette-name")!);
+        const input = card.querySelector("input")!.getBoundingClientRect();
+        return card.scrollWidth > card.clientWidth + 1 || range.getBoundingClientRect().right > input.left;
+      }).map(card => card.textContent))).toEqual([]);
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.screenshot({ animations: "disabled", path: info.outputPath("palette-settings-phone-en.png") });
     await page.getByLabel("Theme", { exact: true }).selectOption("dark");
     await page.screenshot({ animations: "disabled", path: info.outputPath("palette-settings-phone-dark-en.png") });

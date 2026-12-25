@@ -33,8 +33,8 @@
   --focus:#181b20;
   --avatar-bg:#e8eaee;
   --avatar-fg:#2c313a;
-  --self-message-bg:#f0f1f4;
-  --self-message-border:#e2e4ea;
+  --self-message-bg:#eaeaea;
+  --self-message-border:#dedede;
   --self-message-fg:#15181e;
   --self-message-muted:#545a66;
   --self-message-link:#111318;
@@ -48,7 +48,7 @@
   --code-string:#545a66;
   --code-title:#3b414c;
   --self-error:#98291f;
-  --bot-message-bg:#f8f9fa;
+  --bot-message-bg:#ffffff;
   --composer-focus:#545a66;
   --accent-line:rgba(24,27,32,.32);
   --ring:rgba(24,27,32,.11);
@@ -70,7 +70,7 @@
   --border-strong:#434854;
   --text:#eceef2;
   --grey:#b4bac6;
-  --muted:#8a919e;
+  --muted:#9ca5b5;
   --accent:#eceef2;
   --accent-soft:#23262d;
   --accent-soft-hover:#2e323c;
@@ -80,22 +80,22 @@
   --focus:#eceef2;
   --avatar-bg:#282c34;
   --avatar-fg:#eceef2;
-  --self-message-bg:#23262d;
-  --self-message-border:#323640;
-  --self-message-fg:#f0f2f5;
-  --self-message-muted:#a4abb8;
-  --self-message-link:#eceef2;
-  --self-message-line:#464c5a;
-  --self-code-bg:#16181d;
-  --self-code-inline-bg:#303540;
-  --self-code-keyword:#eceef2;
-  --self-code-string:#c2c8d4;
-  --self-code-title:#dce0e8;
+  --self-message-bg:#eeeeee;
+  --self-message-border:#d6d6d6;
+  --self-message-fg:#15181e;
+  --self-message-muted:#545a66;
+  --self-message-link:#111318;
+  --self-message-line:#c8ccd4;
+  --self-code-bg:#f7f8fa;
+  --self-code-inline-bg:#dedfe3;
+  --self-code-keyword:#181b20;
+  --self-code-string:#434852;
+  --self-code-title:#2c313a;
   --code-keyword:#eceef2;
   --code-string:#c2c8d4;
   --code-title:#dce0e8;
-  --self-error:#f2737a;
-  --bot-message-bg:#181a1f;
+  --self-error:#98291f;
+  --bot-message-bg:#252525;
   --composer-focus:#6f7785;
   --accent-line:rgba(236,238,242,.36);
   --ring:rgba(236,238,242,.15);
@@ -118,7 +118,7 @@
   --border-strong:#434854;
   --text:#eceef2;
   --grey:#b4bac6;
-  --muted:#8a919e;
+  --muted:#9ca5b5;
   --accent:#eceef2;
   --accent-soft:#23262d;
   --accent-soft-hover:#2e323c;
@@ -128,22 +128,22 @@
   --focus:#eceef2;
   --avatar-bg:#282c34;
   --avatar-fg:#eceef2;
-  --self-message-bg:#23262d;
-  --self-message-border:#323640;
-  --self-message-fg:#f0f2f5;
-  --self-message-muted:#a4abb8;
-  --self-message-link:#eceef2;
-  --self-message-line:#464c5a;
-  --self-code-bg:#16181d;
-  --self-code-inline-bg:#303540;
-  --self-code-keyword:#eceef2;
-  --self-code-string:#c2c8d4;
-  --self-code-title:#dce0e8;
+  --self-message-bg:#eeeeee;
+  --self-message-border:#d6d6d6;
+  --self-message-fg:#15181e;
+  --self-message-muted:#545a66;
+  --self-message-link:#111318;
+  --self-message-line:#c8ccd4;
+  --self-code-bg:#f7f8fa;
+  --self-code-inline-bg:#dedfe3;
+  --self-code-keyword:#181b20;
+  --self-code-string:#434852;
+  --self-code-title:#2c313a;
   --code-keyword:#eceef2;
   --code-string:#c2c8d4;
   --code-title:#dce0e8;
-  --self-error:#f2737a;
-  --bot-message-bg:#181a1f;
+  --self-error:#98291f;
+  --bot-message-bg:#252525;
   --composer-focus:#6f7785;
   --accent-line:rgba(236,238,242,.36);
   --ring:rgba(236,238,242,.15);
@@ -429,8 +429,13 @@
    secondary planes (canvas) take a faint tint of the hue so the conversation
    stands forward. Each hue owns only its accent scale; dark mode shares a
    neutral charcoal foundation.
-   Unset preferences use Porcelain Violet from the first paint. Keep this fallback
-   aligned with DEFAULT_PALETTE in palettes.ts. */
+   New sessions start with Polaris Blue. The initial HTML and the saved
+   preference reader use the same ID; explicit palette choices take priority. */
+:root[data-palette=white-polaris], .palette-preview[data-palette=white-polaris]{
+  --tone-accent-light:#3459b4; --tone-hover-light:#264799; --tone-soft-light:#eef3ff; --tone-bubble-light:#e3ecff; --tone-line-light:#c3d4f5; --tone-ink-light:#183564;
+  --tone-canvas-light:#f4f7fc; --tone-canvas-hover-light:#e5ecf8;
+  --tone-accent-dark:#a5c4ff; --tone-hover-dark:#bdd4ff; --tone-soft-dark:#222f4c; --tone-bubble-dark:#293e65; --tone-line-dark:#45649a; --tone-ink-dark:#f2f6ff;
+}
 :root[data-palette=white-blue], .palette-preview[data-palette=white-blue]{
   --tone-accent-light:#2563eb; --tone-hover-light:#1d4ed8; --tone-soft-light:#eff5ff; --tone-bubble-light:#e5eeff; --tone-line-light:#c4d8ff; --tone-ink-light:#193e7b;
   --tone-canvas-light:#f0f2f8; --tone-canvas-hover-light:#e0e4f0;

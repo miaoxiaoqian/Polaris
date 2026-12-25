@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { HubServer } from "../../src/hub/server.js";
 import { openDesktopListOptions, showDisconnectedBots, selectConversation, waitForClientOnline, openMobileHome, mobileHome } from "./fixtures/mobile.js";
-import { openSettings, closeSettings } from "./fixtures/settings.js";
+import { openSettings, closeSettings, useClassicDesktop } from "./fixtures/settings.js";
 import { openWorkspacePage } from "./fixtures/mobile.js";
 
 test.use({ serviceWorkers: "block" });
@@ -30,12 +30,6 @@ async function fixture(page: Page, run: (hub: HubServer, conversationId: string)
     await waitForClientOnline(page); await showDisconnectedBots(page); await selectConversation(page, chat.title);
     await run(hub, chat.id);
   } finally { await page.close(); await hub.close(); await rm(root, { recursive: true, force: true }); }
-}
-
-async function useClassicDesktop(page: Page) {
-  await openSettings(page);
-  await page.getByLabel("桌面界面风格", { exact: true }).selectOption("classic");
-  await closeSettings(page);
 }
 
 test("the personal avatar restores focus without a ring in chat and ADHD", async ({ page, browserName }, info) => {
@@ -102,7 +96,7 @@ test("the sidebar edge is one line that the conversation header rule meets", asy
   await page.setViewportSize({ width: 1360, height: 900 });
   await fixture(page, async () => {
     await useClassicDesktop(page);
-    for (const palette of ["white-violet", "white-orange", "mono"]) for (const theme of ["light", "dark"]) {
+    for (const palette of ["white-polaris", "white-violet", "white-orange", "mono"]) for (const theme of ["light", "dark"]) {
       await page.evaluate(settings => Object.assign(document.documentElement.dataset, settings), { palette, theme });
       const edge = await page.locator(".host-workspace:not([hidden]) .app-shell").evaluate(shell => {
         const main = shell.querySelector(":scope>.conversation-main")!, header = main.querySelector(".conversation-header")!, handle = shell.querySelector(":scope>.sidebar>.sidebar-resize-handle")!;
@@ -163,7 +157,7 @@ test("the composer stop is one outlined square in the plus colour, not a ring in
         await hub.store.publishBotMessage("alpha", { conversationId, status: "streaming", blocks: [{ type: "run", phase: "running", elapsedMs: 1000, tools: [], todos: [] }] });
         const stop = page.locator(".host-workspace:not([hidden]) .composer-stop.is-live").first();
         await expect(stop).toBeVisible();
-        for (const palette of ["white-violet", "mono"]) for (const theme of ["light", "dark"]) {
+        for (const palette of ["white-polaris", "white-violet", "mono"]) for (const theme of ["light", "dark"]) {
           await page.evaluate(settings => Object.assign(document.documentElement.dataset, settings), { palette, theme });
           const readIcon = () => stop.evaluate(node => {
             const svg = node.querySelector("svg")!, rect = svg.querySelector("rect")!, probe = document.createElement("i");
@@ -221,7 +215,7 @@ test("narrow phones draw the Bot tab plus as a small soft disc inside its 44px t
       await mobileHome(page).getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "Bot", exact: true }).click();
       const plus = mobileHome(page).getByRole("button", { name: "与 研究助手 新建对话", exact: true });
       const paint = () => plus.evaluate(node => { const style = getComputedStyle(node); return { ring: style.boxShadow, clip: style.backgroundClip, padding: style.paddingTop }; });
-      for (const palette of ["white-violet", "mono"]) {
+      for (const palette of ["white-polaris", "white-violet", "mono"]) {
         await page.evaluate(palette => { document.documentElement.dataset.palette = palette; }, palette);
         const box = (await plus.boundingBox())!;
         expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
@@ -363,6 +357,7 @@ test("three-image galleries keep every image inside the wide lead and square tra
 test("unknown stored Monochrome accents fall back without losing existing appearance choices", async ({ page }) => {
   await fixture(page, async () => {
     await openSettings(page);
+    await page.locator('input[name="color-palette"][value="mono"]').check();
     await page.getByLabel("主题", { exact: true }).selectOption("dark");
     await closeSettings(page);
     await page.evaluate(async () => {
@@ -393,6 +388,10 @@ test("unknown stored Monochrome accents fall back without losing existing appear
 test("Monochrome defaults to Warm Gray, preserves a saved opt-out, and tints Bot reply marks once chosen", async ({ page }, info) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await fixture(page, async (hub, conversationId) => {
+    await openSettings(page);
+    await expect(page.getByRole("radiogroup", { name: "黑白点缀色", exact: true })).toHaveCount(0);
+    await page.locator('input[name="color-palette"][value="mono"]').check();
+    await closeSettings(page);
     await hub.store.publishBotMessage("alpha", { conversationId, status: "complete", blocks: [{ type: "text", text: "要点：\n\n- 第一项\n- 第二项" }] });
     const composer = page.locator('.host-workspace:not([hidden]) .composer');
     const send = composer.locator('.send-button');
@@ -614,7 +613,9 @@ test('Monochrome accent text remains readable and forced-colors exposes selected
     }
     await info.attach('accent-contrast',{body:JSON.stringify(values),contentType:'application/json'});
     if(browserName==='chromium') {
-      await openSettings(page);await page.getByRole('radiogroup',{name:'黑白点缀色',exact:true}).getByRole('radio',{name:'雾蓝',exact:true}).check();
+      await openSettings(page);
+      await page.locator('input[name="color-palette"][value="mono"]').check();
+      await page.getByRole('radiogroup',{name:'黑白点缀色',exact:true}).getByRole('radio',{name:'雾蓝',exact:true}).check();
       await page.emulateMedia({forcedColors:'active'});
       const radio=page.getByRole('radio',{name:'雾蓝',exact:true});
       const state=await radio.evaluate(el=>({opacity:getComputedStyle(el).opacity,appearance:getComputedStyle(el).appearance}));
@@ -663,7 +664,7 @@ test('phone unread avatars and tab aggregate stay unified red across palettes', 
       }
     }
     // Other palettes must not override the phone's red with their neutral style.
-    for (const palette of ['white-violet', 'white-orange', 'cli', 'pixel', 'tty', 'paper', 'agent']) {
+    for (const palette of ['white-polaris', 'white-violet', 'white-orange', 'cli', 'pixel', 'tty', 'paper', 'agent']) {
       await page.evaluate(palette => Object.assign(document.documentElement.dataset, { palette, theme: 'light' }), palette);
       expect((await signalPaint(page, avatar)).background).toEqual([209, 62, 66]);
       expect((await signalPaint(page, total)).background).toEqual([209, 62, 66]);
@@ -671,7 +672,7 @@ test('phone unread avatars and tab aggregate stay unified red across palettes', 
     await page.setViewportSize({ width: 1360, height: 900 });
     // Desktop uses a dot but keeps the real count available to assistive tools.
     const desktopBadge = page.locator('.sidebar .unread-badge').filter({ visible: true });
-    for (const palette of ['mono', 'white-violet', 'white-orange', 'cli']) for (const theme of ['light', 'dark', 'system']) {
+    for (const palette of ['white-polaris', 'mono', 'white-violet', 'white-orange', 'cli']) for (const theme of ['light', 'dark', 'system']) {
       await page.evaluate(values => Object.assign(document.documentElement.dataset, values), { palette, theme, monoAccent: 'warm-gray', platform: 'web' });
       const badge = await signalPaint(page, '.sidebar .unread-badge');
       expect(badge.background).toEqual([209, 62, 66]); expect(badge.foreground).toEqual([255, 255, 255]);
@@ -683,6 +684,8 @@ test('phone unread avatars and tab aggregate stay unified red across palettes', 
       await expect(desktopBadge).toHaveCSS('font-size', '0px');
       if (palette === 'mono' && theme !== 'system') await page.screenshot({ path: info.outputPath(`unread-desktop-${theme}.png`), animations: 'disabled' });
     }
+    // The layout switch is exposed directly in the classic sidebar.
+    await useClassicDesktop(page);
     await page.getByRole('button', { name: '按对话', exact: true }).click();
     for (const theme of ['light', 'dark']) {
       await page.evaluate(theme => Object.assign(document.documentElement.dataset, { palette: 'mono', theme, monoAccent: 'none' }), theme);

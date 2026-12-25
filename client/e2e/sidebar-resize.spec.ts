@@ -1,4 +1,4 @@
-import { setListOption } from "./fixtures/mobile.js";
+import { useClassicDesktop } from "./fixtures/settings.js";
 import { preparePairing } from "./fixtures/pairing-invite.js";
 import { showDisconnectedBots } from "./fixtures/mobile.js";
 import { HOST_PROFILE_KEY } from "../../src/hub/host-profile.js";
@@ -90,6 +90,7 @@ test('Bot and topic previews fill resized rows while unread badges stay at the t
       await page.evaluate(palette => { document.documentElement.dataset.palette = palette; }, palette);
       await checkRows();
     }
+    await useClassicDesktop(page);
     await sidebar(page).getByRole('button', { name: '按对话', exact: true }).click();
     await expect(sidebar(page).locator('.conversation-inbox')).toBeVisible();
     expect(await sidebar(page).locator('.conversation-list').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
@@ -165,7 +166,7 @@ test('sidebar width follows this window across host and conversation switches', 
     await seed(a, 'A 对话'); await seed(b, 'B 对话'); await pair(page, a, '主机 A');
     await drag(page, 100); await expect(sidebar(page)).toHaveCSS('width', '430px');
     await pair(page, b, '主机 B', true); await expect(sidebar(page)).toHaveCSS('width', '430px');
-    await setListOption(page, '按主机分组', true);
+    // The modern sidebar always groups conversations under their host.
     await workspace(page).getByRole('region', { name: '主机：主机 A', exact: true }).getByRole('button', { name: /^A 对话/ }).click();
     await expect(sidebar(page)).toHaveCSS('width', '430px');
     await separator(page).dblclick(); await expect(sidebar(page)).toHaveCSS('width', '330px');

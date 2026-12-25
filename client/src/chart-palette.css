@@ -1,12 +1,12 @@
 /* Dedicated data colours follow the theme and its optional Monochrome accent.
    Four stable slots match report.chart.values (max 4). Keep these available to
-   both fixed reports and sandboxed widgets. Keep the bare-root fallback aligned
-   with DEFAULT_PALETTE (mono), including initial widget token discovery.
+   both fixed reports and sandboxed widgets. The initial palette is set by index.html.
+   An unset attribute retains the neutral fallback for embedded views.
    Dark/system resolve through CSS,
    so a theme change never recreates a report or resets its selection. */
-/* Monochrome's four series are its first four categorical hues (below), in
-   both modes and with every accent; the accent stays the data emphasis. */
-:root, :root[data-palette="mono"] {
+/* Polaris Blue and Monochrome use their first four category colours in both
+   modes. Monochrome's optional accent stays the data emphasis. */
+:root, :root[data-palette="mono"], :root[data-palette="white-polaris"] {
   --chart-series-1-light:var(--cat-1-light); --chart-series-2-light:var(--cat-2-light); --chart-series-3-light:var(--cat-3-light); --chart-series-4-light:var(--cat-4-light);
   --chart-series-1-dark:var(--cat-1-dark); --chart-series-2-dark:var(--cat-2-dark); --chart-series-3-dark:var(--cat-3-dark); --chart-series-4-dark:var(--cat-4-dark);
 }
@@ -87,6 +87,24 @@
   --cat-6-dark:#52df7b; --cat-6-ink-dark:#84eb9f; --cat-6-soft-dark:#17271c;
   --cat-7-dark:#44ccfa; --cat-7-ink-dark:#82ddfc; --cat-7-soft-dark:#16272c;
   --cat-8-dark:#f5c842; --cat-8-ink-dark:#f8da78; --cat-8-soft-dark:#272215;
+}
+:root[data-palette="white-polaris"] {
+  --cat-1-light:#3459b4; --cat-1-ink-light:#244997; --cat-1-soft-light:#f0f3f9;
+  --cat-2-light:#b7621b; --cat-2-ink-light:#914610; --cat-2-soft-light:#faf3ee;
+  --cat-3-light:#0b8075; --cat-3-ink-light:#096961; --cat-3-soft-light:#edf5f5;
+  --cat-4-light:#833bb5; --cat-4-ink-light:#71339a; --cat-4-soft-light:#f6f0f9;
+  --cat-5-light:#c43f73; --cat-5-ink-light:#a62d5e; --cat-5-soft-light:#fbf1f5;
+  --cat-6-light:#458724; --cat-6-ink-light:#37681c; --cat-6-soft-light:#f1f6ef;
+  --cat-7-light:#007cb2; --cat-7-ink-light:#075f8f; --cat-7-soft-light:#ecf5f9;
+  --cat-8-light:#9b7305; --cat-8-ink-light:#805b04; --cat-8-soft-light:#f8f5ec;
+  --cat-1-dark:#a5c4ff; --cat-1-ink-dark:#b5ceff; --cat-1-soft-dark:#242e42;
+  --cat-2-dark:#f9aa5d; --cat-2-ink-dark:#ffc187; --cat-2-soft-dark:#2d2b2f;
+  --cat-3-dark:#52d6bc; --cat-3-ink-dark:#77e3d0; --cat-3-soft-dark:#1a313a;
+  --cat-4-dark:#c598fb; --cat-4-ink-dark:#dbbaff; --cat-4-soft-dark:#272941;
+  --cat-5-dark:#ff92b4; --cat-5-ink-dark:#ffb0c7; --cat-5-soft-dark:#2e2939;
+  --cat-6-dark:#96cf7a; --cat-6-ink-dark:#b5e39f; --cat-6-soft-dark:#223032;
+  --cat-7-dark:#61c5ee; --cat-7-ink-dark:#87d7fa; --cat-7-soft-dark:#1c2f40;
+  --cat-8-dark:#eace6b; --cat-8-ink-dark:#f7de8b; --cat-8-soft-dark:#2c3031;
 }
 :root[data-palette="white-blue"] {
   --cat-1-light:#2563eb; --cat-1-ink-light:#1d4ed8; --cat-1-soft-light:#e9effd;

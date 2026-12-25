@@ -10,6 +10,13 @@ export async function openSettings(page: Page, section: "general" | "connection"
   await page.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: names[section] }).click();
 }
 
+/** List orientation tabs and cross-host groups are part of the classic sidebar. */
+export async function useClassicDesktop(page: Page) {
+  await openSettings(page);
+  await page.getByLabel("桌面界面风格", { exact: true }).selectOption("classic");
+  await closeSettings(page);
+}
+
 /** Exercise supported themes through the visible picker. */
 export async function selectPaletteForCoverage(page: Page, palette: ColorPalette) {
   const input = page.locator(`input[name="color-palette"][value="${palette}"]`);

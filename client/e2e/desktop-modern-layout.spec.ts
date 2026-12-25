@@ -96,15 +96,15 @@ test("modern desktop shell supports 3-state collapse, floating board, macOS clea
     });
     const checkRailItems = async () => {
       const items = rail.locator(".desktop-rail-nav > .desktop-rail-item");
-      await expect(items).toHaveText(["聊天", "任务", "分屏", "协作"]);
+      await expect(items).toHaveText(["聊天", "任务", "中枢", "分屏", "协作"]);
       expect(await items.evaluateAll(buttons => buttons.map(button => {
         const icon = button.querySelector("svg")!.getBoundingClientRect();
         const label = button.querySelector("span")!.getBoundingClientRect();
         return [icon.width, icon.height, label.top - icon.bottom, button.getBoundingClientRect().height];
-      }))).toEqual(Array(4).fill([18, 18, 3, 42.5]));
+      }))).toEqual(Array(5).fill([18, 18, 3, 42.5]));
       const labels = rail.locator(".desktop-rail-item > span");
-      await expect(labels).toHaveCount(4);
-      expect(await labels.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).fontSize))).toEqual(Array(4).fill("11px"));
+      await expect(labels).toHaveCount(5);
+      expect(await labels.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).fontSize))).toEqual(Array(5).fill("11px"));
       await expect(rail.locator(".desktop-rail-teamwork > span")).toHaveCSS("font-size", "11px");
       expect(await labels.evaluateAll(nodes => nodes.filter(node => node.scrollWidth > node.clientWidth).map(node => node.textContent))).toEqual([]);
     };
@@ -116,7 +116,7 @@ test("modern desktop shell supports 3-state collapse, floating board, macOS clea
       });
       return centers.slice(1).map((y, i) => Math.round(y - centers[i]!));
     });
-    expect(await railSpacing()).toEqual([48, 48, 48]);
+    expect(await railSpacing()).toEqual([48, 48, 48, 48]);
     const dragArea = rail.locator(".desktop-nav-rail-drag");
     const wordmark = sidebar(page).locator(".sidebar-list-column > .brand .wordmark");
     await expect(wordmark.locator(".wordmark-icon-sidebar")).toBeHidden();
@@ -156,7 +156,7 @@ test("modern desktop shell supports 3-state collapse, floating board, macOS clea
     });
     await checkRailItems();
     await expect.poll(() => rail.evaluate(el => Math.round(el.getBoundingClientRect().width))).toBe(78);
-    expect(await railSpacing()).toEqual([46, 46, 46]);
+    expect(await railSpacing()).toEqual([46, 46, 46, 46]);
     await expect(wordmark.locator(".wordmark-icon-sidebar")).toBeVisible();
     expect(await dragArea.evaluate(el => getComputedStyle(el, "::before").backgroundImage)).toBe("none");
     await expect.poll(() => sidebar(page).evaluate(el => Math.round(el.getBoundingClientRect().width))).toBe(330);
@@ -294,7 +294,7 @@ test("expanded and collapsed desktop sidebars fade only the clipped end of a scr
       await hub.store.createConversation("owner", [`qa${index}`], `讨论${index}`, `talk${index}`);
     }
     await setupPairedDesktop(page, hub);
-    const list = sidebar(page).locator(".sidebar-list-column > .host-directory");
+    const list = sidebar(page).locator(".sidebar-list-column .host-directory");
     const fade = () => list.evaluate(el => getComputedStyle(el, "::after").backgroundImage);
     const checkFade = async () => {
       await expect.poll(fade).toContain("linear-gradient");
@@ -307,7 +307,7 @@ test("expanded and collapsed desktop sidebars fade only the clipped end of a scr
       await expect.poll(fade).toContain("linear-gradient");
     };
     await expect(list.locator(".host-heading")).toBeVisible();
-    await expect(list.locator(".inbox-row-title").first()).toBeVisible();
+    await expect(list.locator(".bot-tree-conversations .conversation-row .row-text").first()).toBeVisible();
     await checkFade();
     await sidebar(page).getByRole("button", { name: "收起左侧导航栏", exact: true }).click();
     const host = sidebar(page).locator(".sidebar-list-column > .sidebar-footer .workspace-trigger");

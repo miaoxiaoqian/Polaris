@@ -121,7 +121,7 @@
 }
 
 .sa-mode-btn.is-active.is-auto {
-  color: #059669;
+  color: light-dark(#106048, #82e2c5);
 }
 
 .sa-header-stats {
@@ -144,12 +144,12 @@
 
 .sa-stat-pill.is-attention {
   background: color-mix(in srgb, #f59e0b 16%, var(--bg));
-  color: #b45309;
+  color: light-dark(#88400a, #ffd297);
 }
 
 .sa-stat-pill.is-running {
   background: color-mix(in srgb, #10b981 14%, var(--bg));
-  color: #059669;
+  color: light-dark(#106048, #82e2c5);
 }
 
 /* Goal intake */
@@ -236,12 +236,12 @@
 
 .sa-btn.primary {
   border-color: transparent;
-  background: var(--accent);
-  color: #fff;
+  background: var(--primary-bg);
+  color: var(--on-primary);
 }
 
 .sa-btn.primary:hover:not(:disabled) {
-  filter: brightness(1.06);
+  background: var(--primary-hover);
 }
 
 .sa-btn:disabled {
@@ -294,12 +294,12 @@
 
 .sa-risk-pill.is-low {
   background: color-mix(in srgb, #10b981 12%, var(--bg));
-  color: #059669;
+  color: light-dark(#106048, #82e2c5);
 }
 
 .sa-risk-pill.is-medium {
   background: color-mix(in srgb, #f59e0b 14%, var(--bg));
-  color: #b45309;
+  color: light-dark(#88400a, #ffd297);
 }
 
 .sa-risk-pill.is-high {
@@ -473,7 +473,7 @@
 
 .sa-tab-count.is-warn {
   background: color-mix(in srgb, #f59e0b 20%, var(--bg));
-  color: #b45309;
+  color: light-dark(#88400a, #ffd297);
 }
 
 .sa-queue-list {
@@ -582,12 +582,12 @@
 .sa-badge.is-observing,
 .sa-badge.is-ask {
   background: color-mix(in srgb, #f59e0b 16%, var(--bg));
-  color: #b45309;
+  color: light-dark(#88400a, #ffd297);
 }
 
 .sa-badge.is-working {
   background: color-mix(in srgb, #10b981 14%, var(--bg));
-  color: #059669;
+  color: light-dark(#106048, #82e2c5);
 }
 
 .sa-badge.is-failed {
@@ -863,7 +863,7 @@
   padding: 1px 6px;
   border-radius: 999px;
   background: color-mix(in srgb, #10b981 14%, var(--bg));
-  color: #059669;
+  color: light-dark(#106048, #82e2c5);
   font-size: 10.5px;
   font-weight: 600;
 }

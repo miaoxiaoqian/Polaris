@@ -1,7 +1,6 @@
-// Classic colour direction: Opus 5.5, design/color-palettes/2026-10-03.
-// Pure-white palettes include monochrome and five Porcelain accents.
+// Keep existing palette IDs stable for paired devices and saved preferences.
 export const colorPalettes = [
-  { id: "cli", name: "终端 CLI", description: "等宽 · 命令行转录", family: "expressive" },
+  { id: "white-polaris", name: "北极星蓝", description: "纯白 · 暮蓝", family: "white" },
   {
     "id": "mono",
     "name": "黑白",
@@ -50,9 +49,10 @@ export const colorPalettes = [
     "description": "石板灰 · 雾蓝",
     "family": "classic"
   },
+  { id: "cli", name: "终端 CLI", description: "等宽 · 命令行转录", family: "expressive" },
 ] as const;
 export type ColorPalette = typeof colorPalettes[number]["id"];
-export const DEFAULT_PALETTE: ColorPalette = "mono";
+export const DEFAULT_PALETTE: ColorPalette = "white-polaris";
 export const DEFAULT_THEME = "light" as const;
 
 /** Monochrome only: one muted colour for the marks in Bot replies (list dots,
@@ -70,6 +70,6 @@ export const monoAccents = [
   { id: "mauve", name: "灰紫", color: "#988ea8" },
 ] as const;
 export type MonoAccent = typeof monoAccents[number]["id"];
-export const DEFAULT_MONO_ACCENT: MonoAccent = "graphite";
+export const DEFAULT_MONO_ACCENT: MonoAccent = "warm-gray";
 export function isMonoAccent(value: unknown): value is MonoAccent { return monoAccents.some((accent) => accent.id === value); }
 export function isColorPalette(value: unknown): value is ColorPalette { return colorPalettes.some((palette) => palette.id === value); }

@@ -8,7 +8,7 @@ import { openSettings, closeSettings } from "./fixtures/settings.js";
 import { selectConversation, waitForClientOnline } from "./fixtures/mobile.js";
 
 const retired = ["white-teal", "plum", "sand", "pixel", "tty", "paper", "agent"];
-const supported = ["cli", "mono", "white-blue", "white-green", "white-violet", "white-rose", "white-orange", "sage", "ocean"];
+const supported = ["white-polaris", "mono", "white-blue", "white-green", "white-violet", "white-rose", "white-orange", "sage", "ocean", "cli"];
 
 for (const source of ["global", "legacy"] as const) test(`retired ${source} themes fall back before and after hydration without losing preferences or drafts`, async ({ page }, info) => {
   test.setTimeout(150_000);
@@ -69,21 +69,21 @@ for (const source of ["global", "legacy"] as const) test(`retired ${source} them
         localStorage.setItem("tarocub-appearance", JSON.stringify(value));
       }, { palette, theme, source });
       await page.reload(); await expect(page.locator(".loading-screen")).toBeVisible();
-      await expect(page.locator("html")).toHaveAttribute("data-palette", "mono");
+      await expect(page.locator("html")).toHaveAttribute("data-palette", "white-polaris");
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       await expect(page.locator("html")).toHaveAttribute("data-mono-accent", "warm-gray");
       await page.evaluate(() => (window as unknown as { releaseAppearanceReads(): void }).releaseAppearanceReads());
       await waitForClientOnline(page); await selectConversation(page, chat.title);
-      await expect(page.locator("html")).toHaveAttribute("data-palette", "mono");
+      await expect(page.locator("html")).toHaveAttribute("data-palette", "white-polaris");
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       await expect(page.locator("html")).toHaveAttribute("data-model-icons", "hidden");
       await expect(draft).toHaveValue("这个草稿和已绑定主机要保留。");
       await openSettings(page);
       await expect(page.getByLabel("字号", { exact: true })).toHaveValue("16");
-      await expect(page.locator('input[name="color-palette"][value="mono"]')).toBeChecked();
+      await expect(page.locator('input[name="color-palette"][value="white-polaris"]')).toBeChecked();
       expect(await page.locator('input[name="color-palette"]').evaluateAll(nodes => nodes.map(n => (n as HTMLInputElement).value))).toEqual(supported);
       const mirror = await page.evaluate(() => JSON.parse(localStorage.getItem("tarocub-appearance")!));
-      expect(mirror).toMatchObject({ palette: "mono", theme, monoAccent: "warm-gray", showModelIcons: false });
+      expect(mirror).toMatchObject({ palette: "white-polaris", theme, monoAccent: "warm-gray", showModelIcons: false });
       await closeSettings(page);
     }
     // A subsequent ordinary edit must save the normalized palette, so it
@@ -92,8 +92,8 @@ for (const source of ["global", "legacy"] as const) test(`retired ${source} them
     await expect.poll(() => page.evaluate(async () => {
       const db = await new Promise<IDBDatabase>(resolve => { const r = indexedDB.open("tarocub-hosts-v1"); r.onsuccess = () => resolve(r.result); });
       const value = await new Promise<any>(resolve => { const r = db.transaction("meta").objectStore("meta").get("preferences"); r.onsuccess = () => resolve(JSON.parse(r.result)); }); db.close(); return value;
-    })).toMatchObject({ palette: "mono", theme: "light", monoAccent: "warm-gray", fontSize: 16, showModelIcons: false, quietStart: "22:00", quietEnd: "08:00" });
-    await page.locator('input[value="mono"]').scrollIntoViewIfNeeded();
+    })).toMatchObject({ palette: "white-polaris", theme: "light", monoAccent: "warm-gray", fontSize: 16, showModelIcons: false, quietStart: "22:00", quietEnd: "08:00" });
+    await page.locator('input[value="white-polaris"]').scrollIntoViewIfNeeded();
     await page.screenshot({ path: info.outputPath(`themes-${source}.png`), animations: "disabled" });
   } finally { await page.close(); await hub.close(); await rm(root, { recursive: true, force: true }); }
 });

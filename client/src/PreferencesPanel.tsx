@@ -571,7 +571,6 @@ export function PreferencesPanel({ connection, preferences, update, close, forge
                 {desktopLayoutOptions.map(option => <option key={option.id} value={option.id}>{t(option.label)}</option>)}
               </select>
             </div>}
-            {preferences.palette === "cli" ? <div className="settings-row"><span>{t("主题")}</span><span>{t("深色")}</span></div> : <div className="settings-row"><label htmlFor="theme">{t("主题")}</label><select id="theme" value={preferences.theme} onChange={(e) => update({ ...preferences, theme: e.target.value as Preferences["theme"] })}><option value="system">{t("跟随系统")}</option><option value="light">{t("浅色")}</option><option value="dark">{t("深色")}</option></select></div>}
             <FontSizeSlider value={preferences.fontSize} onChange={fontSize => update({ ...preferences, fontSize })}/>
             <div className="settings-font-preview" aria-hidden="true"><b>Aa</b><span>{t("当前字号下的示例文字")}</span></div>
             <div className="settings-row reply-colors-row">
@@ -592,27 +591,40 @@ export function PreferencesPanel({ connection, preferences, update, close, forge
           <LayoutDensityPicker value={preferences.layoutDensity} onChange={layoutDensity => update({ ...preferences, layoutDensity })}/>
           <fieldset className="palette-picker">
             <legend>{t("配色风格")}</legend>
+            <div className="palette-mode">
+              <span className="palette-current" aria-hidden="true">{t((colorPalettes.find(option => option.id === preferences.palette) ?? colorPalettes[0]).name)}</span>
+              {preferences.palette === "cli" ? <span>{t("深色")}</span> : <>
+                <label htmlFor="theme">{t("主题")}</label>
+                <select id="theme" value={preferences.theme} onChange={event => update({ ...preferences, theme: event.target.value as Preferences["theme"] })}>
+                  <option value="system">{t("跟随系统")}</option>
+                  <option value="light">{t("浅色")}</option>
+                  <option value="dark">{t("深色")}</option>
+                </select>
+              </>}
+            </div>
+            <div className="palette-families">
+              {(["white", "classic", "expressive"] as const).map(family => <div key={family} className="palette-family" data-family={family}>
+                <h4>{family === "expressive" ? t("特色主题") : family === "white" ? t("纯白底") : t("经典配色")}</h4>
+                <div className="palette-options">
+                  {colorPalettes.filter(palette => palette.family === family).map((palette) => <label key={palette.id} className="palette-option">
+                    <input type="radio" name="color-palette" value={palette.id} checked={preferences.palette === palette.id} onChange={() => update({ ...preferences, palette: palette.id })}/>
+                    <span className="palette-card">
+                      {palette.family === "expressive" ? <ExpressivePreview id={palette.id}/> : <span className="palette-preview" data-palette={palette.id} aria-hidden="true"><span className="palette-preview-sidebar"><i/><i/><i/></span><span className="palette-preview-chat"><i className="palette-preview-bot"/><i className="palette-preview-self"/><i className="palette-preview-compose"><b/></i></span></span>}
+                      <span className="palette-name">{t(palette.name)}</span><span className="palette-description">{t(palette.description)}</span>
+                    </span>
+                  </label>)}
+                </div>
+                {family === "white" && preferences.palette === "mono" && <div className="mono-accent" role="radiogroup" aria-labelledby="mono-accent-label" aria-describedby="mono-accent-note">
+                  <div className="settings-row-text"><span id="mono-accent-label">{t("黑白点缀色")}</span><small id="mono-accent-note">{t("默认使用浅暖灰，点缀回复标记、运行提示、图表和浅色模式的实心控件。")}</small></div>
+                  <div className="mono-accent-options">{monoAccents.map(accent => <label key={accent.id} className="mono-accent-option">
+                    <input type="radio" name="mono-accent" value={accent.id} checked={(preferences.monoAccent ?? DEFAULT_MONO_ACCENT) === accent.id} onChange={() => update({ ...preferences, monoAccent: accent.id })}/>
+                    <span className="mono-accent-swatch" data-accent={accent.id} aria-hidden="true" style={accent.color ? { "--swatch": accent.color } as React.CSSProperties : undefined}/>
+                    <span className="mono-accent-name">{t(accent.name)}</span>
+                  </label>)}</div>
+                </div>}
+              </div>)}
+            </div>
             <p className="settings-note muted">{t("终端 CLI 固定使用深色；其他风格支持浅色、深色和跟随系统。")}</p>
-            {(["expressive", "white", "classic"] as const).map(family => <div key={family} className="palette-family">
-              <h4>{family === "expressive" ? t("特色主题") : family === "white" ? t("纯白底") : t("经典配色")}</h4>
-              <div className="palette-options">
-              {colorPalettes.filter(palette => palette.family === family).map((palette) => <label key={palette.id} className="palette-option">
-                <input type="radio" name="color-palette" value={palette.id} checked={preferences.palette === palette.id} onChange={() => update({ ...preferences, palette: palette.id })}/>
-                <span className="palette-card">
-                  {palette.family === "expressive" ? <ExpressivePreview id={palette.id}/> : <span className="palette-preview" data-palette={palette.id} aria-hidden="true"><span className="palette-preview-sidebar"><i/><i/><i/></span><span className="palette-preview-chat"><i className="palette-preview-bot"/><i className="palette-preview-self"/><i className="palette-preview-compose"><b/></i></span></span>}
-                  <span className="palette-name">{t(palette.name)}</span><span className="palette-description">{t(palette.description)}</span>
-                </span>
-              </label>)}
-              </div>
-              {family === "white" && preferences.palette === "mono" && <div className="mono-accent" role="radiogroup" aria-labelledby="mono-accent-label" aria-describedby="mono-accent-note">
-                <div className="settings-row-text"><span id="mono-accent-label">{t("黑白点缀色")}</span><small id="mono-accent-note">{t("默认使用浅暖灰，点缀回复标记、运行提示、图表和浅色模式的实心控件。")}</small></div>
-                <div className="mono-accent-options">{monoAccents.map(accent => <label key={accent.id} className="mono-accent-option">
-                  <input type="radio" name="mono-accent" value={accent.id} checked={(preferences.monoAccent ?? DEFAULT_MONO_ACCENT) === accent.id} onChange={() => update({ ...preferences, monoAccent: accent.id })}/>
-                  <span className="mono-accent-swatch" data-accent={accent.id} aria-hidden="true" style={accent.color ? { "--swatch": accent.color } as React.CSSProperties : undefined}/>
-                  <span className="mono-accent-name">{t(accent.name)}</span>
-                </label>)}</div>
-              </div>}
-            </div>)}
           </fieldset>
           <DesktopPreferences/><DesktopUpdates visible={section === "general" && (!phone || !overview)}/><AndroidUpdates/>
         </section>
