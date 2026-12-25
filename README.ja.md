@@ -5,19 +5,30 @@
 
 パソコンのサイドバーかスマホの画面下部で **タスク**（任务）を開くと、期限、カテゴリ、メモを一覧できます。個人の ToDo 管理に AI モデルは不要です。作業を依頼するには、実行先のホストでエンジンを設定します。担当を自分で選ぶほか、**SuperAgent**（中枢）に候補を提案してもらえます。
 
-[![パソコンのタスク一覧。左側には期限と飛書・WeChat から取り込んだタスク、右側には選択中のタスクのメモと担当の選択欄があります。](assets/product/polaris-tasks/desktop.png)](assets/product/polaris-tasks/desktop.png?raw=1)
+「明天下午三点前整理访谈记录」（明日の午後 3 時までにインタビュー記録を整理する）と入力すると、期限が **明日 15:00** に設定されます。日付を押すと、保存する前にカテゴリとメモを追加できます。
 
-*画像はサンプルデータを使い、中国語の画面をブラウザで撮影したものです。画像を選ぶと拡大できます。*
+[![パソコンでタスクを入力し、明日 15 時の期限を確認して、仕事のカテゴリとメモを追加し保存する様子](assets/product/polaris-tasks/quick-add.gif)](assets/product/polaris-tasks/quick-add.gif?raw=1)
+
+*サンプルデータを使い、中国語の画面をブラウザで録画しました。GIF を押すと拡大できます。* [パソコンの静止画](assets/product/polaris-tasks/desktop.png?raw=1)
 
 ## スマホで期限を変更する
 
 「逾期」（期限切れ）を開き、先頭のタスク「确认移动端交互细节」（スマホの操作を確認）の右にある **12/23** をタップします。「明天」（明日）を選んで「保存日期」（日付を保存）を押すと、期限切れの一覧からこのタスクが消えます。「全部」（すべて）から同じタスクを開くと、新しい期限を確認できます。
 
 <p align="center">
+  <a href="assets/product/polaris-tasks/reschedule.gif?raw=1"><img src="assets/product/polaris-tasks/reschedule.gif" width="300" alt="スマホで期限切れのタスクを明日に変更し、すべてのタスクから元のメモと新しい期限を確認する様子"></a>
+</p>
+
+<details>
+<summary>スマホの操作を 3 枚の画像で確認する</summary>
+
+<p align="center">
   <a href="assets/product/polaris-tasks/overdue.png?raw=1"><img src="assets/product/polaris-tasks/overdue.png" width="32%" alt="手順 1。期限切れの一覧の先頭にあるタスクの期限は 12 月 23 日です。"></a>
   <a href="assets/product/polaris-tasks/reschedule.png?raw=1"><img src="assets/product/polaris-tasks/reschedule.png" width="32%" alt="手順 2。日付選択画面で明日を選び、右下のボタンで保存します。"></a>
   <a href="assets/product/polaris-tasks/details.png?raw=1"><img src="assets/product/polaris-tasks/details.png" width="32%" alt="手順 3。期限が明日に変わり、元のカテゴリとメモ、エージェントの選択欄が表示されています。"></a>
 </p>
+
+</details>
 
 同じホストに接続したパソコンで一覧を更新すると、新しい期限が表示されます。カテゴリとメモはそのまま残り、期限を変更してもエージェントへの依頼は送信されません。
 
@@ -37,6 +48,12 @@
 「逾期」を選ぶと、期限を過ぎた未完了のタスクを確認できます。日付だけを指定した場合は、現地の日付が翌日に変わると期限切れになります。個人のタスクを誤って完了にしたり、未完了に戻したりした場合は、10 秒以内に「撤销」を押すと元に戻せます。
 
 チャットのテキストメッセージを右クリックまたは長押しし、「加入待办」を選ぶと ToDo に追加できます。期限を過ぎても Agent は自動で実行を開始しません。
+
+## 毎日のトレーニング予定と買い物リストを受け取る
+
+パソコンのチャットで「新建 → 新建定时任务」、またはスマホで「我的 → 定时任务」を開きます。予定表を読める Bot を選び、毎日の開始時刻を設定します。たとえば朝 7 時半から、その日のトレーニング、買う食材、在庫を確認するものをまとめて、Polaris の会話に届けます。ホストと Bot はオンラインにしておいてください。
+
+[設定画面、記入例、コピーして使える指示文（中国語）](docs/polaris/11-user-guide.md#每日训练和采购清单)
 
 ## 飛書・WeChat との連携と音声対話
 

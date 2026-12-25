@@ -5,19 +5,30 @@
 
 Open **Task** (任务) in the desktop sidebar or the bottom bar on your phone to see deadlines, categories and notes. Personal tasks work without a model. To delegate, configure an engine on the host, then choose an online agent or ask **SuperAgent** (中枢) to recommend one.
 
-[![Polaris desktop list with deadlines and items from Feishu and WeChat on the left. The selected mobile UI review task shows its note and assignment options on the right.](assets/product/polaris-tasks/desktop.png)](assets/product/polaris-tasks/desktop.png?raw=1)
+Type “明天下午三点前整理访谈记录” (organize interview notes by 3 PM tomorrow). Polaris picks up **tomorrow at 3 PM**. Select the date to add a category and note before saving.
 
-*These browser screenshots show the Chinese interface with sample data. Select any image to enlarge it.*
+[![Desktop demo showing how to enter a task, check the detected deadline, add a Work category and a note, then save.](assets/product/polaris-tasks/quick-add.gif)](assets/product/polaris-tasks/quick-add.gif?raw=1)
+
+*Recorded in a browser with sample data and the Chinese UI. Select a GIF to enlarge it.* [Desktop screenshot](assets/product/polaris-tasks/desktop.png?raw=1)
 
 ## Reschedule on your phone
 
 Open **Overdue** (逾期) and tap **12/23** next to the first task, “Review mobile interactions.” Choose **Tomorrow** (明天) and tap **Save date** (保存日期). The task leaves the overdue list. Open it under **All** (全部) to check the new date.
 
 <p align="center">
+  <a href="assets/product/polaris-tasks/reschedule.gif?raw=1"><img src="assets/product/polaris-tasks/reschedule.gif" width="300" alt="Phone demo showing how to move an overdue task to tomorrow, then find it under All with its original note."></a>
+</p>
+
+<details>
+<summary>View three phone screenshots, step by step</summary>
+
+<p align="center">
   <a href="assets/product/polaris-tasks/overdue.png?raw=1"><img src="assets/product/polaris-tasks/overdue.png" width="32%" alt="Step 1. The first overdue task is due December 23."></a>
   <a href="assets/product/polaris-tasks/reschedule.png?raw=1"><img src="assets/product/polaris-tasks/reschedule.png" width="32%" alt="Step 2. Tomorrow is selected in the date picker. Save date is at the bottom right."></a>
   <a href="assets/product/polaris-tasks/details.png?raw=1"><img src="assets/product/polaris-tasks/details.png" width="32%" alt="Step 3. The same task is due tomorrow. Its Product Design category, note and agent options are visible."></a>
 </p>
+
+</details>
 
 Refresh the desktop list on the same host to see the new date. The category and note stay with the task. Changing the date does not start an agent.
 
@@ -37,6 +48,12 @@ Each task can have one category. Select **未分类** (Uncategorized) or the cur
 Choose **逾期** to see open tasks past their deadline. If you set only a date, the task becomes overdue when the next day begins in your time zone. If you complete or reopen a personal task by mistake, choose **撤销** within 10 seconds.
 
 Right-click or long-press a completed text message and choose **加入待办** to add it to your list. A deadline never starts an agent.
+
+## Get a daily workout and shopping list
+
+Choose **New → New scheduled task** on desktop or **Me → Scheduled tasks** on your phone. Pick a Bot that can read your plan and set a daily start time. For example, at 7:30 AM it can start compiling your workout, groceries to buy and stock to check. The result goes to a Polaris conversation. Keep the host and Bot online.
+
+[Setup screenshot, sample plan and instructions in Chinese](docs/polaris/11-user-guide.md#每日训练和采购清单)
 
 ## Feishu, WeChat and voice
 

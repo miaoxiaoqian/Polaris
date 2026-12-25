@@ -5,19 +5,30 @@
 
 在电脑侧栏或手机底部打开 **任务**，就能看到截止时间、分类和备注。自己做完，点左侧圆圈打勾。需要帮忙时，选一个在线 Agent，或交给 **中枢** 推荐人选。个人待办无需连接模型，运行 Agent 需先在执行主机上配置引擎。
 
-[![Polaris 桌面清单。左侧按期限排列手动添加、飞书和微信收件的待办，右侧显示「确认移动端交互细节」的备注和指派选项](assets/product/polaris-tasks/desktop.png)](assets/product/polaris-tasks/desktop.png?raw=1)
+在「添加待办」输入「明天下午三点前整理访谈记录」，Polaris 识别出 **明天 15:00**。点日期就能接着填分类和备注。
 
-*桌面和手机布局均在浏览器中截取，使用示例数据。点图可放大。*
+[![桌面操作动图。输入访谈任务，核对明天 15:00，填入工作分类和备注，保存后查看详情](assets/product/polaris-tasks/quick-add.gif)](assets/product/polaris-tasks/quick-add.gif?raw=1)
+
+*浏览器实录，使用示例数据。点动图可放大。* [查看桌面静态图](assets/product/polaris-tasks/desktop.png?raw=1)
 
 ## 在手机上改期
 
 打开 **逾期**，点「确认移动端交互细节」右侧的 **12/23**。选 **明天**，点 **保存日期**。这条待办会从逾期列表移出。回到 **全部**，点开它就能核对新日期。
 
 <p align="center">
+  <a href="assets/product/polaris-tasks/reschedule.gif?raw=1"><img src="assets/product/polaris-tasks/reschedule.gif" width="300" alt="手机改期动图。从逾期列表把截止日改为明天，再从全部列表打开同一条任务核对日期和备注"></a>
+</p>
+
+<details>
+<summary>展开三张手机截图，逐步查看操作</summary>
+
+<p align="center">
   <a href="assets/product/polaris-tasks/overdue.png?raw=1"><img src="assets/product/polaris-tasks/overdue.png" width="32%" alt="第一步，逾期清单首条任务的截止日为 12 月 23 日"></a>
   <a href="assets/product/polaris-tasks/reschedule.png?raw=1"><img src="assets/product/polaris-tasks/reschedule.png" width="32%" alt="第二步，在截止时间面板选择明天，点右下角的保存日期"></a>
   <a href="assets/product/polaris-tasks/details.png?raw=1"><img src="assets/product/polaris-tasks/details.png" width="32%" alt="第三步，详情显示明天到期，保留产品设计分类和原备注，可自行完成或指派 Agent"></a>
 </p>
+
+</details>
 
 在连接同一主机的电脑上刷新清单，也能看到「明天」。分类和备注都保留在原任务里，改期不会触发派发。
 
@@ -37,6 +48,12 @@
 **逾期** 只显示已过期限、还没结束的任务。没有日期时，在详情中点 **设置截止时间**。点 **清除截止时间** 会立即移除期限。误勾或误重开个人待办，10 秒内可点清单下方的 **撤销**。
 
 会话存储可用时，刷新同一标签页后可点清单下方的 **继续编辑草稿** 恢复新待办，或打开标有「有未保存的编辑」的任务。关闭窗口前请保存。截止时间用于排序和提示逾期，到期不会自动执行或通知他人。
+
+## 每天收到训练安排和买菜清单
+
+在电脑聊天页点 **新建 → 新建定时任务**，或在手机点 **我的 → 定时任务**。选能读取计划的 Bot，设为每天执行。例如每天 07:30 开始整理，完成后把今日训练、需要购买的食材和待确认的库存发到同一个 Polaris 对话。主机和 Bot 需在线。
+
+[查看设置截图、计划表和可复制的指令](docs/polaris/11-user-guide.md#每日训练和采购清单)
 
 ## 五个入口
 

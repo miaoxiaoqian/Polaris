@@ -1,8 +1,28 @@
 # Polaris task list
 
 The [Chinese](../../../README.md), [English](../../../README.en.md) and
-[Japanese](../../../README.ja.md) READMEs share four unedited captures of the
-Chinese interface from [Polaris source 11995a5](https://github.com/miaoxiaoqian/Polaris/commit/11995a577f95c9634ed4119ff81a7f2c132179d6).
+[Japanese](../../../README.ja.md) READMEs show the Chinese interface in
+Chromium. The examples use isolated hosts and fictional data.
+
+## Screen recordings
+
+- [Desktop quick entry](quick-add.gif) runs for 13.2 seconds at 1200 × 760.
+  Enter a deadline in Chinese, review the detected time, add a category and
+  note, then save. The last frame shows where to assign an agent.
+- [Rescheduling on a phone](reschedule.gif) runs for 9.09 seconds at
+  585 × 885. Open Overdue, move a task to tomorrow and check the same task
+  under All. Its note and category stay intact.
+
+The recordings use [Polaris source 8e4dc96](https://github.com/miaoxiaoqian/Polaris/commit/8e4dc965d491b2c7460c0668fdd31d125eb8a01e).
+Pointer and tap indicators show the interactions. Neither sequence dispatched
+a task. The [daily schedule screenshot](daily-schedule.png) shows a separate
+example in the [setup guide](../../../docs/polaris/11-user-guide.md#每日训练和采购清单).
+The form was left unsaved and no model or external messenger ran.
+
+## Static walkthrough
+
+The four original screenshots use
+[Polaris source 11995a5](https://github.com/miaoxiaoqian/Polaris/commit/11995a577f95c9634ed4119ff81a7f2c132179d6).
 Two Chromium sessions used the same temporary host, fictional tasks, a demo
 agent and simulated Feishu and WeChat imports. Both used Polaris Blue at
 twice the viewport resolution.

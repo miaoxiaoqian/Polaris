@@ -5817,6 +5817,27 @@
       "reviewer": "codex",
       "method": "visual-review",
       "note": "Visual inspection, offline OCR and PNG metadata review."
+    },
+    {
+      "path": "assets/product/polaris-tasks/quick-add.gif",
+      "sha256": "cf1ad3b9ee74c4dd9425d6be9b362bcad5dc7aad6fdbe303e34bf68a045e9e87",
+      "reviewer": "codex",
+      "method": "visual-review",
+      "note": "Visual inspection of decoded frames, offline OCR and GIF metadata review."
+    },
+    {
+      "path": "assets/product/polaris-tasks/reschedule.gif",
+      "sha256": "1b80303022298f2bf64d49aeb82fa91b2ff522804c63ac6b275581ec7d0884e2",
+      "reviewer": "codex",
+      "method": "visual-review",
+      "note": "Visual inspection of decoded frames, offline OCR and GIF metadata review."
+    },
+    {
+      "path": "assets/product/polaris-tasks/daily-schedule.png",
+      "sha256": "eb17c5f6561eca4e4679ac13bc9b0155c7a2c27cd57e9dccddd058287d8f4de0",
+      "reviewer": "codex",
+      "method": "visual-review",
+      "note": "Visual inspection, offline OCR and PNG metadata review."
     }
   ]
 }
