@@ -251,25 +251,27 @@ describe("turn pool state integrity", () => {
   it("replaces the pool file atomically with private permissions and no temporary leftovers", async () => {
     const stateDir = await mkdtemp(path.join(os.tmpdir(), "cctb-turn-pool-atomic-"));
     const poolPath = path.join(stateDir, "pool.json");
-    await writeFile(poolPath, JSON.stringify({ leases: [] }), "utf8");
-    const before = await stat(poolPath);
+    const poolStats = () => stat(poolPath, { bigint: true });
     const pool = new FileTurnPool({ maxActive: 1, poolPath, pollIntervalMs: 5 });
-    let duringTask: unknown;
 
     try {
-      await expect(pool.run(async () => {
-        duringTask = JSON.parse(await readFile(poolPath, "utf8"));
-        return "ran";
-      })).resolves.toBe("ran");
+      await writeFile(poolPath, JSON.stringify({ leases: [] }), "utf8");
+      const before = await poolStats();
+      const acquired = await pool.run(async () => {
+        const state = JSON.parse(await readFile(poolPath, "utf8"));
+        expect(state).toEqual({ leases: [expect.objectContaining({ pid: process.pid })] });
+        return poolStats();
+      });
 
-      expect(duringTask).toEqual({ leases: [expect.objectContaining({ pid: process.pid })] });
       expect(JSON.parse(await readFile(poolPath, "utf8"))).toEqual({ leases: [] });
       await expect(tempFiles(stateDir)).resolves.toEqual([]);
       if (!isWindows) {
-        const after = await stat(poolPath);
-        // A rename-based replace gives a new inode; an in-place rewrite keeps the old one.
-        expect(after.ino).not.toBe(before.ino);
-        expect(after.mode & 0o777).toBe(0o600);
+        const released = await poolStats();
+        // Compare each rename separately. Release may reuse the inode freed by acquisition.
+        expect(acquired.ino).not.toBe(before.ino);
+        expect(released.ino).not.toBe(acquired.ino);
+        expect(acquired.mode & 0o777n).toBe(0o600n);
+        expect(released.mode & 0o777n).toBe(0o600n);
       }
     } finally {
       await rm(stateDir, { recursive: true, force: true });
