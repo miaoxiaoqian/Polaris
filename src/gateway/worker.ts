@@ -5,7 +5,7 @@ import { recoverInterruptedCoreTurns } from "../core/recovery.js";
 import { appAgentInstructions } from "./agent-instructions.js";
 import type { EnvSource } from "../config.js";
 import { createCoreServiceRuntime } from "../core/runtime.js";
-import { sendCoreCronFailureNotification } from "../core/cron.js";
+import { notifyScheduleFailure } from "./group-schedules.js";
 import { CronStore } from "../state/cron-store.js";
 import { CronScheduler } from "../runtime/cron-scheduler.js";
 import { acquireInstanceLock } from "../state/instance-lock.js";
@@ -292,7 +292,9 @@ export async function runGatewayWorker(argv: string[]): Promise<void> {
         channel = await attachGateway({ stateDir, botId, recoverDeliveries: !loop.tripped, url: values["hub-url"], secret: await readGatewaySecret(path.join(stateDir, "gateway.key")), bridge, runtime, engine: config.engine, model: config.model, effort: config.effort, requireMentionInGroup: true, isQueueAdmissionPaused: () => admissionPaused() || !ensureCliReadyAtAdmission(), assertCliReadyForChildSpawn, confirmEngineInputCommitted: () => { cliAdmissionReadyConfirmed = true; }, getActiveWorkCount: () => gatewayActiveWorkCount(runtime, bus?.activeCount() ?? 0), onWarning: code => console.warn(`[${new Date().toISOString()}] ${code}`) });
         if (stopRequested || cliNotReadyNotice) break startup;
         const store = new CronStore(stateDir, { defaultTimezone: config.timezone });
-        scheduler = new CronScheduler({ store, stateDir, instanceName: botId, executorManagesAdmission: true, executor: (job, signal, lifecycle) => channel!.runCron!(job, signal, lifecycle), onJobFailure: async (job, detail) => { await channel!.inConversation(job.larkChatId ?? "", () => sendCoreCronFailureNotification(channel!, job, detail)); } });
+        scheduler = new CronScheduler({ store, stateDir, instanceName: botId, executorManagesAdmission: true,
+          executor: (job, signal, lifecycle) => channel!.runCron!(job, signal, lifecycle),
+          onJobFailure: (job, detail) => notifyScheduleFailure(channel!, botId, job, detail) });
         if (admissionPaused()) pauseAdmission();
         await scheduler.start(); runtime.cronRuntime = { store, scheduler };
         if (stopRequested) break startup;

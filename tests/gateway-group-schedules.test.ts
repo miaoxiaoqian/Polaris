@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GROUP_SCHEDULES_CAPABILITY } from "../src/client-protocol/group-schedules.js";
 import { blocksText, messageSchema } from "../src/client-protocol/index.js";
 import type { ScheduleMutation, ScheduleSettings } from "../src/client-protocol/schedules.js";
-import { sendCoreCronFailureNotification } from "../src/core/cron.js";
+import { notifyScheduleFailure } from "../src/gateway/group-schedules.js";
 import { createCoreServiceRuntime } from "../src/core/runtime.js";
 import type { CoreBridgeLike } from "../src/core/types.js";
 import type { GatewayChannel } from "../src/gateway/channel.js";
@@ -32,6 +32,7 @@ async function token(hub: HubServer, id: string) {
 }
 
 let root: string, hub: HubServer, alpha: GatewayChannel, store: CronStore, scheduler: CronScheduler;
+let alphaQueue: ReturnType<typeof createCoreServiceRuntime>["chatQueue"];
 const channels: GatewayChannel[] = [];
 const engines = new Map<string, (input: Turn) => Promise<{ text: string }>>(), calls = new Map<string, Turn[]>();
 const idle = () => until(async () => channels.every(channel => !channel.isBusy())
@@ -56,10 +57,10 @@ beforeEach(async () => {
     channels.push(channel);
     if (id === "alpha") {
       // The same scheduler wiring as the production worker.
-      alpha = channel; store = new CronStore(dir);
+      alpha = channel; alphaQueue = runtime.chatQueue; store = new CronStore(dir);
       scheduler = new CronScheduler({ store, stateDir: dir, instanceName: id, executorManagesAdmission: true,
         executor: (job, signal, lifecycle) => channel.runCron!(job, signal, lifecycle),
-        onJobFailure: async (job, detail) => { await channel.inConversation(job.larkChatId ?? "", () => sendCoreCronFailureNotification(channel, job, detail)); } });
+        onJobFailure: (job, detail) => notifyScheduleFailure(channel, id, job, detail) });
       await scheduler.start(); runtime.cronRuntime = { store, scheduler };
     }
   }
@@ -248,6 +249,63 @@ it("topics fire in the topic; legacy direct, muted and older-Hub runs stay priva
   expect(scheduledCalls("alpha", "Busy room check")).toHaveLength(0);
   expect(scheduledCalls("alpha", "Check the release topic")).toHaveLength(1);
 }, 60_000);
+
+it("stops AI runs and reminders for an archived direct chat without even posting a failure notice", async () => {
+  const chat = await hub.store.createConversation("owner", ["alpha"], "Private results", "private-results");
+  const job = await createSchedule(chat.id, "daily", "Daily", "Check my plan");
+  const reminder = await store.add({ channel: "lark", chatId: job.chatId, userId: job.userId, chatType: "private",
+    conversationKey: job.conversationKey, larkChatId: chat.id, cronExpr: job.cronExpr, prompt: "Private reminder", deliveryMode: "notify" });
+  // Check on admission to the conversation, not just when the timer fires.
+  const gate = alphaQueue.pause(job.conversationKey!)!;
+  const queued = scheduler.runJobNow(job.id);
+  try {
+    await until(async () => alphaQueue.pendingCount(job.conversationKey!) === 1);
+    await hub.store.updateConversation("owner", chat.id, { archived: true });
+  } finally {
+    gate.release();
+    await queued;
+  }
+  await scheduler.runJobNow(reminder.id);
+  // A missed run bypasses the executor entirely.
+  await notifyScheduleFailure(alpha, "alpha", reminder, "missed scheduled run after downtime");
+  await idle();
+  expect.soft(calls.get("alpha") ?? []).toHaveLength(0);
+  expect.soft((await hub.store.snapshot("owner", chat.id)).messages).toHaveLength(0);
+  for (const target of [job, reminder]) {
+    expect(await store.get(target.id)).toMatchObject({ enabled: false, lastError: expect.stringContaining("conversation_archived") });
+  }
+
+  // The read used for App mutations must still work while the target is archived.
+  await mutateSchedule({ action: "enabled", enabled: false, requestId: "pause", conversationId: chat.id,
+    id: job.id, expectedUpdatedAt: (await store.get(job.id))!.updatedAt });
+  await mutateSchedule({ action: "remove", requestId: "remove", conversationId: chat.id,
+    id: reminder.id, expectedUpdatedAt: (await store.get(reminder.id))!.updatedAt });
+  expect(await store.get(reminder.id)).toBeNull();
+  await hub.store.updateConversation("owner", chat.id, { archived: false });
+  await mutateSchedule({ action: "enabled", enabled: true, requestId: "restore", conversationId: chat.id,
+    id: job.id, expectedUpdatedAt: (await store.get(job.id))!.updatedAt });
+  await scheduler.runJobNow(job.id);
+  expect(scheduledCalls("alpha", job.prompt)).toHaveLength(1);
+  await notifyScheduleFailure(alpha, "alpha", job, "synthetic failure after restore");
+  expect(await roomText(chat.id)).toContain("synthetic failure after restore");
+}, 30_000);
+
+it("checks a legacy topic's parent and distinguishes connection errors from revoked access", async () => {
+  const room = await hub.store.createConversation("owner", ["alpha", "beta"], "Group", "legacy-group", { type: "group" });
+  const topic = await hub.store.createConversation("owner", room.botIds, "Topic", "legacy-topic", { parentId: room.id });
+  const job = await createSchedule(topic.id, "legacy-daily", "Daily topic", "Check the topic");
+  alpha.transport.capabilities = alpha.transport.capabilities.filter(value => value !== GROUP_SCHEDULES_CAPABILITY);
+  const disconnected = new Error("gateway_disconnected");
+  const request = vi.spyOn(alpha.transport, "request").mockRejectedValueOnce(disconnected);
+  try {
+    await expect(alpha.runCron!(job)).rejects.toBe(disconnected);
+  } finally { request.mockRestore(); }
+  await hub.store.updateConversation("owner", room.id, { archived: true });
+  await scheduler.runJobNow(job.id);
+  expect(await store.get(job.id)).toMatchObject({ enabled: false, lastError: expect.stringContaining("conversation_archived") });
+  expect(calls.get("alpha") ?? []).toHaveLength(0);
+  expect((await hub.store.snapshot("owner", topic.id)).messages).toHaveLength(0);
+}, 30_000);
 
 it("Stop on the whole group cancels a firing's turn like any room turn, and the firing never runs again", async () => {
   const room = await hub.store.createConversation("owner", ["alpha", "beta"], "Night room", "night-room", { type: "group" });

@@ -94,6 +94,7 @@ type Props = {
   active: boolean;
   close: () => void;
   sidebarToggle?: React.ReactNode;
+  scheduleEntry?: (host: TaskHost, openConversation: (id: string) => void) => React.ReactNode;
   open: (host: string, id: string, messageId?: string) => void;
 };
 function stamp(at: number) {
@@ -314,6 +315,7 @@ export function TaskPanel({
   close,
   open,
   sidebarToggle,
+  scheduleEntry,
   focus,
   openTask,
   delegate,
@@ -419,6 +421,7 @@ export function TaskPanel({
           updateDraft={drafts.updateDraft}
           active={active}
           hostPicker={hostPicker}
+          scheduleEntry={scheduleEntry}
           host={{ id, name: host.name, connection: host.connection }}
           others={others}
           focus={target}
@@ -461,6 +464,7 @@ function Board({
   open,
   active,
   hostPicker,
+  scheduleEntry,
 }: {
   host: TaskHost;
   others: TaskHost[];
@@ -472,6 +476,7 @@ function Board({
   open: (id: string, messageId?: string) => void;
   active: boolean;
   hostPicker: (backToTasks?: () => void) => React.ReactNode;
+  scheduleEntry: Props["scheduleEntry"];
   draft: Draft;
   volatile: boolean;
   updateDraft: (change: (current: Draft) => Draft) => void;
@@ -1588,6 +1593,7 @@ function Board({
                 </button>
               </form>
             )}
+            {active && data && !newTask && scheduleEntry?.(host, open)}
             {emptyList && !quick && !viewing && (
               <button type="button" className="tt-link tt-import" onClick={() => setSettings(true)}>
                 从飞书或微信收件

@@ -51,6 +51,8 @@ export const CronJobRecordSchema = z.object({
   maxFailures: z.number().int().min(1).max(100).default(3),
   createdAt: IsoTimestampSchema,
   updatedAt: IsoTimestampSchema,
+  /** Configuration revision for timers. Run bookkeeping only advances updatedAt. */
+  scheduleUpdatedAt: IsoTimestampSchema.optional(),
   lastRunAt: IsoTimestampSchema.optional(),
   lastSuccessAt: IsoTimestampSchema.optional(),
   lastError: z.string().max(2000).optional(),

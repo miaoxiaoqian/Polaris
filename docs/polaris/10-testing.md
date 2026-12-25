@@ -24,6 +24,29 @@ node task-plugin/start.mjs --smoke
 - [手机命令](../../task-plugin/tests/mobile-actions.test.mjs)覆盖自然说法、跨日延迟、早到和迟到的编号、含多个日期或多个编号的指令。[私聊回信](../../task-plugin/tests/mobile-chat.test.mjs)检查回信丢失后不能再用旧编号。
 - [字段冲突](../../client/tests/task-edit-conflict.test.tsx)先在另一端修改备注和分类，再在本端清除分类或填写新分类。分别选择保留本地或另一端的备注。四种组合都应保留新分类和本地期限。
 
+## 定时任务
+
+在仓库根目录完成构建。先运行只读预览。随后在临时主机和浏览器测试夹具上验证。Playwright 需可用的 Chromium。
+
+```bash
+node bin/polaris.mjs schedules preview --from docs/polaris/examples/daily-schedule.json
+node_modules/.bin/vitest run --maxWorkers=2 --testTimeout=15000 \
+  tests/cron*.test.ts tests/core-cron.test.ts \
+  tests/gateway-group-schedules.test.ts tests/gateway-schedules.test.ts tests/gateway-service.test.ts \
+  tests/group-schedule-registrations.test.ts tests/shared-cron-commands.test.ts \
+  tests/client-schedule*.test.ts tests/shared-tool-executor.test.ts tests/bot-dashboard.test.ts \
+  tests/host-cli-schedules.test.ts tests/host-cli-agent-bus.test.ts tests/host-cli-entry.test.ts
+npm --prefix client run test:e2e -- schedule-form.spec.ts schedule-picker.spec.ts schedules.spec.ts creation.spec.ts layout-density.spec.ts iphone-duo.spec.ts
+QA_TWO=1 node task-plugin/tests/ui.mjs
+node task-plugin/tests/phone.mjs
+```
+
+- 预览结果的本地时间为 07:30，时区为 `Asia/Shanghai`。更换设备时区后应指向同一时刻。没有写入主机身份、对话和任务。
+- 双主机切换后从「任务」进入定时任务，确认使用清单所在主机。手机上收起窗口后仍能看到原搜索词和未提交的待办。窄屏下检查软键盘遮挡和横竖屏切换。
+- 群聊任务勾选确认后粘贴新内容，立刻提交时应没有请求发出。重新确认后只提交一次。点删除但未确认时，从另一台设备更新任务，刷新后检查旧确认已收起。
+- 在测试主机按 CLI、手机、桌面的顺序读写同一条记录。核对重放同一请求、复用编号更换内容、跨端版本冲突、归档或失去权限、改期前已排队的回调和预算不足。
+- [每日简报示例](11-user-guide.md#每日训练和采购清单)中的食材差额另行手算核对。测试使用模拟模型，无法证明真实模型一定能读取个人计划或正确整理库存。
+
 ## 本机更新与回退
 
 先用[桌面更新测试](../../tests/desktop-update.test.ts)核对主机空闲等待、身份保留和失败恢复。用[主机终端测试](../../tests/host-terminal.test.ts)独立确认设备撤权后的输出拦截和关闭记录。两组都使用临时环境。

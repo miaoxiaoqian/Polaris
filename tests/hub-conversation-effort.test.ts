@@ -8,7 +8,7 @@ import { HubServer } from "../src/hub/server.js";
 import { deviceProof, hashSecret } from "../src/hub/auth.js";
 import { attachGateway } from "../src/gateway/service.js";
 import { createCoreServiceRuntime } from "../src/core/runtime.js";
-import { resolveEngineOverride } from "../src/state/instance-config.js";
+import { resolveEngineOverride, updateInstanceConfig } from "../src/state/instance-config.js";
 import { nodeFrameReader } from "../src/client-protocol/fragments-node.js";
 import { CONVERSATION_SYNC_CAPABILITY } from "../src/client-protocol/snapshot.js";
 import { CONVERSATION_EFFORT_CAPABILITY } from "../src/client-protocol/effort.js";
@@ -1345,7 +1345,17 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
 
     // --- Part 2: Pending reconciliation marker survives a transient SQLite failure and succeeds on retry ---
     expect((await api(`/api/conversations/${convA.id}/model`, "PUT", { botId: "bot_r7", model: "gpt-6-luna", scope: "conversation" })).status).toBe(200);
-    await hub.store.botStatus("bot_r7", { engine: "codex", model: "gpt-6-astra", effort: "medium" });
+    // The worker committed Astra in this scenario. Changing only the Hub's
+    // cached status lets a post-RPC refresh revert it to Part 1's Sol.
+    await updateInstanceConfig(botDir, config => { config.model = "gpt-6-astra"; config.effort = "medium"; });
+    await gw.transport.refreshStatus();
+    await vi.waitFor(async () => {
+      expect((await hub.store.bots("owner")).find(b => b.id === "bot_r7")?.model).toBe("gpt-6-astra");
+    });
+    // A background reconciliation can observe the marker as soon as it is
+    // inserted, so the transient fault must already be installed.
+    const transientFailure = vi.fn(async () => { throw new Error("transient_sqlite_io"); });
+    hub.store.updateBotAndClearConversationOverrides = transientFailure;
     const markerKey = "pending-global-clear:bot_r7:model";
     await hub.store.db.serial(() => hub.store.db.run(
       "INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -1353,15 +1363,18 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     ));
 
     // Inject transient SQLite error on first reconciliation attempt -> marker MUST be preserved!
-    hub.store.updateBotAndClearConversationOverrides = async () => { throw new Error("transient_sqlite_io"); };
     await (hub as any).reconcilePendingGlobalOverrides("bot_r7");
+    expect(transientFailure).toHaveBeenCalled();
     const keptMarker = await hub.store.db.serial(() => hub.store.db.get<{ value: string }>("SELECT value FROM meta WHERE key=?", [markerKey]));
     expect(keptMarker).toBeTruthy();
     expect((await hub.store.conversation("owner", convA.id)).modelOverrides).toEqual({ bot_r7: "gpt-6-luna" });
 
+    // A real worker can republish its persisted settings between retries.
+    await gw.transport.refreshStatus();
+    await gw.transport.request("conversation", { conversationId: convA.id });
     // Clear fault and retry reconciliation -> Luna override cleared and marker retired!
     hub.store.updateBotAndClearConversationOverrides = origUpdateClear;
-    await (hub as any).reconcilePendingGlobalOverrides("bot_r7");
+    await (hub as any).reconcilePendingGlobalOverrides("bot_r7", { probeIfUnchanged: true });
     const retiredMarker = await hub.store.db.serial(() => hub.store.db.get<{ value: string }>("SELECT value FROM meta WHERE key=?", [markerKey]));
     expect(retiredMarker).toBeUndefined();
     expect((await hub.store.conversation("owner", convA.id)).modelOverrides).toBeUndefined();

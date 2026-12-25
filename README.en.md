@@ -51,7 +51,16 @@ Right-click or long-press a completed text message and choose **加入待办** t
 
 ## Get a daily workout and shopping list
 
-Choose **New → New scheduled task** on desktop or **Me → Scheduled tasks** on your phone. Pick a Bot that can read your plan and set a daily start time. For example, at 7:30 AM it can start compiling your workout, groceries to buy and stock to check. The result goes to a Polaris conversation. Keep the host and Bot online.
+In the current source build, open **Task → Scheduled tasks → New scheduled task**. Choose a Bot and select **Use workout and grocery example**. Paste your plan at the end or put `每日计划.md` in the Bot’s workspace.
+
+For a daily 7:30 AM start, set the time and time zone. Check the next run and the Polaris conversation that will receive the result, then select **Create scheduled task**. Keep the host and Bot online.
+
+<details>
+<summary>Watch the 13-second setup demo</summary>
+
+[![From the task list, fill in the workout and grocery example, set 7:30 AM and check the next run and dedicated chat. The demo stops before saving.](assets/product/polaris-tasks/daily-schedule.gif)](assets/product/polaris-tasks/daily-schedule.gif?raw=1)
+
+</details>
 
 [Setup screenshot, sample plan and instructions in Chinese](docs/polaris/11-user-guide.md#每日训练和采购清单)
 

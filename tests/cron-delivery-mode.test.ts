@@ -300,7 +300,12 @@ describe("Scheduled task deliveryMode clarity (#114)", () => {
 
       expect(bridge.handleAuthorizedMessage).not.toHaveBeenCalled();
       expect(onJobFailure).not.toHaveBeenCalled();
-      expect(await store.get(job.id)).toMatchObject({ enabled: true, failureCount: 0 });
+      const saved = await store.get(job.id);
+      expect(saved?.lastSuccessAt).toBeUndefined();
+      expect(saved).toMatchObject({
+        enabled: true, failureCount: 0, lastError: expect.stringMatching(/budget exhausted/i),
+        runHistory: [{ success: false, error: saved?.lastError, ranAt: saved?.lastRunAt }],
+      });
 
       const raw = await readFile(resolveTimelineLogPath(stateDir), "utf8");
       const events = raw.trim().split("\n").filter(Boolean).map(line => JSON.parse(line));

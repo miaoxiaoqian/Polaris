@@ -48,7 +48,7 @@ import { raceAbort } from "../runtime/abort-race.js";
 import { APP_USER_STOP_REASON } from "../runtime/turn-cancellation.js";
 import { buildCoreGroupTaskKey, type CoreGroupTaskTurn } from "../core/message-normalizer.js";
 
-const context = new AsyncLocalStorage<{ conversationId: string; messageId?: string; workbench?: WorkbenchContext; workbenchContextOmitted?: WorkbenchContextOmitted; queueSlot?: boolean; canvasConnected?: boolean; connectedPlugins?: PluginAgentTurnSummary[]; ticket?: Conversation["ticket"]; botSource?: Message["botSource"]; teamworkHandoff?: boolean; ticketNotice?: boolean; groupDiscussion?: GroupDiscussionDispatch; groupSession?: GroupLocalSessionDispatch; groupTaskBinding?: Conversation; admit?: () => void; turnConfigReady?: () => void; turnOutcome?: DeliveryTurnOutcome }>();
+const context = new AsyncLocalStorage<{ conversationId: string; scheduled?: boolean; messageId?: string; workbench?: WorkbenchContext; workbenchContextOmitted?: WorkbenchContextOmitted; queueSlot?: boolean; canvasConnected?: boolean; connectedPlugins?: PluginAgentTurnSummary[]; ticket?: Conversation["ticket"]; botSource?: Message["botSource"]; teamworkHandoff?: boolean; ticketNotice?: boolean; groupDiscussion?: GroupDiscussionDispatch; groupSession?: GroupLocalSessionDispatch; groupTaskBinding?: Conversation; admit?: () => void; turnConfigReady?: () => void; turnOutcome?: DeliveryTurnOutcome }>();
 const MAX_ACTIVE_GROUP_TASK_TURNS = 2;
 const inputSchema = z.object({ widget: z.unknown().optional(), text: z.string().optional(), markdown: z.string().optional(), card: z.unknown().optional(), post: z.unknown().optional(), image: z.unknown().optional(), file: z.unknown().optional(), audio: z.unknown().optional(), video: z.unknown().optional() });
 /** Upload failed before any publish request. Safe to repair with a new call ID. */
@@ -359,7 +359,10 @@ export class GatewayChannel implements CoreRuntimeChannelLike {
   }
   connect(): Promise<void> { this.disconnecting = false; return this.transport.connect(); }
   supportsScopedRunPresentation(): boolean { return !!this.transport.capabilities?.includes(RUN_CAPABILITY) && this.transport.capabilities.includes(RUN_SCOPES_CAPABILITY); }
-  inConversation<T>(conversationId: string, operation: () => T): T { return withChannelProfile("gateway", () => context.run({ conversationId }, operation)); }
+  inConversation<T>(conversationId: string, operation: () => T, scope?: "schedule"): T {
+    return withChannelProfile("gateway", () => context.run({ conversationId, scheduled: scope === "schedule" }, operation));
+  }
+  isScheduledRun(): boolean { return context.getStore()?.scheduled === true; }
   currentConversationId(): string | undefined { return context.getStore()?.conversationId; }
   currentMessageId(): string | undefined { return context.getStore()?.messageId; }
   currentTicket(): Conversation["ticket"] { return context.getStore()?.ticket; }

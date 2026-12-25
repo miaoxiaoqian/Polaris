@@ -5834,10 +5834,17 @@
     },
     {
       "path": "assets/product/polaris-tasks/daily-schedule.png",
-      "sha256": "eb17c5f6561eca4e4679ac13bc9b0155c7a2c27cd57e9dccddd058287d8f4de0",
+      "sha256": "42814e6033b4ae4ee4a45a97d5aad47126388b23f4096fd5d8df41d9390729aa",
       "reviewer": "codex",
       "method": "visual-review",
       "note": "Visual inspection, offline OCR and PNG metadata review."
+    },
+    {
+      "path": "assets/product/polaris-tasks/daily-schedule.gif",
+      "sha256": "6e69690fec5d2bd79aae155209480fecbdf186c283b354630ac1d1b1ea9ce960",
+      "reviewer": "codex",
+      "method": "visual-review",
+      "note": "Visual review of all 128 decoded frames, offline OCR and GIF metadata checks."
     }
   ]
 }

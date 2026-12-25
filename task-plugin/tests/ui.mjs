@@ -87,6 +87,20 @@ try {
   if (second) {
     const hosts = panel.getByLabel("任务主机");
     assert.equal(await hosts.locator("option").count(), 2);
+    const inspectSchedules = async (hasBot) => {
+      const selected = await hosts.inputValue();
+      const label = await hosts.locator("option:checked").textContent();
+      const entry = panel.getByRole("button", { name: "定时任务", exact: true });
+      await entry.click();
+      const dialog = page.locator("dialog.scheduled-tasks[open]");
+      await dialog.locator(".runtime-host-label").filter({ hasText: label }).waitFor();
+      if (hasBot) await dialog.locator(".schedule-bot-selected").getByText("自动调度").waitFor();
+      else await dialog.getByRole("button", { name: "新建 Bot", exact: true }).waitFor();
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
+      assert.equal(await hosts.inputValue(), selected);
+      assert.ok(await entry.evaluate((node) => document.activeElement === node));
+    };
     await panel.getByText("还没有待办", { exact: true }).waitFor();
     await hosts.selectOption({ label: "Polaris Lab" });
     const initial = await hosts.inputValue();
@@ -95,6 +109,7 @@ try {
     );
     await hosts.selectOption(other);
     await panel.getByText("还没有待办", { exact: true }).waitFor();
+    await inspectSchedules(false);
     await button("新建任务").click();
     const editor = panel.getByLabel("任务内容");
     await editor.fill("备用主机专用任务");
@@ -105,6 +120,8 @@ try {
     assert.equal(await editor.inputValue(), '');
     await editor.fill('本机暂存');
     await editor.press('Escape');
+    await inspectSchedules(true);
+    console.log("PASS: schedules use the selected task host and return to the same draft");
     await hosts.selectOption(other);
     assert.equal(await editor.count(),1,'switching back restores the open draft');
     assert.equal(await editor.inputValue(),'备用主机专用任务');

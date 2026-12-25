@@ -16,6 +16,7 @@ import { SessionManager } from "../src/runtime/session-manager.js";
 import { SessionStore } from "../src/state/session-store.js";
 import type { CodexAdapter } from "../src/codex/adapter.js";
 import { scheduledTasksSchema, scheduleSettingsSchema } from "../src/client-protocol/schedules.js";
+import { runScheduleCommand } from "../src/host-cli/schedules.js";
 async function token(hub: HubServer, id: string, userId = "owner") {
   const keys = generateKeyPairSync("ed25519"), nonce = randomBytes(32).toString("base64url");
   const pair = await hub.auth.pair({ deviceId: id, name: id, platform: "web", publicKey: keys.publicKey.export({ type: "spki", format: "der" }).toString("base64") }, id);
@@ -85,11 +86,17 @@ it("App schedule HTTP operations are authorized, durable, replay-safe and fire t
     expect((await post({...create,requestId:"bad_tz",settings:{...settings,timezone:"invalid/zone"}})).status).toBe(409);
     expect((await post({...create,requestId:"bad_cron",settings:{...settings,timing:{kind:"cron",expression:"* * * * * *"}}})).status).toBe(409);
     expect((await post(create)).status).toBe(200); expect((await post(create)).status).toBe(200);
+    const changed = await post({ ...create, settings: { ...settings, prompt: "Another daily plan" } });
+    expect(changed.status).toBe(409);
+    expect(await changed.json()).toMatchObject({ error: "operation_uncertain" });
+    expect((await post(create)).status).toBe(200);
     expect(await store.list()).toHaveLength(1);
     let job=(await store.list())[0]!;
     expect(job).toMatchObject({conversationKey:`lark:${conversation.id}`,larkChatId:conversation.id,timezone:"Asia/Shanghai",deliveryMode:"agent",sessionMode:"new_per_run"});
     expect((await (await get(phone)).json()).jobs).toHaveLength(1);
     const stale=job.updatedAt;
+    expect((await post({ action: "remove", id: job.id, expectedUpdatedAt: stale, requestId: create.requestId, conversationId: conversation.id })).status).toBe(409);
+    expect((await store.get(job.id))?.prompt).toBe(settings.prompt);
     expect((await post({action:"update",id:job.id,expectedUpdatedAt:stale,requestId:"edit_daily",conversationId:conversation.id,settings:{...settings,title:"Updated"}},phone)).status).toBe(200);
     expect((await post({action:"enabled",id:job.id,expectedUpdatedAt:stale,requestId:"stale_pause",conversationId:conversation.id,enabled:false})).status).toBe(409);
     job=(await store.get(job.id))!;
@@ -107,6 +114,35 @@ it("App schedule HTTP operations are authorized, durable, replay-safe and fire t
     job=(await store.get(job.id))!;
     expect((await post({action:"remove",id:job.id,expectedUpdatedAt:job.updatedAt,requestId:"remove_daily",conversationId:conversation.id})).status).toBe(200);
     expect(await store.get(job.id)).toBeNull();expect(await hub.store.conversations("owner")).toHaveLength(2);
+    // The same owner API is used by the headless client and both paired devices.
+    const cli = {
+      async request(route: string, method = "GET", body?: unknown) {
+        const response = await fetch(hub.url + route, {
+          method, headers: { Authorization: `Bearer ${owner}`, "Content-Type": "application/json" },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        });
+        expect(response.ok).toBe(true);
+        return response.json();
+      },
+    };
+    const from = path.join(root, "brief.json"), bot = "alpha";
+    await writeFile(from, JSON.stringify({ ...settings, title: "CLI brief", timing: { kind: "once", at: "2099-01-01T07:30" } }));
+    const target = { bot, conversation: conversation.id };
+    const receipt = vi.fn();
+    await runScheduleCommand(cli, "create", undefined, { ...target, from }, receipt);
+    const read = async (session: string) => scheduledTasksSchema.parse(await (await get(session)).json()).jobs.find(j => j.title === "CLI brief");
+    const created = (await read(phone))!;
+    expect(created).toMatchObject({ conversationId: conversation.id, enabled: true, timing: { at: "2098-12-31T23:30:00.000Z" } });
+    expect(await read(owner)).toEqual(created);
+    await runScheduleCommand(cli, "pause", created.id, { ...target, revision: created.updatedAt }, receipt);
+    const stopped = (await read(phone))!;
+    expect(stopped.enabled).toBe(false);
+    expect((await post({ action: "remove", id: stopped.id, conversationId: conversation.id,
+      expectedUpdatedAt: stopped.updatedAt, requestId: "remove_from_phone" }, phone)).status).toBe(200);
+    const listed = await runScheduleCommand(cli, "list", undefined, { bot }, receipt);
+    expect(listed).toMatchObject({ jobs: [{ title: "One time" }] });
+    expect(receipt).toHaveBeenCalledTimes(2);
+    expect(seen).toHaveLength(1);
     await channel.disconnect();expect((await get()).status).toBe(503);
   } finally {await scheduler.stop();await channel.disconnect();await hub.close();await rm(root,{recursive:true,force:true});}
 },25000);

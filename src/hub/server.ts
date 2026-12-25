@@ -130,7 +130,7 @@ import { readBotCapabilities } from "../runtime/bot-capabilities.js";
 import { botCapabilitiesSchema } from "../client-protocol/capabilities.js";
 import { readBotDashboard } from "../runtime/bot-dashboard.js";
 import { botDashboardSchema } from "../client-protocol/dashboard.js";
-import { scheduleMutationSchema, scheduleResultSchema, scheduledTasksSchema } from "../client-protocol/schedules.js";
+import { scheduleDestination, scheduleMutationSchema, scheduleResultSchema, scheduledTasksSchema } from "../client-protocol/schedules.js";
 import { diagnosticQuerySchema, diagnosticPageSchema } from "../client-protocol/diagnostics.js";
 import { readHubDiagnostics } from "./diagnostics.js";
 import { FRAGMENT_CAPABILITY } from "../client-protocol/fragments.js";
@@ -4632,7 +4632,11 @@ export class HubServer {
           const conversation = conversations.find(c => c.id === input.mutation.conversationId && c.botIds.includes(botId));
           if (!conversation) throw new HubError("conversation_forbidden", 403);
           const disabling = input.mutation.action === "remove" || input.mutation.action === "enabled" && !input.mutation.enabled;
-          if (!disabling && (conversation.archived || conversations.some(c => c.id === conversation.parentId && c.archived))) throw new HubError("conversation_archived", 409);
+          if (!disabling) {
+            const parent = conversations.find(c => c.id === conversation.parentId);
+            if (conversation.parentId && !parent?.botIds.includes(botId)) throw new HubError("conversation_forbidden", 403);
+            if (!scheduleDestination(conversation, parent, botId).available) throw new HubError("conversation_archived", 409);
+          }
           await validate();
           const result = scheduleResultSchema.parse(await this.callBot(botId, "schedules.mutate", { ...input, userId }));
           if (!result.ok) throw new HubError(result.error, 409);

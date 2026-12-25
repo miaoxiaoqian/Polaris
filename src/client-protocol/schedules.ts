@@ -1,5 +1,14 @@
 import { z } from "zod";
-import { idSchema } from "./index.js";
+import { idSchema, type Conversation } from "./index.js";
+
+/** A topic inherits its parent room's visibility and availability. */
+export function scheduleDestination(chat: Conversation, parent: Conversation | undefined, botId: string) {
+  return {
+    group: chat.type === "group" || parent?.type === "group",
+    available: chat.botIds.includes(botId) && !chat.archived &&
+      (!chat.parentId || parent?.id === chat.parentId && !parent.archived && parent.botIds.includes(botId)),
+  };
+}
 
 export const scheduleTimingSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("cron"), expression: z.string().trim().min(1).max(120) }).strict(),

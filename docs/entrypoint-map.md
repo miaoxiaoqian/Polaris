@@ -3918,7 +3918,10 @@ retired; see [scope and regression mapping](adapter-retirement-2026-10-21.md).
   ten-second Bot RPC. Model and effort entry points use the same discovered
   effort restrictions, including cold-cache writes and models without effort.
   Regressions: `model-settings`, `model-discovery-settings`, `host-cli-model`, `effort-settings`,
-  `hub-bot-manager`; browser `model-settings`, `effort`, `settings-lifecycle`.
+  `hub-bot-manager`, `hub-conversation-effort` and `settings-commit-abort`.
+  For recovery after a committed model change, persist the fixture's Gateway
+  config before publishing status. A normal status refresh rereads that file.
+  Browser coverage includes `model-settings`, `effort` and `settings-lifecycle`.
   [Behavior and verification](client/model-settings-2026-10-16.md).
   [Desktop composer shortcuts](client/desktop-composer-model-controls-2026-10-22.md)
   now use anchored one-click menus in `ComposerModelControls.tsx`, with the same
@@ -4824,18 +4827,32 @@ host/CLI network suites. [Behavior and acceptance boundaries](client/local-conne
 
 ## App scheduled task management
 
-- `client/src/ScheduledTasks.tsx`: + menu creation and per-Bot task management;
-  desktop Workspace / phone Me entry, presets, timezone and context controls.
+- `client/src/TaskScheduleEntry.tsx` opens the existing owner dialog from
+  the task list on its selected host. The list keeps its filters and quick
+  entry. Verify with `task-plugin/tests/ui.mjs` in two-host mode and
+  `task-plugin/tests/phone.mjs` on a narrow screen.
+- `client/src/ScheduledTasks.tsx`, `ScheduleForm.tsx` and `schedule-draft.ts`
+  handle the + menu, Workspace / Me entry, per-Bot management, examples,
+  destination visibility, pending requests and concurrent edits.
   `scheduled-tasks.css` groups task identity/status, planned run time, result
   conversation and actions into responsive cards, with sectioned creation forms.
   `schedule-cadence.ts` describes exact common cron schedules; unusual expressions
   remain custom rather than claiming a misleading fixed interval.
 - `src/client-protocol/schedules.ts`, Hub `/api/bots/:id/schedules`,
   `src/gateway/schedules.ts`: owner/conversation-scoped calls into the worker's
-  existing CronStore/CronScheduler. Stable receipts and atomic revision checks
-  protect retry and concurrent edits; historical `lark:gw_` keys are retained.
-- Regressions: `gateway-schedules`, `cron-store`, `cron-scheduler`, browser
-  `schedules` and `creation`. See [behavior and native acceptance](client/schedules-2026-10-12.md).
+  existing CronStore/CronScheduler. A stored digest binds the receipt to the
+  parsed mutation. Revision checks protect concurrent edits. Historical
+  `lark:gw_` keys are retained.
+- `src/host-cli/schedules.ts` uses the same routes for list, create, update,
+  pause, resume and remove. Offline preview and App drafts use
+  `src/runtime/cron-timing.ts`. See [CLI examples](polaris/11-user-guide.md#用命令行管理定时任务).
+- `src/state/cron-store.ts` and `src/runtime/cron-scheduler.ts` distinguish
+  scheduling changes from run metadata. `src/gateway/group-schedules.ts`
+  rechecks the conversation and its parent before private delivery.
+- Regressions include `host-cli-schedules`, `client-schedule-draft`,
+  `gateway-schedules`, `gateway-group-schedules`, `cron-store`, `cron-concurrency`,
+  `cron-scheduler`, browser `schedule-form`, `schedules` and `creation`.
+  See [behavior and native acceptance](client/schedules-2026-10-12.md).
 - `ScheduledTasks.tsx` keeps Bot selection in the same dialog, with bounded
   searchable rows, draft/focus preservation and a Bot-bound save receipt.
   Browser `schedule-picker` and `schedules` cover selection, native-back routing,

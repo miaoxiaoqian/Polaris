@@ -294,6 +294,34 @@ describe("CronScheduler", () => {
     });
   });
 
+  it.each([false, true])("records budget blocks without replacing success or changing failure counts (once=%s)", async runOnce => {
+    const onJobFailure = vi.fn();
+    await withDeps(async ({ store, scheduler, executor }) => {
+      const job = await store.add({
+        chatId: 1, userId: 1, cronExpr: "0 9 * * *", prompt: "brief", deliveryMode: "agent",
+        maxFailures: 2, runOnce, ...(runOnce && { targetAt: "2030-01-01T09:00:00.000Z" }),
+      });
+      const lastSuccessAt = "2026-01-01T09:00:00.000Z";
+      await store.recordRun(job.id, { success: true, ranAt: lastSuccessAt });
+      await store.recordRun(job.id, { success: false, ranAt: "2026-01-02T09:00:00.000Z", error: "prior" });
+      executor.mockResolvedValueOnce({ outcome: "budget_exhausted" });
+      await scheduler.runJobNow(job.id);
+      const saved = await store.get(job.id);
+      expect(saved).toMatchObject({ enabled: !runOnce, failureCount: 1, lastSuccessAt, lastError: "预算已用尽，本次未执行。" });
+      expect(saved?.runHistory.at(-1)).toEqual({ ranAt: saved?.lastRunAt, success: false, error: saved?.lastError });
+      expect(saved?.runOnceExecution).toBeUndefined();
+      expect(onJobFailure).not.toHaveBeenCalled();
+      await scheduler.runJobNow(job.id);
+      expect(executor).toHaveBeenCalledTimes(runOnce ? 1 : 2);
+      if (!runOnce) {
+        const recovered = await store.get(job.id);
+        expect(recovered?.lastError).toBeUndefined();
+        expect(recovered?.failureCount).toBe(0);
+        expect(recovered?.lastSuccessAt).toBe(recovered?.lastRunAt);
+      }
+    }, { onJobFailure });
+  });
+
   it("disables recurring jobs after maxFailures consecutive failures", async () => {
     await withDeps(async ({ stateDir, store, scheduler, executor }) => {
       executor.mockRejectedValue(new Error("boom"));

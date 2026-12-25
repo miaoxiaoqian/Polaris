@@ -43,6 +43,27 @@ it.each([
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+it("uses the task's local day after queue admission without changing the user's prompt", async () => {
+  const stateDir = await mkdtemp(path.join(os.tmpdir(), "scheduled-calendar-"));
+  try {
+    await writeFile(path.join(stateDir, "config.json"), JSON.stringify({ engine: "codex", timezone: "UTC" }));
+    const run = vi.fn(async () => ({ text: "done" }));
+    const executor = buildCoreCronExecutor({ stateDir, runtime: createCoreServiceRuntime(),
+      bridge: { handleAuthorizedMessage: run },
+      channel: { profile: "gateway", send: vi.fn(async () => ({ messageId: "reply" })), stream: vi.fn(), downloadResource: vi.fn() } });
+    const job = await new CronStore(stateDir).add({ channel: "lark", chatId: 1, userId: 2,
+      larkChatId: "gw_calendar", timezone: "Asia/Shanghai", cronExpr: "30 0 * * *", prompt: "Today", deliveryMode: "agent" });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2035-01-05T15:59:00Z"));
+    await withChannelProfile("gateway", () => executor(job, undefined, {
+      deferTimeoutUntilStarted: () => async () => { vi.setSystemTime(new Date("2035-01-05T16:30:00Z")); },
+    }));
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({
+      text: "Today", turnInstructions: expect.stringContaining("Saturday, 2035-01-06 00:30 (Asia/Shanghai)"),
+    }));
+  } finally { vi.useRealTimers(); await rm(stateDir, { recursive: true, force: true }); }
+});
+
 it("reports scheduled execution start only after the real conversation queue admits it", async () => {
   const stateDir = await mkdtemp(path.join(os.tmpdir(), "cron-queue-admission-"));
   const runtime = createCoreServiceRuntime();

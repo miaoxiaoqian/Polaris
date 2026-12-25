@@ -81,6 +81,8 @@ export interface CronRunResult {
   error?: string;
   ranAt: string;
   claimId?: string;
+  /** No Bot turn ran. Keep the existing consecutive failure count. */
+  blocked?: "budget_exhausted";
   /** Terminal preparation failure before the executor requested admission. */
   failedBeforeAdmission?: boolean;
 }
@@ -236,6 +238,7 @@ export class CronStore {
       if (!existing.enabled && nextEnabled) {
         this.assertEnabledJobLimit(state.jobs, existing.chatId, true, existing.id, existing.messageThreadId);
       }
+      const updatedAt = new Date(Math.max(Date.now(), Date.parse(existing.updatedAt) + 1)).toISOString();
       const merged: CronJobRecord = {
         ...existing,
         runOnceExecution: rearmed ? undefined : existing.runOnceExecution,
@@ -277,7 +280,8 @@ export class CronStore {
         silent: patch.silent ?? existing.silent,
         timeoutMins: patch.timeoutMins ?? existing.timeoutMins,
         maxFailures: patch.maxFailures ?? existing.maxFailures,
-        updatedAt: new Date(Math.max(Date.now(), Date.parse(existing.updatedAt) + 1)).toISOString(),
+        updatedAt,
+        scheduleUpdatedAt: updatedAt,
       };
       const validated = CronJobRecordSchema.parse(merged);
       state.jobs = [...state.jobs];
@@ -298,11 +302,13 @@ export class CronStore {
       if (!existing.enabled) {
         this.assertEnabledJobLimit(state.jobs, existing.chatId, true, existing.id, existing.messageThreadId);
       }
+      const updatedAt = new Date(Math.max(Date.now(), Date.parse(existing.updatedAt) + 1)).toISOString();
       const updated = CronJobRecordSchema.parse({
         ...existing,
         enabled: !existing.enabled,
         runOnceExecution: !existing.enabled ? undefined : existing.runOnceExecution,
-        updatedAt: new Date(Math.max(Date.now(), Date.parse(existing.updatedAt) + 1)).toISOString(),
+        updatedAt,
+        scheduleUpdatedAt: updatedAt,
       });
       state.jobs = [...state.jobs];
       state.jobs[index] = updated;
@@ -335,7 +341,7 @@ export class CronStore {
         lastRunAt: result.ranAt,
         lastSuccessAt: result.success ? result.ranAt : existing.lastSuccessAt,
         lastError: result.success ? undefined : result.error ?? "unknown error",
-        failureCount: currentRun ? result.success ? 0 : (existing.failureCount ?? 0) + 1 : existing.failureCount,
+        failureCount: !currentRun || result.blocked ? existing.failureCount : result.success ? 0 : existing.failureCount + 1,
         runHistory: [...(existing.runHistory ?? []), historyEntry].slice(-10),
         updatedAt: new Date(Math.max(Date.now(), Date.parse(existing.updatedAt) + 1)).toISOString(),
       };

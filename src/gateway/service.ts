@@ -40,7 +40,7 @@ import { ReceiptDeferredError } from "./receipts.js";
 import { GatewayTransport, type GatewayTransportOptions } from "./transport.js";
 import { buildCoreCronExecutor } from "../core/cron.js";
 import { deliverCoreResponse } from "../core/delivery.js";
-import { withGroupScheduleRuns } from "./group-schedules.js";
+import { scheduleConversation, withGroupScheduleRuns } from "./group-schedules.js";
 import { createCoreRunCardController } from "../core/message-handler.js";
 import { requestCoreApproval } from "../core/card-actions.js";
 import { gatewayMediaRuntime } from "./media.js";
@@ -507,7 +507,10 @@ export async function attachGateway(options: GatewayServiceOptions): Promise<Gat
       // session or applies a pending native-session selection to the direct chat.
       return { boundConversationId: taskBinding.id, workspacePath: groupSession?.workspacePath ?? taskBinding.workspacePath };
     }
-    const conversation = conversationSchema.parse(await channel.transport.request("conversation", { conversationId: targetId }));
+    // A task may have waited in the conversation queue while the user archived it.
+    const conversation = channel.isScheduledRun()
+      ? await scheduleConversation(channel.transport, options.botId, targetId)
+      : conversationSchema.parse(await channel.transport.request("conversation", { conversationId: targetId }));
     if (channel.currentMessageId() && channel.shouldDeferNewInput?.()) throw new ReceiptDeferredError();
     await prepareGatewaySessionBinding(options.stateDir, conversation);
     if (groupSession && targetId !== conversationId) return {
@@ -709,6 +712,17 @@ export async function attachGateway(options: GatewayServiceOptions): Promise<Gat
   });
   const executeCron = buildCoreCronExecutor({ channel, bridge, runtime, stateDir: options.stateDir, instanceName: options.botId, deliverResponse: deliverCoreResponse, createRunCard: createCoreRunCardController, requestApproval: requestCoreApproval });
   const executeGroupOrCron = withGroupScheduleRuns(channel.transport, () => runtime.cronRuntime?.store, executeCron);
-  channel.runCron = (job, signal, lifecycle) => channel.inConversation(job.larkChatId ?? "", () => executeGroupOrCron(job, signal, lifecycle));
+  channel.runCron = (job, signal, lifecycle) => channel.inConversation(job.larkChatId ?? "", async () => {
+    // Reminders skip prepareConversation and must never apply a pending session.
+    if (job.deliveryMode === "notify" && job.larkChatId) {
+      const start = lifecycle?.deferTimeoutUntilStarted();
+      signal?.throwIfAborted();
+      await start?.();
+      signal?.throwIfAborted();
+      await scheduleConversation(channel.transport, options.botId, job.larkChatId);
+      return executeCron(job, signal);
+    }
+    return executeGroupOrCron(job, signal, lifecycle);
+  }, "schedule");
   await channel.connect(); return channel;
 }

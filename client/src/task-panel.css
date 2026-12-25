@@ -204,6 +204,12 @@
 .tb-task .tt-rows { overflow:auto; overscroll-behavior:contain; padding:6px 8px 0; margin-inline:-8px; min-height:0; }
 .tb-task .tt-compose { flex:none; }
 .tb-task .tt-compose:not(:empty) { padding-bottom:6px; }
+.tb-task .tt-compose:has(> .tt-schedules) {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:8px;
+}
+.tb-task .tt-compose > :is(.tt-import,.tt-flash) { grid-column:1/-1; }
+.tb-task .tt-schedules { min-width:44px; min-height:44px; color:var(--muted); white-space:normal; }
+.tb-task .tt-schedules:hover { color:var(--text); }
 .tb-task .tt-line {
   position:relative; padding:0 9px; gap:12px;
   border-bottom:1px solid color-mix(in srgb,var(--border) 70%,transparent);
@@ -280,6 +286,9 @@
   box-sizing:content-box; padding:13px; border-radius:16px; color:var(--accent); background:var(--accent-soft);
 }
 .tb-task .tt-inbox[data-empty=true] .tt-compose { width:min(100%,520px); margin-inline:auto; }
+.tb-task .tt-inbox[data-empty=true] .tt-compose:has(> .tt-add):has(> .tt-schedules) {
+  grid-template-columns:auto auto; justify-content:center;
+}
 .tb-task .tt-inbox[data-empty=true] .tt-add {
   display:flex; width:fit-content; justify-content:center; gap:6px; margin:auto; min-height:44px; padding:10px 22px;
   font-weight:550; background:var(--primary-bg); color:var(--on-primary);
@@ -497,6 +506,7 @@
 .tb-task .tt-undo button:hover { color:inherit; background:var(--primary-hover); }
 .tb-task .tt-detected { font-size:12px; white-space:nowrap; }
 @container inbox (max-width: 480px) {
+  .tb-task .tt-quick + .tt-schedules span { display:none; }
   .tb-task .tt-quick:has(.tt-detected) { display:grid; grid-template-columns:minmax(0,1fr) auto; }
   .tb-task .tt-quick:has(.tt-detected)>svg { display:none; }
   .tb-task .tt-quick:has(.tt-detected) input { grid-column:1/-1; }

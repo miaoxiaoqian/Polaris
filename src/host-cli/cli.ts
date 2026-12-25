@@ -40,6 +40,7 @@ import { LocalHostClient, resetCliController } from "./client.js";
 import { withHostManagement } from "./management.js";
 import { runQueueCommand } from "./queue.js";
 import { runTasksCommand } from "./tasks.js";
+import { previewScheduleFile, runScheduleCommand, scheduleFlags } from "./schedules.js";
 import { runSuperAgentCommand, superAgentFlags } from "./superagent.js";
 import { runSteeringCommand, steeringReceiptHint, steeringCommandFailure, steeringCommandNotice } from "./steering.js";
 import { runSideCommand } from "./side.js";
@@ -230,6 +231,14 @@ export const HOST_CLI_HELP = `Polaris · 桌面与命令行共用同一台任务
                                         Claude 原生待处理消息：立即发送或原子撤回
     只补充指定当前任务；结果未确认时用原编号和原内容核对，不会排成下一轮。
     拒绝、未采纳或结果未确认时退出码为 1，原回执仍输出为 JSON；Bot 常规协作补充请用 messages send。
+  schedules preview --from PLAN.json           本地预览下次执行时间，不创建任务
+  schedules list [ID] --bot BOT               列出定时任务，指定 ID 查看完整内容
+  schedules create --bot BOT --conversation ID --from PLAN.json
+  schedules update ID --bot BOT --conversation ID --revision UPDATED_AT --from PLAN.json
+  schedules pause|resume|remove ID --bot BOT --conversation ID --revision UPDATED_AT
+    文件含 title、prompt、timezone、timing 和 sessionMode。修改请复制列表中的 updatedAt。
+    群聊创建、修改或启用须加 --confirm-group 对话ID。删除须加 --yes。
+    写入可加 --request-id UUID，核对结果时沿用同一编号和原参数。
   superagent inbox [--match 关键词] [--state all|today|overdue|todo|active|closed] [--source 来源] [--category 分类] [--page 1]
   superagent todo --text 内容 [--due YYYY-MM-DD] [--notes 备注] [--criteria 验收要求] [--category 分类] [--request-id UUID]
   superagent chat --conversation ID --message ID     将指定聊天消息加入清单
@@ -428,6 +437,7 @@ export async function runHostCli(argv: string[]): Promise<void> {
     member: { type: "string" }, history: { type: "string" }, "new-session": { type: "boolean" }, "needs-you": { type: "boolean" },
     criteria: { type: "string" }, notes: { type: "string" }, due: { type: "string" }, "expected-version": { type: "string" },
     source: { type: "string" }, category: { type: "string" }, page: { type: "string" },
+    "confirm-group": { type: "string" },
     "project-id": {type:"string"}, decompose: {type:"boolean"}, "independent-review": {type:"boolean"},
     state: { type: "string" }, scope: { type: "string" }, auto: { type: "boolean" }, "confirm-side-effect": { type: "boolean" },
   } });
@@ -441,7 +451,7 @@ export async function runHostCli(argv: string[]): Promise<void> {
   if (command === "network" && !v.help && !["local", "select-lan", "status", "inspect", "recover", "create", "offer", "routes", "propose", "admit", "join", "reinstate", "leave", "remove"].includes(sub ?? "")) throw new Error("未知 network 命令。请执行 tarobot network --help。");
   if (v.help || !command || command === "help") { console.log(HOST_CLI_HELP); return; }
   if (extra.length) throw new Error("多余的位置参数。请执行 tarobot --help。");
-  const commands = ["managed-relay", "history", "attachments", "screens", "cloudflare", "workbench", "init", "run", "start", "stop", "restart", "status", "logs", "doctor", "enroll", "name", "drain", "drain-cancel", "service", "bots", "queue", "side", "tasks", "superagent", "steer", "changes", "bus", "teamwork", "groups", "messages", "tickets", "widgets", "engines", "folders", "conversations", "devices", "pair", "network", "update", "backups", "backup", "restore", "directory", "integrations"];
+  const commands = ["schedules", "managed-relay", "history", "attachments", "screens", "cloudflare", "workbench", "init", "run", "start", "stop", "restart", "status", "logs", "doctor", "enroll", "name", "drain", "drain-cancel", "service", "bots", "queue", "side", "tasks", "superagent", "steer", "changes", "bus", "teamwork", "groups", "messages", "tickets", "widgets", "engines", "folders", "conversations", "devices", "pair", "network", "update", "backups", "backup", "restore", "directory", "integrations"];
   if (!commands.includes(command)) throw new Error(`未知命令：${command}。请执行 tarobot --help。`);
   const allowed: Record<string, string[]> = {
     "managed-relay": ["config", "apply", "verify-replacement", "watch", "stop-watch"],
@@ -461,6 +471,7 @@ export async function runHostCli(argv: string[]): Promise<void> {
     messages: sub === "mesh" ? ["enabled"] : ["ids", "before", "through", "yes", "to", "source-bot", "text-file", "file", "new-conversation", "message", "timeout", "out", "request-id", "from", "bot", "context-message", "cross-host", "delivery", "follow-up-to", "enabled", ...(sub === "send" ? ["host", "engine", "model"] : sub === "pair" ? ["host"] : [])],
     queue: ["bot", "message", "before", "last", "text", "text-file", "revision", "request-id"],
     tasks: ["bot", "task", "token", "yes", "request-id"],
+    schedules: scheduleFlags(sub),
     superagent: superAgentFlags(sub),
     attachments: ["conversation", "ids", "sort", "offset", "yes"],
     steer: ["bot", "target", "text", "request-id", "mode", "message"],
@@ -495,6 +506,7 @@ export async function runHostCli(argv: string[]): Promise<void> {
   }
   const positionalLimit: Record<string, number> = { superagent: 3, history: 3, screens: 3, cloudflare: 3, workbench: 3, engines: 2, backups: 2, integrations: 3, directory: 2, name: 2, bots: 3, queue: 3, tasks: 3, steer: 3, side: 3, changes: 3, bus: 3, teamwork: 3, groups: 3, messages: 3, tickets: 3, widgets: 3, folders: 3, conversations: 2, devices: 3, service: 2, network: 3, update: 3, backup: 2, restore: 2 };
   if (command === "conversations" && (sub === "pi-session" || sub === "pin")) positionalLimit.conversations = 3;
+  if (command === "schedules") positionalLimit.schedules = sub === "create" || sub === "preview" ? 2 : 3;
   if (command === "superagent" && ["inbox", "todo", "chat", "capture"].includes(sub ?? "")) positionalLimit.superagent = 2;
   if (command === "bus" && ["list", "create", "prepare"].includes(sub ?? "")) positionalLimit.bus = 2;
   if (command === "teamwork" && ["list", "create"].includes(sub ?? "")) positionalLimit.teamwork = 2;
@@ -548,6 +560,10 @@ export async function runHostCli(argv: string[]): Promise<void> {
   if (command === "workbench" && sub === "guide") {
     await output(await runWorkbenchCommand("", sub, argument, { from: v.from, requestId: v["request-id"], contextMessageId: v["context-message"], file: v.file })); return;
   }
+  if (command === "schedules") {
+    if (!scheduleFlags(sub).length) throw new Error("请执行 schedules --help 查看可用操作。");
+    if (sub === "preview") { await output(await previewScheduleFile(v.from)); return; }
+  }
   const abort = new AbortController();
   const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
   const handlers = new Map(signals.map(signal => [signal, () => {
@@ -562,6 +578,14 @@ export async function runHostCli(argv: string[]): Promise<void> {
   const inspection = ["stop", "status", "doctor", "logs"].includes(command) || command === "service" && ["status", "uninstall"].includes(sub ?? "");
   const directory = await resolveHostDirectory(v["state-dir"], { inspection });
   checkCancelled();
+  if (command === "schedules") {
+    const client = await LocalHostClient.connect(directory);
+    try {
+      await output(await runScheduleCommand(client, sub, argument, v, id =>
+        console.error(`定时任务请求编号 ${id}。结果未确认时先核对列表，重试请保留原参数和 --request-id ${id}。`)));
+    } finally { client.close(); }
+    return;
+  }
   if (command === "backups") {
     const client = await LocalHostClient.connect(directory);
     try { await output(await runBackupsCommand(client, sub, { days: v.days, revision: v.revision, requestId: v["request-id"] }, id => console.error(`备份设置操作编号：${id}。结果未确认时用 backups status --request-id 核对。`))); }

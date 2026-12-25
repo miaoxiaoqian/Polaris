@@ -12,12 +12,17 @@ Chromium. The examples use isolated hosts and fictional data.
 - [Rescheduling on a phone](reschedule.gif) runs for 9.09 seconds at
   585 × 885. Open Overdue, move a task to tomorrow and check the same task
   under All. Its note and category stay intact.
+- [Setting up a daily brief](daily-schedule.gif) runs for 12.74 seconds at
+  1110 × 988. Open Scheduled tasks from the list, insert the workout and
+  grocery example, set 07:30 and check the next run and destination.
 
-The recordings use [Polaris source 8e4dc96](https://github.com/miaoxiaoqian/Polaris/commit/8e4dc965d491b2c7460c0668fdd31d125eb8a01e).
-Pointer and tap indicators show the interactions. Neither sequence dispatched
-a task. The [daily schedule screenshot](daily-schedule.png) shows a separate
-example in the [setup guide](../../../docs/polaris/11-user-guide.md#每日训练和采购清单).
-The form was left unsaved and no model or external messenger ran.
+The first two recordings use [Polaris source 8e4dc96](https://github.com/miaoxiaoqian/Polaris/commit/8e4dc965d491b2c7460c0668fdd31d125eb8a01e).
+The third recording and [schedule screenshot](daily-schedule.png) show the
+[daily brief form](../../../client/src/ScheduleForm.tsx) in this revision.
+Pointer and tap indicators show the interactions. The form in the
+[setup guide](../../../docs/polaris/11-user-guide.md#每日训练和采购清单) was left
+unsaved. None of the recordings dispatched a task, invoked a model or
+contacted an external messenger.
 
 ## Static walkthrough
 

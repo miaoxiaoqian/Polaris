@@ -70,7 +70,7 @@ describe("Core cron executor", () => {
     }
   });
 
-  it("treats budget exhaustion as a clean block instead of a scheduler failure", async () => {
+  it("records a blocked attempt without a successful Bot turn or consecutive failure", async () => {
     const stateDir = await mkdtemp(path.join(os.tmpdir(), "cctb-lark-cron-budget-"));
     const store = new CronStore(stateDir);
     const channel = {
@@ -132,8 +132,10 @@ describe("Core cron executor", () => {
       expect(onJobFailure).not.toHaveBeenCalled();
       expect(reloaded?.enabled).toBe(true);
       expect(reloaded?.failureCount).toBe(0);
-      expect(reloaded?.lastError).toBeUndefined();
-      expect(reloaded?.lastSuccessAt).toBeDefined();
+      expect(reloaded?.lastError).toContain("Budget exhausted");
+      expect(reloaded?.lastRunAt).toBeDefined();
+      expect(reloaded?.lastSuccessAt).toBeUndefined();
+      expect(reloaded?.runHistory?.at(-1)).toMatchObject({ success: false, error: reloaded?.lastError });
     } finally {
       await removeTempRoot(stateDir);
     }

@@ -19,7 +19,9 @@
 | 审批、执行、结果和返工 | [引擎](../../src/hub/superagent/engine.ts) · [详情](../../client/src/PolarisTasks.tsx) | 风险策略、状态变化、投递回执与用户验收 |
 | 从会话回到任务 | [任务链接](../../client/src/TaskLinks.tsx) | 主机返回真实的会话与任务关联，避免按标题猜测 |
 | 项目记忆和跨机复核 | [上下文](../../client/src/PolarisContext.tsx) | 只插入用户选定的材料，复核摘要发送前再核对目标 |
-| 终端管理 | [命令入口](../../src/host-cli/superagent.ts) | 使用相同的已认证 HTTP 接口 |
+| 定时任务与每日简报 | [清单入口](../../client/src/TaskScheduleEntry.tsx) · [表单](../../client/src/ScheduleForm.tsx) · [计划时间](../../src/runtime/cron-timing.ts) | 沿用清单所在主机，核对执行者、时区和接收位置，保存前预览 |
+| 定时任务执行 | [写入与回执](../../src/gateway/schedules.ts) · [调度器](../../src/runtime/cron-scheduler.ts) · [执行上下文](../../src/core/cron.ts) | 校验并发修改，按任务时区选择执行时间，排队后重新检查目标 |
+| 终端管理 | [清单](../../src/host-cli/superagent.ts) · [定时任务](../../src/host-cli/schedules.ts) | 本地预览无需连接主机，实际操作使用相同的已认证 HTTP 接口 |
 
 写入请求先经过[主机路由](../../src/hub/server.ts)的身份检查。需要更改状态时，在写入队列内再次验证会话和所有权。界面不能替代主机权限判断。
 

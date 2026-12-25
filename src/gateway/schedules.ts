@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
-import { conversationSchema, idSchema, type Json } from "../client-protocol/index.js";
-import { scheduleMutationSchema, type ScheduledTask } from "../client-protocol/schedules.js";
+import { conversationSchema, idSchema } from "../client-protocol/index.js";
+import { scheduleMutationSchema, scheduleResultSchema, type ScheduledTask } from "../client-protocol/schedules.js";
 import { buildCronInput } from "../tools/cron-add-tool.js";
 import { LocaleSchema } from "../runtime/locale.js";
 import { buildCoreConversationKey, stableCoreNumericId } from "../core/message-normalizer.js";
@@ -34,7 +35,10 @@ export function gatewaySchedules(options: GatewayServiceOptions, channel: Gatewa
     const conversation = conversationSchema.parse(await channel.transport.request("conversation", { conversationId: mutation.conversationId }));
     if (!conversation.botIds.includes(options.botId)) throw new Error("bot_forbidden");
     const key = buildCoreConversationKey(conversation.id);
-    const receipt = await receipts.run(`schedule:${userId}:${mutation.requestId}`, async (): Promise<Json> => {
+    // Keep the original key for at-most-once execution. Reusing it for a
+    // different destination or edit must never replay a success to the Hub.
+    const requestDigest = createHash("sha256").update(JSON.stringify(mutation)).digest("hex");
+    const apply = async (): Promise<z.infer<typeof scheduleResultSchema>> => {
       let input;
       if (mutation.action === "create" || mutation.action === "update") {
         const s = mutation.settings;
@@ -68,7 +72,12 @@ export function gatewaySchedules(options: GatewayServiceOptions, channel: Gatewa
       await runtime.scheduler.refresh();
       // The Hub records an App-created group task by this ID (`group-schedules.ts`).
       return { ok: true, ...(created ? { id: created } : {}), ...(editedEnabled !== undefined ? { enabled: editedEnabled } : {}) };
-    });
-    return receipt.ok ? receipt.result! : { ok: false, error: "operation_uncertain" };
+    };
+    const receipt = await receipts.run(`schedule:${userId}:${mutation.requestId}`, async () => ({ ...await apply(), requestDigest }));
+    // Older receipts do not prove which parameters were accepted. The
+    // operator can check the list without replaying an ambiguous change.
+    const saved = z.object({ requestDigest: z.string() }).safeParse(receipt.result);
+    if (!receipt.ok || !saved.success || saved.data.requestDigest !== requestDigest) return { ok: false, error: "operation_uncertain" };
+    return scheduleResultSchema.parse(receipt.result);
   };
 }

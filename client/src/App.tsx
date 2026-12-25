@@ -54,6 +54,7 @@ import { TeamworkEntryBadge, TeamworkFlowGlyph } from "./teamwork/TeamworkEntryI
 import { useDesktopRail } from "./use-desktop-rail.js";
 import type { InboxGoal, TaskFocus } from "./PolarisTasks.js";
 import { TaskPanel } from "./TaskPanel.js";
+import { TaskScheduleEntry } from "./TaskScheduleEntry.js";
 import { SuperAgentWorkspace } from "./SuperAgentWorkspace.js";
 import { ticketVisible, useSuperAgentState, type SuperAgentHostSource } from "./superagent-store.js";
 import { ListChecks as TaskListIcon } from "lucide-react";
@@ -3465,6 +3466,14 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
     <TaskPanel focus={taskFocus} openTask={setTaskFocus} delegate={goal => { setInboxGoal(goal); openSuperAgent(); }} active={taskPageVisible} current={shell?.host.id ?? "local"} close={returnToChat}
       sidebarToggle={!phone && sidebarEffectivelyCollapsed ? sidebarToggleButton : undefined}
       hosts={taskHosts}
+      scheduleEntry={(host, openConversation) => {
+        // The task host picker is independent of the selected chat's host.
+        const current = host.id === (shell?.host.id ?? "local") && host.connection === connection;
+        const chats = current ? listedChats : forwardHosts?.find(h => h.id === host.id && h.connection === host.connection)?.conversations;
+        if (!chats) return null;
+        return <TaskScheduleEntry host={host} conversations={chats} initialBot={current ? activeBot?.id : undefined}
+          openConversation={openConversation} newBot={() => shell ? shell.mobileSelect(host.id, { kind: "bot" }) : setNewBot(true)}/>;
+      }}
       open={(host,id,messageId)=>{
         returnToChat();
         if(shell && shell.host.id!==host) shell.mobileSelect(host,{kind:"select",conversationId:id,...(messageId?{messageId}:{})});

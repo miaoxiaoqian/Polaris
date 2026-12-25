@@ -1,14 +1,54 @@
 import { GROUP_SCHEDULE_UNREGISTERED, GROUP_SCHEDULES_CAPABILITY, groupScheduleFireResultSchema } from "../client-protocol/group-schedules.js";
+import { conversationSchema } from "../client-protocol/index.js";
+import { sendCoreCronFailureNotification } from "../core/cron.js";
 import { CronAccessDeniedError } from "../runtime/cron-errors.js";
 import type { CronExecutionResult, CronExecutor } from "../runtime/cron-scheduler.js";
 import type { CronJobRecord } from "../state/cron-store-schema.js";
 import type { CronStore } from "../state/cron-store.js";
+import type { GatewayChannel } from "./channel.js";
 
 /** The room no longer accepts this schedule's input: it was archived, the Bot
  * or the schedule's registered creator left it, or it is not a group room.
  * The job is disabled like any schedule whose chat lost authorization. */
 const ROOM_UNAVAILABLE = new Set(["bot_forbidden", "bot_deleted", "conversation_archived", "conversation_forbidden",
   "conversation_not_found", "group_schedule_not_group"]);
+
+type ScheduleHub = { capabilities: readonly string[]; request(method: string, params: unknown): Promise<unknown> };
+
+/** Private runs (including reminders and older Hubs) do not go through
+ * groupSchedule.fire. Use the ordinary Bot-scoped read, not the App mutation
+ * route: an archived destination must still be readable for pause/removal. */
+export async function scheduleConversation(hub: ScheduleHub, botId: string, conversationId: string) {
+  const read = async (id: string) => {
+    const chat = conversationSchema.parse(await hub.request("conversation", { conversationId: id }));
+    if (chat.id !== id || !chat.botIds.includes(botId)) throw new Error("bot_forbidden");
+    if (chat.archived) throw new Error("conversation_archived");
+    return chat;
+  };
+  try {
+    const chat = await read(conversationId);
+    if (chat.parentId) await read(chat.parentId);
+    return chat;
+  } catch (error) {
+    if (error instanceof Error && ROOM_UNAVAILABLE.has(error.message)) {
+      throw new CronAccessDeniedError(`schedule target unavailable: ${error.message}`);
+    }
+    throw error;
+  }
+}
+
+/** A missed one-shot goes straight to the failure handler, without a run.
+ * The notice contains the user's prompt, so also check its destination. */
+export async function notifyScheduleFailure(channel: GatewayChannel, botId: string, job: CronJobRecord, detail: string) {
+  if (job.channel !== "lark" || !job.larkChatId || job.mute) return;
+  try {
+    await scheduleConversation(channel.transport, botId, job.larkChatId);
+  } catch (error) {
+    if (error instanceof CronAccessDeniedError) return;
+    throw error;
+  }
+  await channel.inConversation(job.larkChatId, () => sendCoreCronFailureNotification(channel, job, detail));
+}
 
 /** Orca parity: an agent-mode schedule in a group room or topic fires as a
  * visible input there. Direct chats, reminders, muted runs, and an older Hub
@@ -22,7 +62,7 @@ export function isGroupScheduleRun(job: CronJobRecord, hubCapabilities: readonly
  * the input; the Bot then answers it through its ordinary room delivery, so
  * the engine never runs inside the scheduler for it. */
 export function withGroupScheduleRuns(
-  hub: { capabilities: readonly string[]; request(method: string, params: unknown): Promise<unknown> },
+  hub: ScheduleHub,
   cronStore: () => Pick<CronStore, "get"> | undefined,
   legacy: CronExecutor,
 ): CronExecutor {

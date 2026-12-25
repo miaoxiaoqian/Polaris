@@ -99,6 +99,11 @@ try {
   await entry.tap();
   await tasks.waitFor();
   await home.waitFor({ state: "hidden" });
+  const scheduleEntry = tasks.getByRole("button", { name: "定时任务", exact: true });
+  await page.setViewportSize({ width: 320, height: 568 });
+  await aboveKeyboard(scheduleEntry);
+  await aboveKeyboard(button("添加待办"));
+  assert.ok(await tasks.locator(".tt-compose").evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
   await button("添加待办").tap();
   await tasks.getByLabel("快速添加任务").fill("明早九点前整理访谈记录");
   assert.match(await tasks.locator(".tt-detected").innerText(), /明天 09:00/);
@@ -111,6 +116,7 @@ try {
     await aboveKeyboard(tasks.getByLabel("快速添加任务"));
     await aboveKeyboard(button("设置日期和备注"));
     await aboveKeyboard(button("添加"));
+    await aboveKeyboard(scheduleEntry);
   }
   await button("添加").tap();
   await row.waitFor();
@@ -230,6 +236,17 @@ try {
   await tasks.getByLabel("快速添加任务").fill("未提交的草稿");
   const search = tasks.getByLabel("搜索任务");
   await search.fill("整理访谈记录");
+  await page.setViewportSize({ width: 320, height: 568 });
+  await scheduleEntry.tap();
+  const schedules = page.locator("dialog.scheduled-tasks[open]");
+  await schedules.getByRole("button", { name: "新建 Bot", exact: true }).waitFor();
+  assert.ok(await back(), "native back closes only scheduled tasks");
+  await schedules.waitFor({ state: "hidden" });
+  assert.equal(await search.inputValue(), "整理访谈记录");
+  assert.equal(await tasks.getByLabel("快速添加任务").inputValue(), "未提交的草稿");
+  assert.ok(await scheduleEntry.evaluate((node) => node === document.activeElement));
+  console.log("PASS: schedules preserve a phone search and an unsubmitted quick entry");
+  await search.focus();
   await page.setViewportSize({ width: 667, height: 375 });
   await keyboard(page, 196);
   await tasks.locator('.tt-rows[aria-busy="false"]').waitFor();

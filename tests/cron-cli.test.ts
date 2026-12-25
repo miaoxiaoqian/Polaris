@@ -261,6 +261,8 @@ describe("runCronCli", () => {
             cronExpr: "0 9 * * *",
             prompt: "morning",
             description: "daily",
+            lastRunAt: "2026-04-29T09:00:00.000Z",
+            lastError: "预算已用尽，本次未执行。",
             enabled: true,
             sessionMode: "reuse",
             mute: false,
@@ -295,6 +297,7 @@ describe("runCronCli", () => {
     expect(io.stdout[0]).toContain("aaaa1111");
     expect(io.stdout[0]).toContain("on");
     expect(io.stdout[0]).toContain("session=reuse");
+    expect(io.stdout[0]).toContain('lastError="预算已用尽，本次未执行。"');
     expect(io.stdout[1]).toContain("bbbb2222");
     expect(io.stdout[1]).toContain("off");
     expect(io.stdout[1]).toContain("session=new_per_run");

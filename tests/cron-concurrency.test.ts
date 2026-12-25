@@ -20,6 +20,90 @@ async function fixture(run: (store: CronStore, scheduler: CronScheduler, executo
   finally { await scheduler.stop(); await removeTempRoot(stateDir); }
 }
 
+async function atNextMinute(run: Parameters<typeof fixture>[0]) {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  vi.setSystemTime(new Date("2030-01-01T09:29:59Z"));
+  try { await fixture(run); }
+  finally { vi.useRealTimers(); }
+}
+
+const morning = { chatId: 1, userId: 1, cronExpr: "30 9 * * *", timezone: "UTC", prompt: "brief", timeoutMins: 0 };
+
+async function whileTimerReads(store: CronStore, scheduler: CronScheduler, edit: () => Promise<void>) {
+  const release = deferred<void>(), get = store.get.bind(store);
+  vi.spyOn(store, "get").mockImplementationOnce(async id => { await release.promise; return get(id); });
+  try {
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(scheduler.activeCount()).toBe(1);
+    await edit();
+  } finally { release.resolve(); }
+  await vi.waitFor(() => expect(scheduler.activeCount()).toBe(0));
+}
+
+it.each(["once", "recurring", "resume"] as const)("rejects an old timer still reading its job after a %s edit", async change => {
+  await atNextMinute(async (store, scheduler, executor) => {
+    const job = await store.add({
+      ...morning,
+      ...(change === "once" && { runOnce: true, targetAt: "2030-01-01T09:30:00.000Z" }),
+    });
+    await scheduler.refresh();
+    await whileTimerReads(store, scheduler, async () => {
+      if (change === "resume") {
+        await store.toggleEnabled(job.id);
+        await store.toggleEnabled(job.id);
+      } else {
+        await store.update(job.id, change === "once"
+          ? { targetAt: "2030-01-01T09:31:00.000Z" }
+          : { cronExpr: "31 9 * * *" });
+      }
+      await scheduler.refresh();
+    });
+    expect(executor).not.toHaveBeenCalled();
+    expect(await store.get(job.id)).toMatchObject({ enabled: true, runHistory: [] });
+
+    if (change === "resume") await scheduler.runJobNow(job.id);
+    await vi.advanceTimersByTimeAsync(change === "resume" ? 86_400_000 : 60_000);
+    await vi.waitFor(() => expect(scheduler.activeCount()).toBe(0));
+    expect(executor).toHaveBeenCalledTimes(change === "resume" ? 2 : 1);
+    expect((await store.get(job.id))?.enabled).toBe(change !== "once");
+  });
+});
+
+it("does not strand a replacement one-shot that becomes due while an old timer reads the store", async () => {
+  await atNextMinute(async (store, scheduler, executor) => {
+    const job = await store.add({ ...morning, runOnce: true, targetAt: "2030-01-01T09:30:00.000Z" });
+    await scheduler.refresh();
+    await whileTimerReads(store, scheduler, async () => {
+      await store.update(job.id, { targetAt: "2030-01-01T09:31:00.000Z", prompt: "replacement" });
+      await scheduler.refresh();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(executor).not.toHaveBeenCalled();
+    });
+    await vi.waitFor(() => {
+      expect(executor).toHaveBeenCalledTimes(1);
+      expect(scheduler.activeCount()).toBe(0);
+    });
+    expect(executor.mock.calls[0]![0]).toMatchObject({ prompt: "replacement" });
+    expect(await store.get(job.id)).toMatchObject({ enabled: false, runHistory: [{ success: true }] });
+  });
+});
+
+it("keeps an unchanged recurring timer valid across manual runs, refreshes and daily bookkeeping", async () => {
+  await atNextMinute(async (store, scheduler, executor) => {
+    const job = await store.add(morning);
+    await scheduler.refresh();
+    await scheduler.runJobNow(job.id);
+    await whileTimerReads(store, scheduler, async () => {
+      await store.add({ ...morning, enabled: false });
+      await scheduler.refresh();
+    });
+    expect(executor).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(86_400_000);
+    await vi.waitFor(() => expect(scheduler.activeCount()).toBe(0));
+    expect(executor).toHaveBeenCalledTimes(3);
+  });
+});
+
 it.each(["start", "refresh"] as const)("a delayed %s cannot restore an older schedule after a newer refresh", async method => {
   await fixture(async (store, scheduler) => {
     const job = await store.add({ chatId: 1, userId: 1, cronExpr: "0 9 * * *", prompt: "old" });

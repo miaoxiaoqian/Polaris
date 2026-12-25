@@ -1,5 +1,7 @@
 import { Cron } from "croner";
+import { validateCronExpression } from "./cron-timing.js";
 
+import { hostT } from "../locales/index.js";
 import { appendAuditEvent } from "../state/audit-log.js";
 import { appendTimelineEventBestEffort } from "./timeline-events.js";
 import type { CronJobRecord } from "../state/cron-store-schema.js";
@@ -61,23 +63,7 @@ const SHUTDOWN_DRAIN_TIMEOUT_MS = 30_000;
 const MAX_TIMEOUT_DELAY_MS = 2_147_483_647;
 const RUN_ONCE_MISSED_GRACE_MS = 60 * 60_000;
 
-/**
- * Validates a cron expression by attempting to construct a paused Cron instance.
- * Returns the next-fire date if valid, or null if invalid.
- */
-export function validateCronExpression(expr: string, timezone?: string): Date | null {
-  if (expr.trim().split(/\s+/).length !== 5) {
-    return null;
-  }
-  try {
-    const probe = new Cron(expr, { paused: true, timezone });
-    const next = probe.nextRun();
-    probe.stop();
-    return next;
-  } catch {
-    return null;
-  }
-}
+export { validateCronExpression };
 
 export class CronScheduler {
   private readonly running = new Map<string, RunningJob>();
@@ -179,9 +165,7 @@ export class CronScheduler {
       }
       return;
     }
-    const cron = new Cron(job.cronExpr, { timezone: job.timezone }, () => {
-      void this.runJob(job.id).catch((error) => this.reportSchedulerFailure(job.id, error));
-    });
+    const cron = new Cron(job.cronExpr, { timezone: job.timezone }, () => this.runScheduled(job));
     this.running.set(job.id, { stop: () => cron.stop() });
   }
 
@@ -243,7 +227,13 @@ export class CronScheduler {
   async resumeAdmission(): Promise<void> { this.admissionPaused = false; await this.refresh(); }
   activeCount(): number { return this.activeJobIds.size; }
 
-  private async runJob(id: string, trigger: "scheduled" | "manual" = "scheduled"): Promise<void> {
+  private runScheduled(job: CronJobRecord): void {
+    if (job.runOnce && this.activeJobIds.has(job.id)) this.deferredOneShots.add(job.id);
+    void this.runJob(job.id, "scheduled", job.scheduleUpdatedAt ?? job.createdAt)
+      .catch((error) => this.reportSchedulerFailure(job.id, error));
+  }
+
+  private async runJob(id: string, trigger: "scheduled" | "manual" = "scheduled", expectedSchedule?: string): Promise<void> {
     if (this.stopped || this.admissionPaused) {
       return;
     }
@@ -264,6 +254,9 @@ export class CronScheduler {
         this.waitingForRetry.delete(id);
         return;
       }
+      // A timer may already be waiting on its first read when the user edits
+      // or re-enables the job. Ordinary run bookkeeping must not retire it.
+      if (expectedSchedule !== undefined && expectedSchedule !== (job.scheduleUpdatedAt ?? job.createdAt)) return;
       if (trigger === "manual") this.waitingForRetry.delete(id);
       else if (this.isWaitingForRetry(job)) return;
       if (this.stopped || this.admissionPaused) {
@@ -299,13 +292,10 @@ export class CronScheduler {
       const bookkeeping = new Promise<void>(resolve => { bookkeepingDone = resolve; });
       const release = () => {
         if (executionPending || bookkeepingPending) return;
-        this.activeJobIds.delete(id);
         if (this.inFlightByJobId.get(id) === controller) {
           this.inFlightByJobId.delete(id);
         }
-        if (this.deferredOneShots.delete(id)) {
-          void this.rearmDeferredOneShot(id).catch(error => this.reportSchedulerFailure(id, error));
-        }
+        this.releaseJob(id);
       };
       const execution = tracked.finished.catch(() => undefined).finally(() => { executionPending = false; release(); });
       const finished = Promise.all([execution, bookkeeping]).then(() => { this.inFlight.delete(finished); });
@@ -337,7 +327,6 @@ export class CronScheduler {
             metadata: { cronJobId: job.id, reason: "schedule_conflict" },
           });
         } else if (executionError === undefined) {
-          await this.recordRunBestEffort(tracked.job(), { success: true, ranAt });
           const mode = job.deliveryMode ?? (job.runOnce ? "notify" : "agent");
           const executionOutcome: CronExecutionOutcome = executionResult?.outcome
             ?? (mode === "notify"
@@ -350,6 +339,9 @@ export class CronScheduler {
               : executionOutcome === "reminder_sent"
                 ? "reminder sent (Bot did not run)"
                 : "Bot turn completed";
+          await this.recordRunBestEffort(tracked.job(), executionOutcome === "budget_exhausted"
+            ? { success: false, ranAt, blocked: executionOutcome, error: hostT(job.locale, "预算已用尽，本次未执行。") }
+            : { success: true, ranAt });
           await appendTimelineEventBestEffort(this.stateDir, {
             type: "cron.completed",
             instanceName: this.instanceName,
@@ -427,9 +419,14 @@ export class CronScheduler {
     } catch (error) {
       await this.reportSchedulerFailure(id, error);
     } finally {
-      if (!trackedStarted) {
-        this.activeJobIds.delete(id);
-      }
+      if (!trackedStarted) this.releaseJob(id);
+    }
+  }
+
+  private releaseJob(id: string): void {
+    this.activeJobIds.delete(id);
+    if (this.deferredOneShots.delete(id)) {
+      void this.rearmDeferredOneShot(id).catch(error => this.reportSchedulerFailure(id, error));
     }
   }
 
@@ -591,8 +588,7 @@ export class CronScheduler {
         this.scheduleJob(job);
         return;
       }
-      if (this.activeJobIds.has(job.id)) this.deferredOneShots.add(job.id);
-      void this.runJob(job.id).catch((error) => this.reportSchedulerFailure(job.id, error));
+      this.runScheduled(job);
     }, Math.min(delay, MAX_TIMEOUT_DELAY_MS));
     timer.unref?.();
     this.running.set(job.id, { stop: () => clearTimeout(timer) });

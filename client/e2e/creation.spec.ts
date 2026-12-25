@@ -126,7 +126,7 @@ test("reuse a Bot for fast chats, one-Bot groups and isolated topics; retry a lo
   } finally { await gateway.disconnect(); await hub.close(); await rm(root, { recursive: true, force: true }); }
 });
 for (const { engine, mobile } of [{ engine: "codex", mobile: false }, { engine: "codex", mobile: true }, { engine: "claude", mobile: false }, { engine: "antigravity", mobile: false }, { engine: "antigravity", mobile: true }] as const) {
-  test(`create a named ${engine} Bot using TaroCub model and effort choices, then enter its first session (${mobile ? "mobile" : "desktop"})`, async ({ page }, info) => {
+  test(`create a named ${engine} Bot using Polaris model and effort choices, then enter its first session (${mobile ? "mobile" : "desktop"})`, async ({ page }, info) => {
     const root = await mkdtemp(path.join(os.tmpdir(), "new-bot-ui-"));
     const hub = await HubServer.start({ stateDir: root, clientDir: path.resolve(process.env.TAROBOT_E2E_CLIENT_DIR ?? "dist"), managedBots: { entrypoint: path.resolve("../tests/fixtures/managed-bot-worker.mjs"), env: { ...process.env, CODEX_EXECUTABLE: process.execPath, CLAUDE_EXECUTABLE: process.execPath, ANTIGRAVITY_EXECUTABLE: path.resolve("../tests/fixtures/agy-models.mjs") } } });
     const selectedModel = engine === "claude" ? "claude-opus-5-5[1m]" : engine === "antigravity" ? "gemini-4-argon-high" : "gpt-6.2-sol";
@@ -146,7 +146,7 @@ for (const { engine, mobile } of [{ engine: "codex", mobile: false }, { engine: 
         await expect(page.getByLabel("模型", { exact: true })).toHaveValue("gemini-4-argon-medium");
         await expect(page.getByLabel("模型", { exact: true }).locator("option:checked")).toHaveText("Gemini 4 Argon");
         await expect(page.getByLabel("推理强度（effort）")).toHaveValue("medium");
-        await expect(page.getByLabel("模型", { exact: true }).locator("option")).toHaveText(["跟随引擎默认模型", "Gemini 4 Hydrogen", "Gemini 4 Neon", "Gemini 4 Carbon", "Orchestrator", "Gemini 4 Argon", "Gemini 3.8 Flash", "Gemini 3.7 Flash", "Gemini 3.1 Pro", "GPT-OSS 120B"]);
+        await expect(page.getByLabel("模型", { exact: true }).locator("option")).toHaveText([mobile ? "跟随引擎" : "跟随引擎默认模型", "Gemini 4 Hydrogen", "Gemini 4 Neon", "Gemini 4 Carbon", "Orchestrator", "Gemini 4 Argon", "Gemini 3.8 Flash", "Gemini 3.7 Flash", "Gemini 3.1 Pro", "GPT-OSS 120B"]);
         await page.getByLabel("模型", { exact: true }).selectOption("gemini-3.1-pro-high");
         await expect(page.getByLabel("推理强度（effort）").locator("option")).toHaveText(["low", "high"]);
         await page.getByLabel("模型", { exact: true }).selectOption("gpt-oss-120b-medium");
@@ -170,12 +170,17 @@ for (const { engine, mobile } of [{ engine: "codex", mobile: false }, { engine: 
       await page.getByLabel("权限与批准", { exact: true }).selectOption(engine === "claude" ? "claude-auto" : "normal");
       await page.getByLabel("模型", { exact: true }).selectOption(engine === "antigravity" ? "gemini-4-argon-medium" : selectedModel); await page.getByLabel("推理强度（effort）").selectOption(selectedEffort); await page.screenshot({ path: info.outputPath("new-bot-settings.png"), fullPage: true, animations: "disabled" });
       await page.getByRole("button", { name: mobile ? "仅创建" : "创建 Bot", exact: true }).click(); await expect(page.getByText("Bot 已上线，可以开始对话。", { exact: true })).toBeVisible();
-      await expect(page.locator(".bot-created [data-preset] img")).toBeVisible();
+      const portrait = page.locator(".bot-created [data-preset]").getByRole("img", { name: "代码助手的头像", exact: true });
+      await expect(portrait).toBeVisible();
       await expect(page.locator(".bot-created [data-preset]")).toHaveAttribute("data-preset", "pastel-fox");
       // A browser/phone controlling a host must not show native first-host setup.
       await expect(page.locator(".bot-created .integration-recommendations")).toHaveCount(0);
-      // The approved animal library ships individual 256px crops, not 2048px sprite sheets.
-      await expect.poll(() => page.locator(".bot-created [data-preset] img").evaluate((img) => [(img as HTMLImageElement).naturalWidth, (img as HTMLImageElement).naturalHeight])).toEqual([256, 256]);
+      // Keep the stored preset for compatibility. The current portrait draws
+      // the name-based Polaris emblem directly as a scalable vector.
+      await expect(portrait).toHaveAttribute("data-emblem", "codex-desktop");
+      await expect(portrait.locator("svg")).toBeVisible();
+      await expect(portrait.locator("svg")).toHaveAttribute("viewBox", "0 0 24 24");
+      await expect(portrait.locator("svg path").first()).toBeVisible();
       const bots = await hub.store.bots("owner"); expect(bots).toHaveLength(1); expect(bots[0]).toMatchObject({ name: "代码助手", model: selectedModel, effort: selectedEffort, online: 1 });
       expect(bots[0]?.defaultAvatar).toBe("pastel-fox");
       expect(JSON.parse(await readFile(path.join(root, "bots", bots[0]!.id, "config.json"), "utf8"))).toMatchObject({ engine, model: selectedModel, effort: selectedEffort, approvalMode: "normal", ...(engine === "claude" ? { claudePermissionMode: "auto" } : {}) });

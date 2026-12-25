@@ -1,5 +1,23 @@
 # Scheduled tasks in the App
 
+## Current source
+
+Open **Task → Scheduled tasks** to manage the Bot on the current task host.
+The workout and grocery example fills an editable draft. Verify the next
+start in the chosen timezone and the result conversation before saving.
+Group tasks can publish the prompt as the owner and use group context.
+Creating, editing or resuming one asks for confirmation. After a lost save
+reply, inspect the list and return to the pending draft to retry with the
+same operation ID. If another device changed a task, review the new version
+before continuing. Closing the dialog discards the in-memory draft.
+
+The [headless commands](../polaris/11-user-guide.md#用命令行管理定时任务)
+share the owner API. The example button and layout apply to the App.
+The CLI accepts a settings file and an existing conversation. Both preview
+the same schedule locally. See the [current verification steps](../polaris/10-testing.md#定时任务).
+
+## Original feature and acceptance history
+
 The desktop and phone + menus now offer **New scheduled task**. Pick the Bot,
 name, instructions, result conversation, frequency and timezone. Daily, weekdays,
 weekly, one-time and five-field Cron plans share the existing scheduler. A new

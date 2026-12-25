@@ -18,8 +18,9 @@ import { createFreshCronSessionId } from "../runtime/cron-session.js";
 import type { CronExecutionResult, CronExecutor } from "../runtime/cron-scheduler.js";
 import { appendTimelineEventBestEffort } from "../runtime/timeline-events.js";
 import type { CronJobRecord } from "../state/cron-store-schema.js";
+import { formatInCronTimezone, normalizeCronTimezone } from "../state/cron-timezone.js";
 import { loadInstanceConfig, resolveInstanceWorkspacePath } from "../state/instance-config.js";
-import { larkAgentInstructions, larkMediaTaskInstruction, type LarkAgentInstructionOptions } from "./agent-instructions.js";
+import { larkAgentInstructions, larkMediaTaskInstruction, mergeTurnInstructions, type LarkAgentInstructionOptions } from "./agent-instructions.js";
 import { claimCoreRunSlot, isCoreRunActive } from "./bus.js";
 import { deliverCoreContinuationCards, sendCoreCardWithFallback } from "./card-delivery.js";
 import {
@@ -202,6 +203,11 @@ export function buildCoreCronExecutor(input: {
           workspaceOverride = job.sessionMode === "new_per_run"
             ? input.workspaceOverride ?? cfg.resume?.workspacePath ?? await conversationWorkspace() ?? resolveInstanceWorkspacePath(cfg)
             : await resolveConversationTurnWorkspace(input.stateDir, cfg, conversationWorkspace, input.workspaceOverride);
+          // Resolve "today" when admitted, in the schedule's calendar. A
+          // reused session may still contain yesterday's date or the host TZ.
+          const timezone = normalizeCronTimezone(job.timezone) ?? cfg.timezone;
+          const now = new Date();
+          const weekday = new Intl.DateTimeFormat("en-US", { timeZone: timezone, weekday: "long" }).format(now);
           result = await input.bridge.handleAuthorizedMessage({
             chatId: accessChatId,
             userId: job.userId,
@@ -220,10 +226,13 @@ export function buildCoreCronExecutor(input: {
             instructions: (input.agentInstructions ?? larkAgentInstructions)({
               engine: cfg.engine,
               claudeChrome: cfg.claudeChrome,
-              timezone: cfg.timezone,
+              timezone,
               context: "cron",
             }),
-            turnInstructions: larkMediaTaskInstruction(job.prompt),
+            turnInstructions: mergeTurnInstructions(
+              `Current time in this task's time zone: ${weekday}, ${formatInCronTimezone(now.toISOString(), timezone)}.`,
+              larkMediaTaskInstruction(job.prompt),
+            ),
             onEngineEvent: job.mute ? undefined : async event => {
               if (event.type === "scoped") { await scopedRuns.apply(event, { foreground: runCard }); return; }
               if (await deliverEngineQuestion(event, { ...input, chatId: job.larkChatId!, conversationKey,
