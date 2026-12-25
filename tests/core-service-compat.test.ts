@@ -5725,6 +5725,8 @@ describe("core service compatibility profile", () => {
       handleAuthorizedMessage: vi.fn(async () => ({ text: "should not run" })),
     };
 
+    // Check the fixture's default Fast mode regardless of the user's CLI settings.
+    vi.stubEnv("CODEX_HOME", path.join(stateDir, "codex"));
     try {
       await handleCoreMessage({
         channel,
@@ -5778,6 +5780,7 @@ describe("core service compatibility profile", () => {
       expect(rendered).toContain("Current engine: codex");
       expect(rendered).toContain("Current YOLO: full-auto");
     } finally {
+      vi.unstubAllEnvs();
       await rm(stateDir, { recursive: true, force: true });
     }
   });

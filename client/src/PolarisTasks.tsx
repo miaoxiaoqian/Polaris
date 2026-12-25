@@ -138,7 +138,7 @@ export function TaskDetail({
 }) {
   const { connection } = host;
   const [selected, setSelected] = useState(rootId);
-  const [detail, setDetail] = useState<Detail>();
+  const [detail, setDetail] = useState<Detail & { epoch: number }>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ id: string; text: string }>();
@@ -165,7 +165,7 @@ export function TaskDetail({
         );
         if (signal.aborted) return;
         if (item.task.id !== selected) throw Error("任务回执与选择不符");
-        setDetail(item);
+        setDetail({ ...item, epoch });
         setError("");
       } catch (e) {
         if (!signal.aborted) setError(explain(e));
@@ -180,7 +180,14 @@ export function TaskDetail({
     setFeedback(undefined);
     setSelected(id);
   };
-  const locked = busy || blocked || !!error || (selected === rootId && !!task && task.version < version);
+  // A write may have succeeded even if its response was lost. Only a read
+  // started after that attempt can unlock another decision.
+  const locked =
+    busy ||
+    blocked ||
+    !!error ||
+    detail?.epoch !== epoch ||
+    (selected === rootId && !!task && task.version < version);
   async function act(action: Action) {
     if (!task || locked || (action === "revise" && (!canReview || !draft?.trim()))) return;
     setBusy(true);
@@ -196,6 +203,14 @@ export function TaskDetail({
           ...(action === "retry" ? { confirmSideEffectRetry: true } : {}),
         },
       );
+      const confirmed = result.task;
+      if (confirmed?.id === task.id && (action === "accept" || action === "revise")) {
+        setDetail((current) =>
+          current?.task.id === confirmed.id && current.task.version <= confirmed.version
+            ? { ...current, task: confirmed }
+            : current,
+        );
+      }
       setFeedback(undefined);
       setNotice({
         id: task.id,

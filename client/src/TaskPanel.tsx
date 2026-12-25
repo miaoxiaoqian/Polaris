@@ -58,10 +58,12 @@ import "./task-panel.css";
 export type TaskData = {
   unified?: boolean;
   dateOnly?: boolean;
+  overdueFilter?: boolean;
   categories?: string[];
   createdId?: string;
   focusOnly?: string;
   dismissed?: { id: string; revision: number };
+  checkChange?: { id: string; revision: number; done: boolean };
   page?: number;
   more?: boolean;
   counts?: Record<string, number>;
@@ -136,7 +138,14 @@ function TaskAgentBadge({ name }: { name: string }) {
     </span>
   );
 }
-const tabs = { all: "全部", today: "今天", todo: "待处理", active: "进行中", closed: "已结束" };
+const tabs = {
+  all: "全部",
+  today: "今天",
+  overdue: "逾期",
+  todo: "待处理",
+  active: "进行中",
+  closed: "已结束",
+};
 function canCheck(item: Item) {
   return !item.task_state && (item.state === "queued" || !!item.checked);
 }
@@ -147,29 +156,48 @@ function labelFor(item: Item) {
   return status[item.state];
 }
 
+// A full-text refresh can temporarily unmount the picker. Suggest a sole
+// recipient once per open task, never from a later change in availability.
+function useAssignee(taskId: string, bots?: TaskData["bots"]) {
+  const [choice, setChoice] = useState<{ taskId: string; id: string }>();
+  useLayoutEffect(() => {
+    if (!taskId) setChoice(undefined);
+    else if (bots && choice?.taskId !== taskId) {
+      const online = bots.filter((bot) => bot.online);
+      setChoice({ taskId, id: online.length === 1 ? online[0]!.id : "" });
+    }
+  }, [taskId, bots, choice?.taskId]);
+  return {
+    id: choice?.taskId === taskId ? choice.id : "",
+    choose: (id: string) => setChoice({ taskId, id }),
+  };
+}
+
 function Assignee({
   bots,
+  id,
+  choose,
   disabled,
   send,
 }: {
   bots: TaskData["bots"];
+  id: string;
+  choose: (id: string) => void;
   disabled: boolean;
   send: (id: string) => void;
 }) {
-  // Suggest a sole recipient once when opening this task. Never infer a
-  // replacement from a later poll, even if only one other Agent is online.
-  const available = bots.filter((bot) => bot.online);
-  const [id, choose] = useState(() => (available.length === 1 ? available[0]!.id : ""));
+  const available = bots.some((bot) => bot.online);
   const agent = bots.find((bot) => bot.id === id);
   return (
     <div className="tt-pick">
       <select
         value={agent?.id ?? ""}
         aria-label="执行智能体"
+        disabled={disabled}
         onChange={(event) => choose(event.target.value)}
       >
         <option value="" disabled>
-          {!available.length ? "暂无在线 Agent" : id && !agent ? "请重新选择执行者" : "选择执行者"}
+          {!available ? "暂无在线 Agent" : id && !agent ? "请重新选择执行者" : "选择执行者"}
         </option>
         {bots.map((bot) => (
           <option disabled={!bot.online} key={bot.id} value={bot.id}>
@@ -463,7 +491,8 @@ function Board({
     setSearchText(value);
     setSearch(value);
   };
-  const [filter, setFilter] = useState("all");
+  const [requestedFilter, setFilter] = useState("all");
+  const filter = requestedFilter === "overdue" && !data?.overdueFilter ? "all" : requestedFilter;
   const [source, setSource] = useState("all");
   const [category, setCategory] = useState<string>();
   // Missing means all categories. An empty string is a real filter.
@@ -479,6 +508,7 @@ function Board({
     setSource(value);
   };
   const [selected, select] = useState(focus?.taskId ?? "");
+  const assignee = useAssignee(selected, data?.bots);
   const [scheduling, schedule] = useState<Item>();
   const [settings, setSettings] = useState(false);
   const [talk, setTalk] = useState(false);
@@ -493,12 +523,14 @@ function Board({
   // before its click arrives, and moving the row then would lose the tap.
   const [typingIn, setTypingIn] = useState<"quick" | "search">("search");
   const [message, announce] = useState<{ text: string; taskId?: string }>();
-  const [undo, setUndo] = useState<TaskData["dismissed"]>();
+  const [undo, setUndo] = useState<
+    TaskData["dismissed"] | (NonNullable<TaskData["checkChange"]> & { title: string })
+  >();
   useEffect(() => {
-    if (!undo || !active) return;
+    if (!undo) return;
     const timer = setTimeout(() => setUndo(undefined), 10000);
     return () => clearTimeout(timer);
-  }, [undo, active]);
+  }, [undo]);
   const hasNotes = !!(draft.notes.trim() || draft.deadline || draft.criteria.trim());
   useEffect(() => {
     if (!message) return;
@@ -572,6 +604,15 @@ function Board({
   }, [focus, pickRow]);
   const changeDraft = (patch: Partial<Draft>, open = true) => {
     updateDraft((current) => reviseDraft(current, patch, open));
+  };
+  const writing = useRef<Record<string, string> | undefined>(undefined);
+  const filterCategory = (next?: string) => {
+    setPage(0);
+    setCategory(next);
+    // Changing the view must not turn an already submitted title into a new
+    // draft. A genuinely new title typed while waiting has a different ID.
+    if (quick && draft.requestId !== writing.current?.requestId && draft.category !== (next ?? ""))
+      changeDraft({ category: next ?? "" }, false);
   };
   const edit = (value: string) => changeDraft({ text: value });
   const [busy, setBusy] = useState(false);
@@ -673,7 +714,6 @@ function Board({
     }
     if (seq === promptCopySequence.current) setPromptCopyState({ id, text: promptText, ok });
   }
-  const lock = useRef(false);
   const reading = useRef(0);
   // Skip periodic reads only. Manual retry and reconnect always get a fresh read.
   const retry = useRef({ paused: false, failures: 0, skip: 0 });
@@ -726,11 +766,25 @@ function Board({
     typingIn,
   ]);
   const refresh = useCallback(
-    async (input?: Record<string, string>, manual = false, quickAdd = false): Promise<boolean> => {
-      if (lock.current || connection.state.status !== "online") return false;
+    async (
+      input?: Record<string, string>,
+      {
+        manual,
+        quickAdd,
+        checkTitle,
+        undoing,
+      }: {
+        manual?: boolean;
+        quickAdd?: boolean;
+        checkTitle?: string;
+        undoing?: boolean;
+      } = {},
+    ): Promise<boolean> => {
+      if (writing.current || connection.state.status !== "online") return false;
       if (!input && !manual && reading.current && reading.current === seq.current) return false;
       if (input) {
-        lock.current = true;
+        writing.current = input;
+        if (!undoing && (input.op === "check" || input.op === "dismiss")) setUndo(undefined);
         setBusy(true);
       } else if (manual) {
         setReloading(true);
@@ -746,16 +800,20 @@ function Board({
         if (request !== seq.current) return false;
         const follow = origin === navigation.current;
         retry.current = { paused: false, failures: 0, skip: 0 };
+        if (lastRead.current?.items !== next.items) tick(Date.now());
         lastRead.current = next;
         setData(next);
         if (input || manual) {
-          if (follow) setMatches(undefined);
+          // Keep the current search visible during a read. A full-text hit
+          // may exist only on the host, along with its open review editor.
+          if (input && follow) setMatches(undefined);
           invalidateQuery((revision) => revision + 1);
         }
         setSyncedAt(Date.now());
         setStale(false);
         setError("");
         if (input?.op === "create") {
+          setUndo((previous) => (previous && "done" in previous ? undefined : previous));
           // A successful response only owns the draft that was sent.
           updateDraft((current) => (current.requestId === input.requestId ? emptyDraft : current));
           if (follow) {
@@ -803,13 +861,23 @@ function Board({
           setUndo(undefined);
           announce({ text: "已恢复待办", taskId: input.id });
         }
-        if (input?.op === "check" && input.done === "yes" && selectedRef.current === input.id) select("");
+        if (input?.op === "check") {
+          if (input.done === "yes" && selectedRef.current === input.id) select("");
+          const change = next.checkChange;
+          // A repeat, an undo or an older host has no new change to undo.
+          // Never borrow the revision of a row refreshed by another device.
+          setUndo(
+            checkTitle && change && change.id === input.id && change.done === (input.done === "yes")
+              ? { ...change, title: checkTitle }
+              : undefined,
+          );
+        }
         return true;
       } catch (e) {
         if (request === seq.current) {
           setStale(true);
           const code = (e as { status?: number }).status;
-          if (input?.op === "restore" && code === 409) setUndo(undefined);
+          if (undoing && (code === 404 || code === 409)) setUndo(undefined);
           const paused = code === 401 || code === 403 || (code === 404 && !input);
           const transient = !code || code === 408 || code === 429 || code >= 500;
           const failures = transient ? Math.min(4, retry.current.failures + 1) : 0;
@@ -825,7 +893,9 @@ function Board({
                 : code === 403
                   ? "仅主机所有者可访问任务。"
                   : code === 409
-                    ? "任务已变化或 Agent 离线，请刷新后核对。"
+                    ? undoing
+                      ? "任务已更新，未撤销。请刷新清单核对。"
+                      : "任务已变化或 Agent 离线，请刷新后核对。"
                     : "无法连接任务主机，正在重试。",
           );
           if (paused) {
@@ -838,7 +908,7 @@ function Board({
       } finally {
         if (reading.current === request) reading.current = 0;
         if (input) {
-          lock.current = false;
+          writing.current = undefined;
           setBusy(false);
         } else if (manual) {
           setReloading(false);
@@ -873,7 +943,7 @@ function Board({
     window.addEventListener("pageshow", onWake);
     document.addEventListener("visibilitychange", onWake);
     return () => {
-      if (!lock.current) seq.current++;
+      if (!writing.current) seq.current++;
       clearTimeout(wake);
       clearInterval(timer);
       window.removeEventListener("online", onWake);
@@ -924,7 +994,10 @@ function Board({
             setPage(0);
             return;
           }
-          if (next.unified) setMatches({ key: requestKey, data: next });
+          if (next.unified) {
+            if (previous?.data.items !== next.items) tick(Date.now());
+            setMatches({ key: requestKey, data: next });
+          }
         } catch {
           if (!signal.aborted) setQueryError(true);
         }
@@ -951,7 +1024,10 @@ function Board({
       if (!remote && !matchesTask(task.text, task.result, task.bot_name, task.notes ?? "", task.criteria))
         continue;
       const keys = ["all", ended(task) ? "closed" : task.state === "active" ? "active" : "todo"];
-      if (!ended(task) && task.deadline && deadlineParts(task.deadline).day === today) keys.push("today");
+      if (!ended(task) && task.deadline) {
+        if (deadlineParts(task.deadline).day === today) keys.push("today");
+        if (dueAt(task.deadline) < now) keys.push("overdue");
+      }
       for (const key of keys) counts[key] = (counts[key] ?? 0) + 1;
       if (keys.includes(filter)) visible.push(task);
     }
@@ -1049,7 +1125,7 @@ function Board({
         create(true);
       } else if ((event.key === "r" || event.key === "R") && !busy && !reloading && online) {
         event.preventDefault();
-        void refresh(undefined, true);
+        void refresh(undefined, { manual: true });
       }
     };
     window.addEventListener("keydown", onKey);
@@ -1075,49 +1151,70 @@ function Board({
   const check = useCallback(
     (target: Item) => {
       if (canCheck(target))
-        void refresh({
-          op: "check",
-          id: target.id,
-          done: target.checked ? "no" : "yes",
-          revision: String(target.revision ?? 0),
-        });
+        void refresh(
+          {
+            op: "check",
+            id: target.id,
+            done: target.checked ? "no" : "yes",
+            revision: String(target.revision ?? 0),
+          },
+          { checkTitle: target.text.split("\n", 1)[0] },
+        );
     },
     [refresh],
   );
-  const notes =
-    item && data?.unified ? (
-      <NoteFields
-        key={item.id}
-        item={item}
-        now={now}
-        categories={categories}
-        edit={edits?.get(item.id)}
-        schedule={data.dateOnly && !ended(item) ? schedule : undefined}
-        working={working}
-        update={(next) => setEdit(item.id, next, next ? undefined : edits?.get(item.id))}
-        save={(fields) =>
-          refresh({
-            op: "update",
-            id: item.id,
-            notes: fields.notes,
-            ...(categories && fields.category.trim() !== (item.category ?? "")
-              ? { category: fields.category.trim() }
-              : {}),
-            deadline: fields.deadline,
-            revision: String(fields.revision),
-            ...(!item.task_state && item.state === "queued" && fields.criteria !== (item.criteria ?? "")
-              ? { criteria: fields.criteria }
-              : {}),
-            ...(item.source === "manual" &&
-            item.state === "queued" &&
-            !item.task_state &&
-            fields.text !== item.text
-              ? { text: fields.text }
-              : {}),
-          })
-        }
-      />
-    ) : null;
+  // Personal fields can reload independently of the delivery being reviewed.
+  // Keep its review editor mounted, but never use a preview for an action.
+  const notes = fields.pending ? (
+    fields.failed ? (
+      <div role="alert">
+        任务内容暂时不可用。
+        <button
+          type="button"
+          onClick={() => {
+            fields.retry();
+            void refresh(undefined, { manual: true });
+          }}
+        >
+          重新读取
+        </button>
+      </div>
+    ) : (
+      <p role="status">正在读取完整任务…</p>
+    )
+  ) : item && data?.unified ? (
+    <NoteFields
+      key={item.id}
+      item={item}
+      now={now}
+      categories={categories}
+      edit={edits?.get(item.id)}
+      schedule={data.dateOnly && !ended(item) ? schedule : undefined}
+      working={working}
+      update={(next) => setEdit(item.id, next, next ? undefined : edits?.get(item.id))}
+      save={(fields) =>
+        refresh({
+          op: "update",
+          id: item.id,
+          notes: fields.notes,
+          ...(categories && fields.category.trim() !== (item.category ?? "")
+            ? { category: fields.category.trim() }
+            : {}),
+          deadline: fields.deadline,
+          revision: String(fields.revision),
+          ...(!item.task_state && item.state === "queued" && fields.criteria !== (item.criteria ?? "")
+            ? { criteria: fields.criteria }
+            : {}),
+          ...(item.source === "manual" &&
+          item.state === "queued" &&
+          !item.task_state &&
+          fields.text !== item.text
+            ? { text: fields.text }
+            : {}),
+        })
+      }
+    />
+  ) : null;
   const meta = (current: Item, prompt: string) => (
     <div className="tt-meta">
       <span className="tt-state" data-state={current.state}>
@@ -1169,7 +1266,7 @@ function Board({
           turn={(input, signal) => connection.taskTalk(input, signal)}
           onClose={() => {
             setTalk(false);
-            void refresh(undefined, true);
+            void refresh(undefined, { manual: true });
           }}
         />
       )}
@@ -1213,7 +1310,7 @@ function Board({
           title={syncedAt ? "上次同步 " + stamp(syncedAt) : "刷新 (R)"}
           aria-label="刷新任务"
           disabled={busy || reloading || !online}
-          onClick={() => void refresh(undefined, true)}
+          onClick={() => void refresh(undefined, { manual: true })}
         >
           <RefreshCw size={15} className={reloading ? "spin" : undefined} />
         </button>
@@ -1313,12 +1410,9 @@ function Board({
                   title={category === undefined ? "全部分类" : category || "未分类"}
                   value={category === undefined ? "all" : ":" + category}
                   data-selected={category !== undefined}
-                  onChange={(event) => {
-                    const next = event.target.value === "all" ? undefined : event.target.value.slice(1);
-                    setPage(0);
-                    setCategory(next);
-                    if (quick) changeDraft({ category: next ?? "" }, false);
-                  }}
+                  onChange={(event) =>
+                    filterCategory(event.target.value === "all" ? undefined : event.target.value.slice(1))
+                  }
                 >
                   <option value="all">全部分类</option>
                   <option value=":">未分类</option>
@@ -1344,12 +1438,16 @@ function Board({
               </select>
             </div>
             <div className="tt-tabs" role="group" aria-label="任务状态">
-              {Object.entries(tabs).map(([k, v]) => (
-                <button key={k} aria-pressed={filter === k} onClick={() => change(k)}>
-                  {v}
-                  {!!counts[k] && <small>{counts[k]}</small>}
-                </button>
-              ))}
+              {Object.entries(tabs).map(([k, v]) =>
+                k === "overdue" && !data?.overdueFilter ? null : (
+                  <button key={k} aria-pressed={filter === k} onClick={() => change(k)}>
+                    {v}
+                    {!!counts[k] && (
+                      <small title={String(counts[k])}>{counts[k] > 999 ? "999+" : counts[k]}</small>
+                    )}
+                  </button>
+                ),
+              )}
             </div>
           </div>
           <div className="tt-rows" ref={listRef} aria-busy={querying}>
@@ -1384,7 +1482,9 @@ function Board({
                       ? "还没有待办"
                       : filter === "today" && !search && source === "all" && category === undefined
                         ? "今天没有到期的任务"
-                        : "没有匹配的任务"}
+                        : filter === "overdue" && !search && source === "all" && category === undefined
+                          ? "没有逾期任务"
+                          : "没有匹配的任务"}
                 </span>
                 {items.length ? (
                   <button
@@ -1393,7 +1493,7 @@ function Board({
                     onClick={() => {
                       query("");
                       from("all");
-                      setCategory(undefined);
+                      filterCategory();
                       change("all");
                     }}
                   >
@@ -1437,8 +1537,7 @@ function Board({
                         ...(deadline ? { deadline } : {}),
                         ...(categories && draft.category.trim() ? { category: draft.category.trim() } : {}),
                       },
-                      false,
-                      true,
+                      { quickAdd: true },
                     );
                   }
                 }}
@@ -1513,7 +1612,7 @@ function Board({
                       // An undated item can be outside the first page.
                       if (!items.some((task) => task.id === id)) {
                         selectedRef.current = id;
-                        void refresh(undefined, true);
+                        void refresh(undefined, { manual: true });
                       }
                     }}
                   >
@@ -1525,11 +1624,24 @@ function Board({
           </div>
           {undo && (
             <div className="tt-undo" role="status">
-              已移除待办
+              <span>
+                {"done" in undo ? (undo.done ? "已完成 · " : "已重新打开 · ") + undo.title : "已移除待办"}
+              </span>
               <button
                 type="button"
-                disabled={working}
-                onClick={() => void refresh({ op: "restore", id: undo.id, revision: String(undo.revision) })}
+                disabled={working || !!edits?.has(undo.id)}
+                onClick={() =>
+                  void refresh(
+                    {
+                      ...("done" in undo
+                        ? { op: "check", done: undo.done ? "no" : "yes" }
+                        : { op: "restore" }),
+                      id: undo.id,
+                      revision: String(undo.revision),
+                    },
+                    { undoing: true },
+                  )
+                }
               >
                 <RotateCcw size={13} />
                 撤销
@@ -1697,23 +1809,6 @@ function Board({
                 working={working}
                 change={(mode) => void refresh({ op: "capture", mode })}
               />
-            ) : fields.pending ? (
-              fields.failed ? (
-                <div role="alert">
-                  任务内容暂时不可用。
-                  <button
-                    type="button"
-                    onClick={() => {
-                      fields.retry();
-                      void refresh(undefined, true);
-                    }}
-                  >
-                    重新读取
-                  </button>
-                </div>
-              ) : (
-                <p role="status">正在读取完整任务…</p>
-              )
             ) : item?.task_state ? (
               <TaskDetail
                 host={host}
@@ -1722,14 +1817,16 @@ function Board({
                 version={item.version!}
                 syncedAt={syncedAt}
                 active={active && online}
-                blocked={working || !!edits?.has(item.id)}
+                blocked={working || !!fields.pending || !!edits?.has(item.id)}
                 open={open}
                 openTask={openTask}
-                onChanged={() => void refresh(undefined, true)}
+                onChanged={() => void refresh(undefined, { manual: true })}
                 tools={(task) => (task.id === item.id ? meta(item, task.prompt) : null)}
                 notes={notes}
                 copyResult={(task) => receipt(task.id, task.result!)}
               />
+            ) : fields.pending ? (
+              notes
             ) : item ? (
               <>
                 {!(edits?.has(item.id) && item.source === "manual" && item.state === "queued") && (
@@ -1794,7 +1891,7 @@ function Board({
                         )}
                       </header>
                       <Assignee
-                        key={item.id}
+                        {...assignee}
                         bots={data?.bots ?? []}
                         disabled={working || !!edits?.has(item.id)}
                         send={(botId) =>

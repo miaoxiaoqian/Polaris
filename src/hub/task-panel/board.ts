@@ -422,7 +422,11 @@ export class TaskBoard {
         );
         if (!row || !["queued", "checked"].includes(row.state)) throw new HubError("task_not_editable", 409);
         const target = done ? "checked" : "queued";
-        if (row.state !== target) await this.changePersonal(owner, input.id, target);
+        if (row.state === target) return;
+        // The row may leave the filtered page or change again before the
+        // next read. Only this write's revision can undo its own change.
+        const saved = await this.changePersonal(owner, input.id, target);
+        if (saved) return { checkChange: { id: input.id, revision: saved.revision, done } };
         return;
       }
       if (input.op === "capture") {

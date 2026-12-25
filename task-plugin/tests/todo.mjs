@@ -126,6 +126,35 @@ export async function testTodos({ hub, page, tasks, button, out }) {
   await check("重新打开 整理用户访谈记录").waitFor();
   await check("重新打开 整理用户访谈记录").click();
   await check("标记完成 整理用户访谈记录").waitFor();
+  if (process.env.QA_SHARED) {
+    const undo = tasks.locator(".tt-undo");
+    await undo.getByText(/已重新打开.*整理用户访谈记录/).waitFor();
+    await button("撤销").click();
+    await undo.waitFor({ state: "detached" });
+    await check("重新打开 整理用户访谈记录").click();
+    await undo.getByText(/已重新打开.*整理用户访谈记录/).waitFor();
+    const current = async () =>
+      (await hub.taskPanel.board.read("owner", {})).items.find((r) => r.text === "整理用户访谈记录");
+    const reopened = await current();
+    const updated = memo + " 已补充。";
+    await action({
+      op: "update",
+      id: reopened.id,
+      revision: String(reopened.revision),
+      deadline: reopened.deadline,
+      notes: updated,
+    });
+    await button("撤销").click();
+    await tasks.getByText(/任务已更新，未撤销/).waitFor();
+    assert.equal(await undo.count(), 0);
+    const protectedItem = await current();
+    assert.equal(protectedItem.state, "queued");
+    assert.equal(protectedItem.notes, updated);
+    assert.equal(protectedItem.revision, reopened.revision + 1);
+    await button("刷新任务").click();
+    await row("整理用户访谈记录").getByText(updated).waitFor();
+    console.log("PASS: undo reopens or completes only the acknowledged version, preserving a later edit");
+  }
   assert.equal(await attempts(), before);
   await tasks.locator(".tt-tabs button").filter({ hasText: "今天" }).click();
   assert.equal(await tasks.locator(".tt-row").count(), 2);
@@ -187,8 +216,14 @@ export async function testTodos({ hub, page, tasks, button, out }) {
   await row("产品评审纪要").waitFor({ state: "hidden" });
   assert.equal(await tasks.locator(".tt-row").count(), 1);
   assert.equal(await row("准备周会").count(), 1);
-  await origin.selectOption("all");
-  await category.selectOption("all");
+  await quick.fill("核对报销凭证");
+  await origin.selectOption("weixin");
+  await button("清除筛选").click();
+  assert.equal(await category.inputValue(), "all");
+  assert.equal(await quick.inputValue(), "核对报销凭证");
+  await quick.press("Enter");
+  await row("核对报销凭证").waitFor();
+  assert.equal(await line("核对报销凭证").locator(".tt-category").count(), 0);
   await changeCategory("准备周会", "会议", "");
   await changeCategory("产品评审纪要", "会议", "");
   console.log("PASS: category edits, quick-entry inheritance, combined source filter and clearing");
@@ -326,7 +361,33 @@ export async function testTodos({ hub, page, tasks, button, out }) {
     await tasks.locator(".tt-note").filter({ hasText: "保存期间补写的内容" }).waitFor();
     await button("关闭详情").click();
     console.log("PASS: a delayed save cannot erase a new edit of the same task");
+    await changeCategory("核对报销凭证", "", "财务");
+    await category.selectOption(":财务");
     await button("添加待办").click();
+    await quick.fill("核对税单");
+    await slowReceipt(
+      "create",
+      () => quick.press("Enter"),
+      () => category.selectOption("all"),
+    );
+    assert.equal(await quick.inputValue(), "");
+    assert.equal(await line("核对税单").locator(".tt-category").innerText(), "财务");
+    assert.equal(await category.inputValue(), "all");
+    await quick.fill("汇总项目更新");
+    await slowReceipt(
+      "create",
+      () => quick.press("Enter"),
+      async () => {
+        await quick.fill("继续核对明细");
+        await category.selectOption(":财务");
+      },
+    );
+    assert.equal(await quick.inputValue(), "继续核对明细");
+    await quick.press("Enter");
+    await row("继续核对明细").waitFor();
+    assert.equal(await line("继续核对明细").locator(".tt-category").innerText(), "财务");
+    await category.selectOption("all");
+    console.log("PASS: changing the category mid-save preserves only the next quick entry");
     await quick.fill("等待回执时查找清单");
     const search = tasks.getByLabel("搜索任务");
     await slowReceipt(
@@ -575,8 +636,36 @@ export async function testTodos({ hub, page, tasks, button, out }) {
     await deliver(m, "已整理首轮结果。");
     await button("要求修改").click();
     await tasks.getByLabel("修改意见").fill("仅针对第一版");
-    // Another device asks for a new delivery while this one is still editing.
     const item = (await hub.taskPanel.board.read("owner", {})).items.find((r) => r.source === "weixin");
+    // A personal note refresh must not reset the independent delivery editor.
+    const longNote = "私人提醒，等待核对。".repeat(24) + "末尾核对标志";
+    await action({
+      op: "update",
+      id: item.id,
+      revision: String(item.revision),
+      notes: longNote,
+      deadline: item.deadline || "",
+    });
+    await button("刷新任务").click();
+    await tasks.locator(".tt-note").filter({ hasText: longNote }).waitFor();
+    assert.equal(await tasks.getByLabel("修改意见").inputValue(), "仅针对第一版");
+    console.log("PASS: feedback survives a full note reload on the same delivery");
+    // Only the host can match a term beyond the local note preview.
+    await button("关闭详情").click();
+    const search = tasks.getByLabel("搜索任务");
+    await search.fill("末尾核对标志");
+    await row("发布清单").click();
+    await button("要求修改").click();
+    const feedback = tasks.getByLabel("修改意见");
+    await feedback.fill("仅针对第一版");
+    await button("刷新任务").click();
+    await page.waitForFunction(() => document.querySelector(".tt-refresh")?.disabled === false);
+    await row("发布清单").waitFor();
+    assert.equal(await feedback.count(), 1, "a full-text query refresh closed the review editor");
+    assert.equal(await feedback.inputValue(), "仅针对第一版");
+    await search.clear();
+    console.log("PASS: a manual refresh keeps the review open on a host-only search match");
+    // Another device asks for a new delivery while this one is still editing.
     const engine = hub.superAgentEngine;
     const { task } = await engine.taskDetail("owner", item.id);
     await engine.decideDelivery("owner", item.id, "revise", task.version, "补充测试记录");
@@ -601,7 +690,35 @@ export async function testTodos({ hub, page, tasks, button, out }) {
   await button("要求修改").click();
   assert.equal(await tasks.getByLabel("修改意见").inputValue(), "");
   await tasks.getByLabel("修改意见").fill("请附上验证明细");
-  await button("保存修改意见").click();
+  if (process.env.QA_SHARED) {
+    // Hold both post-write reads. The old delivery must not be actionable
+    // during the gap between a confirmed revision and its refreshed details.
+    const engine = hub.superAgentEngine;
+    const { promise: gate, resolve: release } = Promise.withResolvers();
+    const detail = engine.taskDetail;
+    const board = hub.taskPanel.read;
+    engine.taskDetail = async function (...args) {
+      await gate;
+      return detail.apply(this, args);
+    };
+    hub.taskPanel.read = async function (...args) {
+      await gate;
+      return board.apply(this, args);
+    };
+    try {
+      await button("保存修改意见").click();
+      await tasks.getByText("已保存修改意见，请核对后派发。").waitFor();
+      for (const name of ["验收通过", "要求修改", "派发", "审批并派发"]) {
+        const target = button(name);
+        if (await target.count()) assert.equal(await target.isEnabled(), false, name);
+      }
+    } finally {
+      hub.taskPanel.read = board;
+      engine.taskDetail = detail;
+      release();
+    }
+    console.log("PASS: a delayed read cannot re-enable actions on a superseded delivery");
+  } else await button("保存修改意见").click();
   await button("派发").or(button("审批并派发")).waitFor();
   assert.equal(await attempts(), expectedAttempts);
   assert.equal(await row("发布清单").count(), 1);

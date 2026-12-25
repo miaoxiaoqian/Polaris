@@ -634,8 +634,11 @@ it("survives forward and backward NTP wall-clock jumps without dropping control 
   screen.serviceLeaseDenied(epoch, j.session.id, lease.leaseId, "screen_takeover_unavailable");
   expect(out.messages.at(-1)).toMatchObject({ type: "state", session: { state: "viewing", reason: "screen_takeover_unavailable" } });
   expect(logs.some(line => line.includes("screen_control_released") && line.includes("reason=screen_takeover_unavailable"))).toBe(true);
-  await hub.store.flushAudit();
-  const auditRow = await hub.store.db.get<{ kind: string; detail_json: string }>("SELECT kind, detail_json FROM audit_log WHERE kind='screen.control.released' ORDER BY id DESC LIMIT 1");
+  // The release queues a normal audit insert. Read behind it in the same
+  // queue. Flushing aggregated rejections does not wait for normal inserts.
+  const auditRow = await hub.store.db.serial(() => hub.store.db.get<{ kind: string; detail_json: string }>(
+    "SELECT kind, detail_json FROM audit_log WHERE kind='screen.control.released' ORDER BY id DESC LIMIT 1",
+  ));
   expect(auditRow?.kind).toBe("screen.control.released");
   expect(JSON.parse(auditRow!.detail_json)).toMatchObject({ sessionId: j.session.id, reason: "screen_takeover_unavailable", transport: "tcp" });
 });

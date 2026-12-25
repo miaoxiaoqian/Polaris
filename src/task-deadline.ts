@@ -8,8 +8,15 @@ export function dayBounds(now = new Date()) {
   const today = new Date(now);
   today.setHours(0, 0, 0, 0);
   const tomorrow = new Date(today);
-  tomorrow.setDate(today.getDate() + 1);
-  return { day: localDay(today), start: today.toISOString(), end: tomorrow.toISOString() };
+  // Midnight can be skipped. Do not carry a 01:00 start into the next day.
+  tomorrow.setHours(24, 0, 0, 0);
+  return {
+    day: localDay(today),
+    start: today.toISOString(),
+    end: tomorrow.toISOString(),
+    asOf: now.toISOString(),
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  };
 }
 export function validDeadline(value: string) {
   if (!value) return true;
@@ -33,7 +40,8 @@ export function toDeadline(day: string, time = "") {
 }
 export function dueAt(value?: string | null) {
   if (!value) return Infinity;
-  return Date.parse(value.length === 10 ? value + "T23:59:59.999" : value);
+  // Some zones repeat or skip the last hour. Use the start of the next day.
+  return value.length === 10 ? Date.parse(value + "T24:00:00") - 1 : Date.parse(value);
 }
 export function displayDeadline(value: string, now: number) {
   const { day, time } = deadlineParts(value);
@@ -125,7 +133,11 @@ function setCalendarDay(date: Date, day: string): boolean {
   return true;
 }
 
-export function messageDeadline(text: string, reference: number, source: "message" | "draft" = "message") {
+export function messageDeadline(
+  text: string,
+  reference: number,
+  source: "message" | "draft" | "reschedule" = "message",
+) {
   if (!Number.isFinite(new Date(reference).getTime()) || reference < 1) return "";
   const body = text.slice(0, 4000).normalize("NFKC").trimStart();
   let found = "";
@@ -155,7 +167,12 @@ export function messageDeadline(text: string, reference: number, source: "messag
       /\s$/u.test(clock) &&
       /^\p{L}/u.test(rest) &&
       !/^(?:后|开始|结束|左右)/u.test(rest);
-    if ((!scheduled && !suffix.test(rest) && !prefix.test(before)) || historical.test(rest)) continue;
+    if (source === "reschedule") {
+      // A write must consume the whole argument. Extracting one date from
+      // “明天还是后天” or a spoken correction could silently replace a deadline.
+      if (match.index !== 0 || !/^(?:之前|以前|前|截止)?$/u.test(body.slice(day.length + clock.length)))
+        return "";
+    } else if ((!scheduled && !suffix.test(rest) && !prefix.test(before)) || historical.test(rest)) continue;
     if (hour && timeRangeOrZone.test(rest)) return "";
     if (/^[\d:]|^T\d|^[零一二两三四五六七八九十]{1,3}\s*[点时分]/u.test(rest)) return "";
     const date = new Date(reference);

@@ -228,6 +228,29 @@ try {
     console.log(JSON.stringify(results));
     await button("关闭详情").click();
     assert.equal(await tasks.locator(".tt-row").count(), 300, "out-of-page focus leaked into the list");
+    const tabs = tasks.locator(".tt-tabs");
+    const allCount = tabs.getByRole("button").first().locator("small");
+    assert.equal(await allCount.textContent(), "999+");
+    assert.ok(Number(await allCount.getAttribute("title")) >= 5000);
+    for (const width of [957, 1024, 1080]) {
+      await page.setViewportSize({ width, height: 800 });
+      // Size the widest possible set of counters without changing React's nodes.
+      const fits = await tabs.evaluate((el) => {
+        const probe = el.cloneNode(true);
+        for (const button of probe.querySelectorAll("button")) {
+          const count = button.querySelector("small") ?? button.appendChild(document.createElement("small"));
+          count.textContent = "999+";
+        }
+        el.replaceWith(probe);
+        try {
+          return probe.clientWidth > 0 && probe.scrollWidth <= probe.clientWidth + 1;
+        } finally {
+          probe.replaceWith(el);
+        }
+      });
+      assert.ok(fits, "status filters overflow at " + width);
+    }
+    console.log("PASS: all six filters fit with four-digit totals and retain the real count");
     for (const width of [1330, 375, 320]) {
       await page.setViewportSize({ width, height: width === 320 ? 568 : 800 });
       await page.waitForTimeout(250);

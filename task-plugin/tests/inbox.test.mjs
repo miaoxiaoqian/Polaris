@@ -46,6 +46,7 @@ test("iLink: exact uint64 ids, scanner DMs only, never group or self messages", 
 
 import { taskFromMessage } from "../../src/hub/task-panel/inbox.ts";
 import {
+  dayBounds,
   validDeadline,
   deadlineParts,
   localDay,
@@ -53,6 +54,22 @@ import {
   toDeadline,
   messageDeadline,
 } from "../../src/task-deadline.ts";
+
+test("today ends at the next local date even when midnight or the last hour changes", () => {
+  const original = process.env.TZ;
+  try {
+    process.env.TZ = "America/Santiago";
+    // September 8 started at 01:00. September 9 still starts at 00:00.
+    const spring = dayBounds(new Date("2024-09-08T16:00:00Z"));
+    assert.equal(spring.start, "2024-09-08T04:00:00.000Z");
+    assert.equal(spring.end, "2024-09-09T03:00:00.000Z");
+    // April 6 had two 23:30s. An all-day item must outlast both.
+    assert.equal(dueAt("2024-04-06") + 1, Date.parse("2024-04-07T04:00:00Z"));
+  } finally {
+    if (original === undefined) delete process.env.TZ;
+    else process.env.TZ = original;
+  }
+});
 
 test("local rules keep explicit tasks and ignore chatter, replies and withdrawals", () => {
   for (const text of [

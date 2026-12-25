@@ -48,6 +48,32 @@ async function setup(t) {
   return { hub, session, act, create, read, run, asks, watched };
 }
 
+test("overdue messages filter by the sending day and instant before numbering, without reaching an agent", async (t) => {
+  const { create, run, asks } = await setup(t);
+  const sentAt = new Date(2028, 1, 29, 10, 0).getTime();
+  await create("早前的账单", { deadline: "2028-02-28" });
+  await create("定时的提案", { deadline: new Date(sentAt - 60000).toISOString() });
+  await create("还未到期", { deadline: "2028-02-29" });
+  await create("没有日期");
+  for (const query of [
+    "查看逾期任务",
+    "我有哪些逾期的待办？",
+    "帮我看一下逾期任务。",
+    "哪些任务已经逾期了？",
+    "我的逾期任务有哪些？",
+  ]) {
+    const list = await run(query, { sentAt, infer: true });
+    assert.match(list, /^已逾期.*1\. 早前的账单.*2\. 定时的提案/su, query);
+    assert.doesNotMatch(list, /还未到期|没有日期/);
+    assert.match(list, /改期 1 明天/);
+  }
+  assert.match(await run("改期 2 明天", { sentAt }), /已改到/);
+  assert.match(await run("完成 1", { sentAt }), /已完成/);
+  assert.match(await run("逾期", { sentAt }), /没有逾期/);
+  assert.match(await run("完成 1", { sentAt }), /编号已失效/);
+  assert.equal(asks.length, 0);
+});
+
 test("mobile task capture uses the original sending day across midnight and deduplicates each channel", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date(2028, 2, 1, 0, 2).getTime() });
   const { run, read, asks, watched } = await setup(t);
@@ -110,6 +136,50 @@ test("a delayed list uses its sending day and an older action cannot target a ne
   assert.deepEqual(asks, []);
 });
 
+test("a late list cannot replace the newer numbers the sender used, even after an edit", async (t) => {
+  const { create, run, read, asks } = await setup(t);
+  const work = await create("提交周报", { category: "工作" });
+  const home = await create("买水果", { category: "生活" });
+  const now = Date.now();
+  assert.match(await run("待办 工作", { sentAt: now - 4000 }), /1\. 提交周报/);
+  // The user sent the following completion after seeing work, before the
+  // older home query arrived at the host.
+  const late = await run("待办 生活", { sentAt: now - 5000 });
+  assert.match(await run("完成 1", { sentAt: now - 3000 }), /已完成「提交周报」/);
+  assert.doesNotMatch(late, /买水果/);
+  assert.equal((await read()).items.find((r) => r.id === work).state, "done");
+  assert.equal((await read()).items.find((r) => r.id === home).state, "queued");
+
+  assert.match(await run("待办 生活", { sentAt: now - 2000 }), /买水果/);
+  assert.match(await run("分类 1 采购", { sentAt: now }), /移至采购/);
+  assert.doesNotMatch(await run("已完成", { sentAt: now - 1000 }), /提交周报/);
+  assert.match(await run("改期 1 明天", { sentAt: now }), /买水果/);
+  assert.equal((await read({ item: work })).deadline, "");
+  assert.deepEqual(asks, []);
+});
+
+test("late lists cannot revive numbers cleared by a reset or a concurrent desktop edit", async (t) => {
+  const { create, run, act, read, asks } = await setup(t);
+  const id = await create("核对计划");
+  const now = Date.now();
+  await run("待办", { sentAt: now - 6000 });
+  await run("新对话", { sentAt: now - 4000 });
+  await run("待办", { sentAt: now - 5000 });
+  assert.match(await run("完成 1", { sentAt: now - 4000 }), /编号已失效/);
+
+  assert.match(await run("待办", { sentAt: now - 4000 }), /核对计划/);
+  await act({ op: "update", id, revision: "0", deadline: "", notes: "电脑修改" });
+  assert.match(await run("分类 1 工作", { sentAt: now - 2000 }), /已有变化/);
+  await run("待办", { sentAt: now - 3000 });
+  assert.match(await run("完成 1", { sentAt: now - 1000 }), /编号已失效/);
+  assert.equal((await read()).items[0].state, "queued");
+
+  // Same-second messages are normal for channels with coarse timestamps.
+  assert.match(await run("待办", { sentAt: now }), /核对计划/);
+  assert.match(await run("完成 1", { sentAt: now }), /已完成「核对计划」/);
+  assert.deepEqual(asks, []);
+});
+
 test("spoken reminders and numbered actions tolerate natural prefixes and speech punctuation", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date(2028, 1, 29, 8).getTime() });
   const { run, read, asks } = await setup(t);
@@ -158,7 +228,82 @@ test("spoken questions read status without changing tasks, explicit commands kee
   assert.deepEqual(asks, []);
 });
 
+test("full-width mobile numbers stay on the task path without normalizing category names", async (t) => {
+  const { create, run, read, asks } = await setup(t);
+  const id = await create("核对表格");
+  await run("待办");
+  for (const text of ["完成第９条", "分类 1２ 工作", "改期 ０ 明天", "分类 １、２ 工作"]) {
+    assert.match(await run(text), /编号/, text);
+  }
+  assert.match(await run("完成 １？"), /核对表格/);
+  assert.equal((await read({ item: id })).revision, 0);
+  assert.match(await run("分类，第１条，项目０２"), /已移至项目０２/);
+  assert.equal((await read({ item: id })).category, "项目０２");
+  assert.match(await run("把第１条改到明天"), /已改到/);
+  assert.match(await run("把第１条标记为完成"), /已完成/);
+  assert.deepEqual(asks, []);
+});
+
+test("rescheduling accepts one complete date and never picks a date from alternatives or a retraction", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2031, 4, 1, 10).getTime() });
+  const { create, run, read, asks } = await setup(t);
+  const id = await create("准备材料", { deadline: "2031-05-05", category: "工作" });
+  await run("待办");
+  const original = await read({ item: id });
+  for (const text of [
+    "改期 1 明天还是后天",
+    "改期 1 明天，算了，改到后天",
+    "改期 1 明天 10:00，后天 11:00",
+    "改期 1 明天上午十点或下午三点",
+    "改期 1 明天先不用改了",
+    "改期 1 明天 25:00",
+    "改期 1 2031-02-29",
+  ]) {
+    assert.match(await run(text), /日期/, text);
+    assert.deepEqual(await read({ item: id }), original);
+  }
+  for (const [text, deadline] of [
+    ["改期 1 明天下午三点", new Date(2031, 4, 2, 15).toISOString()],
+    ["改期 1 明天 3:30 PM", new Date(2031, 4, 2, 15, 30).toISOString()],
+    ["改期 1，6 月 3 日下午两点前", new Date(2031, 5, 3, 14).toISOString()],
+    ["改期 1 2031-05-09", "2031-05-09"],
+    ["改期 1 清除", ""],
+  ]) {
+    assert.match(await run(text), /已改到|已清除/);
+    assert.equal((await read({ item: id })).deadline, deadline);
+  }
+  assert.deepEqual(asks, []);
+});
+
+test("multiple task numbers never turn into a category or a partial write", async (t) => {
+  const { create, run, read, asks } = await setup(t);
+  const id = await create("核对预算", { deadline: "2031-05-01" });
+  await create("起草计划");
+  await run("待办");
+  const original = (await read()).items;
+  for (const text of [
+    "分类1、2 工作",
+    "分类 1 和 2 工作",
+    "分类 1, 2 工作",
+    "分类 1 到 2 工作",
+    "分类第一条到第二条工作",
+    "分类 1、２ 工作",
+    "改期第一条和第二条明天",
+    "完成 1、2",
+  ]) {
+    assert.match(await run(text), /逐条|一次.*一条/, text);
+    assert.deepEqual((await read()).items, original);
+  }
+  for (const category of ["2026 预算", "项目 2", "2 期", "一季度", "到货提醒"]) {
+    await run("分类 1 " + category);
+    assert.equal((await read({ item: id })).category, category);
+  }
+  assert.match(await run("分类，第一个，2026 预算。"), /移至2026 预算/);
+  assert.deepEqual(asks, []);
+});
+
 test("numbered actions follow the displayed task ID, preserve private details, and reject stale revisions", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2031, 4, 1, 23, 50).getTime() });
   const { create, act, run, read, asks } = await setup(t);
   const notes = "个人备注只留在主机",
     criteria = "内部验收要求";
@@ -178,8 +323,7 @@ test("numbered actions follow the displayed task ID, preserve private details, a
   assert.equal((await read()).items.find((r) => r.id === second).state, "done");
   assert.match(await run("已完成"), /核查资料/);
   await run("查看分类 工作");
-  const sentAt = new Date(2031, 4, 1, 23, 50).getTime();
-  assert.match(await run("改期 1 明天 15:00", { sentAt }), /已改到/);
+  assert.match(await run("改期 1 明天 15:00"), /已改到/);
   const edited = await detail();
   assert.equal(edited.deadline, new Date(2031, 4, 2, 15).toISOString());
   assert.equal(edited.notes, notes);

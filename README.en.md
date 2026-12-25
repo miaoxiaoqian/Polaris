@@ -19,7 +19,9 @@ Each task can have one category. Select **未分类** (Uncategorized) or the cur
 
 To reschedule an open task, select its date and choose **保存日期**. **清除截止时间** removes the deadline immediately. With session storage available, choose **继续编辑草稿** below the list to resume a new task after refreshing the same tab. Save before closing the window.
 
-Right-click or long-press a completed text message and choose **加入待办** to add it to your list. Deadlines affect sorting and overdue labels only.
+Choose **逾期** to see open tasks past their deadline. If you set only a date, the task becomes overdue when the next day begins in your time zone. If you complete or reopen a personal task by mistake, choose **撤销** within 10 seconds.
+
+Right-click or long-press a completed text message and choose **加入待办** to add it to your list. A deadline never starts an agent.
 
 ## Feishu, WeChat and voice
 

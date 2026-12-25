@@ -126,6 +126,37 @@ test("failed text invalidates both lists while an unconfirmed voice attachment p
   assert.equal((await state()).find((r) => r.text === "核对图纸").state, "queued");
 });
 
+test("late queries cannot restore numbering after a failed private text reply", async (t) => {
+  const { deliver, replies, hub } = await fixture(t);
+  const now = Date.now();
+  const send = (text, offset, reply) =>
+    deliver(text, {
+      source: "weixin",
+      settings: { sinceMs: now - 30_000 },
+      channel: { sentAt: now + offset, ...(reply && { reply }) },
+    });
+  const failure = async () => {
+    throw Error("offline");
+  };
+  await send("任务：整理资料", -9000);
+  for (const [message, offset] of [
+    ["待办", -5000],
+    ["帮助", -1000],
+  ]) {
+    await send("待办", offset - 2000);
+    assert.match(replies.at(-1), /1\. 整理资料/);
+    await send(message, offset, failure);
+    await send("待办", offset - 1000);
+    await send("完成 1", offset);
+    assert.match(replies.at(-1), /编号已失效/);
+  }
+  const { items } = await hub.taskPanel.board.read("owner", {});
+  assert.equal(items[0].state, "queued");
+  await send("待办", 0);
+  await send("完成 1", 0);
+  assert.match(replies.at(-1), /已完成「整理资料」/);
+});
+
 test("unconfirmed replies distinguish a dropped connection from a permission denial and never resend", async (t) => {
   const { deliver, mobile, request } = await fixture(t);
   for (const [source, reason, status] of [

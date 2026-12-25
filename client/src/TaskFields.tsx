@@ -444,7 +444,12 @@ export function NoteFields({
     notes,
     criteria: item.criteria ?? "",
   };
-  const draft = stored?.recovered ? fillRecoveredFields(stored, fields) : stored;
+  // During a conflict, new edits start from the values on screen. Keep the
+  // original merge bases only for fields the user has already changed.
+  const draft =
+    stored && (stored.recovered || stored.revision !== revision)
+      ? fillRecoveredFields(stored, fields)
+      : stored;
   const [focusCategory, setFocusCategory] = useState(false);
   const begin = () => {
     setFocusCategory(false);

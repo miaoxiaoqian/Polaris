@@ -3345,6 +3345,8 @@ export class HubServer {
           source: url.searchParams.get("source") ?? "",
           category: url.searchParams.get("category") ?? undefined,
           day:url.searchParams.get("day")??"",start:url.searchParams.get("start")??"",end:url.searchParams.get("end")??"",
+          asOf: url.searchParams.get("asOf") ?? undefined,
+          timeZone: url.searchParams.get("timeZone") ?? undefined,
         } : undefined);
         if (unified && req.method==="GET") {
           // Keep last-sync clocks fresh while unchanged rows stay on the device.

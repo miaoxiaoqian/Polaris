@@ -182,7 +182,7 @@ export class MobileBridge {
     } catch (error) {
       // Delivery is ambiguous. Neither the prior numbers nor the replacement
       // list can safely be assumed to be the one visible on the phone.
-      peer.actions.clearNumbers();
+      peer.actions.clearNumbers(sentAt);
       signal.throwIfAborted();
       const reason = error instanceof Error ? error.message : "";
       this.status[source] =

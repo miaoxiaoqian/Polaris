@@ -174,6 +174,17 @@ try {
   // scroll container or covered by the adjacent detail button.
   for (const width of [320, 375, 390]) {
     await page.setViewportSize({ width, height: 844 });
+    const tabs = tasks.locator(".tt-tabs");
+    assert.equal(await tabs.getByRole("button").count(), 6);
+    assert.ok(await tabs.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+    const controls = await tasks
+      .locator(".tt-tabs button, .tt-tools input, .tt-tools select")
+      .evaluateAll((filters) => filters.map((filter) => [filter.offsetWidth, filter.offsetHeight]));
+    assert.equal(controls.length, 9);
+    assert.ok(
+      controls.every(([w, h]) => w >= 44 && h >= 44),
+      JSON.stringify({ width, controls }),
+    );
     const area = await touchTarget.evaluate((label) => {
       const rect = label.getBoundingClientRect();
       const inside = [1, rect.width - 1].every((x) =>
@@ -191,6 +202,28 @@ try {
   assert.equal(await completed.evaluate((input) => getComputedStyle(input, "::before").content), "none");
   await completed.tap();
   await tasks.getByRole("checkbox", { name: /标记完成 .*整理访谈记录/ }).waitFor();
+  // A completed row disappears from a filtered list. Reverse the actual
+  // write while staying in this view, without hunting for it in history.
+  const pendingTab = tasks.getByRole("button", { name: /^待处理/ });
+  await pendingTab.tap();
+  await touchTarget.tap();
+  await row.waitFor({ state: "hidden" });
+  const undo = tasks.locator(".tt-undo");
+  await undo.getByText(/已完成.*整理访谈记录/).waitFor({ timeout: 2500 });
+  await capture("phone-undo");
+  await aboveKeyboard(undo.getByRole("button", { name: "撤销" }));
+  await undo.getByRole("button", { name: "撤销" }).tap();
+  await row.waitFor();
+  assert.equal(await pendingTab.getAttribute("aria-pressed"), "true");
+  assert.ok((await row.innerText()).includes(memo));
+  await undo.waitFor({ state: "detached" });
+  await tasks.getByRole("button", { name: /^全部(\s*\d+)?$/ }).tap();
+  console.log("PASS: undo a completed task on the phone without leaving the active list");
+  // Searching immediately after a reopen must still leave one result
+  // tappable above a landscape keyboard, even while undo is available.
+  await touchTarget.tap();
+  await completed.tap();
+  await undo.getByText(/已重新打开/).waitFor();
   // A tap on a search result blurs the search input before the click.
   // Keep the target stable and preserve the unfinished quick entry.
   await button("添加待办").tap();
@@ -202,6 +235,9 @@ try {
   await tasks.locator('.tt-rows[aria-busy="false"]').waitFor();
   await aboveKeyboard(search);
   await aboveKeyboard(row.getByText("明早九点前整理访谈记录", { exact: true }));
+  await keyboard(page, 0);
+  await aboveKeyboard(undo.getByRole("button", { name: "撤销" }));
+  await keyboard(page, 196);
   await row.tap();
   await tasks.locator(".tt-note").filter({ hasText: memo }).waitFor();
   await keyboard(page, 0);

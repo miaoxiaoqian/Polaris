@@ -1,5 +1,8 @@
+import { CronDate } from "croner";
 import type { HubDatabase } from "../database.js";
+import { normalizeCronTimezone } from "../../state/cron-timezone.js";
 import type { TaskState } from "../../superagent/types.js";
+import { dueAt, localDay, validDeadline } from "../../task-deadline.js";
 
 export type PanelView = {
   search?: string;
@@ -14,6 +17,8 @@ export type PanelView = {
   day?: string;
   start?: string;
   end?: string;
+  asOf?: string;
+  timeZone?: string;
 };
 type Row = {
   id: string;
@@ -37,6 +42,7 @@ const filters = {
   active: "state='active'",
   closed: "closed",
   today: "NOT closed AND due_today",
+  overdue: "NOT closed AND past_due",
 } as const;
 
 // Used by both the task list and the private progress notices. A child
@@ -80,6 +86,50 @@ function searchTerm(word: string) {
 const countSQL = `SELECT json_object(${Object.entries(filters)
   .map(([key, expression]) => `'${key}',COUNT(CASE WHEN ${expression} THEN 1 END)`)
   .join(",")}) AS totals FROM matched`;
+
+// Only memoize a pure zone/date conversion, never a task or a query result.
+const calendarEnds = new Map<string, string>();
+
+// A calendar deadline belongs at the end of its own day in the viewer's
+// zone. Using today's offset for every date can swap rows across a page
+// boundary at a clock change.
+async function calendarOrder(db: HubDatabase, owner: string, view?: PanelView) {
+  const zone = view?.timeZone && view.timeZone.length <= 64 && normalizeCronTimezone(view.timeZone);
+  if (!zone) {
+    // Older clients send only a day and the instant its midnight started.
+    const offset = Date.parse(view?.start ?? "") - Date.parse((view?.day ?? "") + "T00:00:00.000Z");
+    return {
+      end: "julianday(deadline)+?",
+      args: [1 + ((Number.isFinite(offset) ? offset : 0) - 1) / 86400000],
+    };
+  }
+  // SQLite cannot disambiguate a repeated final hour. Convert each distinct
+  // calendar date once, without loading titles, notes or results.
+  const local = zone === Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const days = await db.all<{ deadline: string }>(
+    "SELECT DISTINCT deadline FROM task_plugin_details WHERE owner_id=? AND length(deadline)=10",
+    [owner],
+  );
+  const ends: Record<string, string> = {};
+  for (const { deadline } of days) {
+    const key = zone + "/" + deadline;
+    let end = calendarEnds.get(key);
+    if (!end) {
+      if (!validDeadline(deadline)) continue;
+      const instant = local ? dueAt(deadline) : new CronDate(deadline + "T24:00:00", zone).getTime() - 1;
+      end = new Date(instant).toISOString();
+      if (calendarEnds.size >= 8192) calendarEnds.clear();
+      calendarEnds.set(key, end);
+    }
+    ends[deadline] = end;
+  }
+  return {
+    dates: ", calendar AS MATERIALIZED (SELECT key AS local_day, value AS day_end FROM json_each(?))",
+    join: " LEFT JOIN calendar ON local_day=deadline",
+    end: "julianday(day_end)",
+    args: [JSON.stringify(ends)],
+  };
+}
 
 // Page on IDs first. In particular, SQLite must not materialize a large
 // result, prompt or long note for each row just to sort the inbox.
@@ -144,16 +194,17 @@ export async function readBoard(db: HubDatabase, owner: string, view?: PanelView
   ), matched AS ${terms.length ? "MATERIALIZED" : ""} (
     SELECT id,managed,source,closed,deadline,recent,sequence,needs_acceptance,child_attention,
       CASE WHEN child_attention OR needs_acceptance THEN 'review' ELSE state END AS state,
-      (deadline=? OR (length(deadline)>10 AND deadline>=? AND deadline<?)) AS due_today
+      (deadline=? OR (length(deadline)>10 AND deadline>=? AND deadline<?)) AS due_today,
+      CASE WHEN length(deadline)=10 THEN deadline<? ELSE deadline<? END AS past_due
     FROM combined ${source ? "WHERE source=?" : ""}
   )`;
-  bindings.push(view?.day ?? "", view?.start ?? "", view?.end ?? "");
+  // All-day tasks expire at the next local midnight. Instants compare in
+  // UTC. Do both before paging, including for messages delivered later.
+  const asOf = view?.asOf?.length === 24 && validDeadline(view.asOf) ? view.asOf : new Date().toISOString();
+  const day = view?.day?.length === 10 && validDeadline(view.day) ? view.day : localDay(new Date(asOf));
+  bindings.push(view?.day ?? "", view?.start ?? "", view?.end ?? "", day, asOf);
   if (source) bindings.push(source);
-  // Untimed dates are due at the end of the selected local day. Use the
-  // client's offset for ordering across calendar and timed records.
-  const start = Date.parse(view?.start ?? "");
-  const midnight = Date.parse((view?.day ?? "") + "T00:00:00.000Z");
-  const offset = Number.isFinite(start - midnight) ? start - midnight : 0;
+  const order = await calendarOrder(db, owner, view);
   // Count the matched keys in the same statement as the search. A separate
   // count would scan all long notes, prompts and results twice on every page.
   const totals = terms.length ? `,(${countSQL}) AS totals` : "";
@@ -170,11 +221,12 @@ export async function readBoard(db: HubDatabase, owner: string, view?: PanelView
     needs_acceptance: number;
   }>(
     candidates +
-      ` SELECT id,managed,state,child_attention,needs_acceptance${totals} FROM matched
+      (order.dates ?? "") +
+      ` SELECT id,managed,state,child_attention,needs_acceptance${totals} FROM matched${order.join ?? ""}
     WHERE ${filters[filter]} ORDER BY closed, (NOT closed AND deadline IS NULL),
-      CASE WHEN NOT closed THEN julianday(deadline)+(CASE WHEN length(deadline)=10 THEN 1+(?-1)/86400000.0 ELSE 0 END) END,
+      CASE WHEN NOT closed THEN CASE WHEN length(deadline)=10 THEN ${order.end} ELSE julianday(deadline) END END,
       (state='active'),recent DESC,sequence DESC,id LIMIT ? OFFSET ?`,
-    [...bindings, offset, (previous ? 2 : 1) * pageSize + 1, first * pageSize],
+    [...bindings, ...order.args, (previous ? 2 : 1) * pageSize + 1, first * pageSize],
   );
   if (previous) {
     const start = (previous.page - first) * pageSize;
@@ -296,6 +348,7 @@ export async function readBoard(db: HubDatabase, owner: string, view?: PanelView
     items,
     unified: true,
     dateOnly: true,
+    overdueFilter: true,
     categories: names.map((row) => row.category),
     more,
     page,

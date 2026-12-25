@@ -103,7 +103,12 @@ describe("multi-engine Bots sharing one project workspace", () => {
       path.join(root, "hub"),
       {
         entrypoint: path.resolve("tests/fixtures/managed-bot-worker.mjs"),
-        env: { ...process.env, CODEX_EXECUTABLE: process.execPath, DSH_EXECUTABLE: process.execPath, DSH_HOME: root },
+        // Workspace ownership only needs the two fixture engines. Looking up
+        // a developer's other CLIs can dominate the entire catalog request.
+        env: {
+          HOME: root, USERPROFILE: root, PATH: root, TAROBOT_MODEL_DISCOVERY: "0",
+          CODEX_EXECUTABLE: process.execPath, DSH_EXECUTABLE: process.execPath, DSH_HOME: root,
+        },
       },
       () => hub.instanceUrl,
       async () => {},

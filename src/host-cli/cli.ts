@@ -230,7 +230,7 @@ export const HOST_CLI_HELP = `Polaris · 桌面与命令行共用同一台任务
                                         Claude 原生待处理消息：立即发送或原子撤回
     只补充指定当前任务；结果未确认时用原编号和原内容核对，不会排成下一轮。
     拒绝、未采纳或结果未确认时退出码为 1，原回执仍输出为 JSON；Bot 常规协作补充请用 messages send。
-  superagent inbox [--match 关键词] [--state all|today|todo|active|closed] [--source 来源] [--category 分类] [--page 1]
+  superagent inbox [--match 关键词] [--state all|today|overdue|todo|active|closed] [--source 来源] [--category 分类] [--page 1]
   superagent todo --text 内容 [--due YYYY-MM-DD] [--notes 备注] [--criteria 验收要求] [--category 分类] [--request-id UUID]
   superagent chat --conversation ID --message ID     将指定聊天消息加入清单
   superagent item ID                       读取完整备注、截止时间、分类和 revision

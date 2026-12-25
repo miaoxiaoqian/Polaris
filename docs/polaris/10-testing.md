@@ -8,13 +8,21 @@
 node node_modules/typescript/bin/tsc -p tsconfig.app.json
 npm --prefix client run build
 npm run test:node:task-plugin
-node_modules/.bin/vitest run tests/superagent-*.test.ts client/tests/polaris-tasks.test.ts client/tests/task-drafts.test.ts client/tests/mobile-talk-media.test.ts tests/core-voice.test.ts
+node_modules/.bin/vitest run tests/superagent-*.test.ts client/tests/polaris-tasks.test.ts client/tests/task-drafts.test.ts client/tests/task-edit-conflict.test.tsx client/tests/mobile-talk-media.test.ts tests/core-voice.test.ts
 node task-plugin/start.mjs --smoke
 ```
 
 覆盖身份、消息范围、去重、识别开关、日历时间、长备注、并发版本、子任务和风险、回执、返工、迁移及主机 CLI。主机或共享协议更改后重新编译。仓库全量测试使用 `npm test -- --maxWorkers=2 --testTimeout=15000`，包含与任务无关的引擎、网络和客户端用例。
 
 [实例网关用例](../../task-plugin/tests/gateway.test.mjs)由 `npm run test:node:task-plugin` 自动执行。测试在临时目录启动主机和一个模拟 Agent，通过本机 WebSocket 传递任务与回执，不调用真实模型。使用缺失的工作目录模拟执行受阻，核对审批、恢复、两次交付、原会话复用和个人备注、分类隔离。另一用例从配对页连续提问三次，再从微信和飞书的已验证私聊入口各发一次合成消息。五次回复分别回到三个会话，清单保持为空。
+
+### 逾期、撤销和跨端编辑
+
+- [主机清单](../../task-plugin/tests/board.test.mjs)核对等于截止时刻和刚过期限的区别，检查超过 300 条时的总数、翻页、已结束项和个人勾选回执。[CLI](../../tests/superagent-cli.test.ts)检查 `--state overdue` 及旧主机不支持时的提示。
+- 在根目录分别运行 `TZ=UTC node --import tsx --test task-plugin/tests/board.test.mjs` 和 `TZ=America/Los_Angeles node --import tsx --test task-plugin/tests/board.test.mjs`。查看端固定为洛杉矶。夏令时开始和结束后检查第 300 与 301 条任务，确认主机与查看端在不同或相同时区时排序一致。参见[日期排序测量](09-performance.md#跨时区的日期排序)。
+- 运行 `TZ=America/Santiago node --import tsx --test task-plugin/tests/inbox.test.mjs task-plugin/tests/board.test.mjs` 核对午夜调钟。2024 年 4 月 6 日第二次 23:30 的任务先于全天任务到期。9 月 8 日从 01:00 开始，9 日凌晨的任务不计入 8 日。
+- [手机命令](../../task-plugin/tests/mobile-actions.test.mjs)覆盖自然说法、跨日延迟、早到和迟到的编号、含多个日期或多个编号的指令。[私聊回信](../../task-plugin/tests/mobile-chat.test.mjs)检查回信丢失后不能再用旧编号。
+- [字段冲突](../../client/tests/task-edit-conflict.test.tsx)先在另一端修改备注和分类，再在本端清除分类或填写新分类。分别选择保留本地或另一端的备注。四种组合都应保留新分类和本地期限。
 
 ## 本机更新与回退
 
@@ -29,6 +37,12 @@ node_modules/.bin/vitest run tests/desktop-update.test.ts tests/desktop-host.tes
 仅在明确要求本机替换时操作现有安装。核对应用标识、签名、用户目录和运行中的主机归属，保留旧版。等工作结束后按[桌面更新流程](../entrypoint-map.md#macos-app-replacement-and-running-host-compatibility)切换。独立运行的主机不随窗口切换。已停用的主机保持停用。
 
 重新打开后，检查实际加载的前端和主机版本。对照任务、会话与设备的原有标识，确认备注、分类、期限和收件模式保持不变。旧版升级与回退演练使用合成数据，单独记录验证范围。公开报告不写入本机路径、账号、消息或配对信息。
+
+复测「逾期」和撤销时，用 [5cb821b](https://github.com/miaoxiaoqian/Polaris/commit/5cb821baf474d829566d7b62ee82c9cc4896b2d3) 作旧版。分别构建两份主机、命令行和网页，固定一个回环端口、一个临时主机目录和一个浏览器会话。每次切换前关闭上一台测试主机。
+
+1. 用旧 CLI 添加一条已过期的个人待办，写入备注、分类和日期。用 `importPage` 各导入一条飞书和微信样例。新版网页连接旧主机时看不到「逾期」，勾选不会出现缺少版本回执的撤销按钮。新版 CLI 查询逾期会提示升级。
+2. 切换到新主机。用原浏览器筛选逾期、勾选并撤销，再通过 CLI 更新备注、分类和日期。用旧 CLI 按同一 ID 读回。让旧网页在新主机勾选并重新打开任务，检查新版 CLI 查询结果先少一条再恢复。
+3. 回到旧主机，再切换到新主机。每次先查两个收件来源的同步位置，再重放同一页。保留设备配对、主机身份、全部任务标识与最新字段，主机中始终只有三条任务，执行尝试为零。
 
 ## 手机通信与分类
 
@@ -78,12 +92,15 @@ done
 - `polaris.mjs` 使用真实配对界面和两台隔离主机。覆盖讨论会话复用、审批、派发、暂停、取消、跨机复核和直达目标记录。
 - `todo.mjs` 由第一条测试调用。覆盖收件、期限、个人完成、多端编辑冲突、撤销移除、验收、修改、长按或右键菜单使用的消息转换路径，以及 320 至 850 像素等宽度的布局检查。
 - `QA_SHARED=1` 暂停第一次保存的回执，返回清单后再次编辑同一条待办。新内容应保留。添加或移除期间切换搜索和详情，检查迟到的回执不会改变焦点。两台配对浏览器同时改期，旧弹窗只能载入最新日期，载入时主机修订号保持不变。再测试不同字段合并和同字段冲突。还会在修改意见未提交时生成第二轮交付，确认旧意见只能在核对后主动沿用。
+  - 快速添加未返回时切换分类，检查原标题只保存一份。用备注末尾的词搜索再刷新，验收意见应保留。
+  - 故意延迟保存后的详情读取，旧交付不能再操作。模拟另一端改备注后撤销，检查冲突提示和主机实际修订号。
 - `QA_ARCHIVE=1` 核对从任务回到已归档的原消息。会话保持归档状态，输入框不可用。
 - `QA_CONTENT=1` 模拟长待办的全文读取失败。重试后编辑一项备注，核对多行原文、换行和验收要求。
-- `QA_BENCH=1` 额外生成合成记录，检查超出列表预览长度的全角备注、跨页搜索、切换时的读取请求和[性能样本](09-performance.md)。
+- `QA_BENCH=1` 额外生成合成记录，检查超出列表预览长度的全角备注、跨页搜索、切换时的读取请求和[性能样本](09-performance.md)。使用 5,000 条任务检查数量简写与原值，再模拟六项均为 `999+` 时的按钮宽度。
 - `QA_SLOW_QUERY=1` 在基准数据上延迟一次跨页搜索，等待后台清单自动刷新。原查询应继续完成，只发出一次请求。
 - `phone.mjs` 用触屏浏览器从首次配对开始。在没有历史会话和在线 Agent 的情况下，检查 320、375、390 像素下的任务入口，再新建、编辑、刷新、完成并重开一条待办。刷新后可继续新待办和已有任务的未保存修改，不会自动提交。主动丢弃后再次刷新，确认草稿未恢复。模拟竖屏和横屏软键盘，分别保留 260 和 196 像素的可视高度。检查日期和添加按钮、带草稿搜索、点开结果和返回后的内容。另检查圆圈四角是否可点、勾选后是否出现重复对勾、无可用执行者时是否阻止提交，并模拟 Android 返回操作逐层回到任务详情、清单和消息页。
-- `ui.mjs` 验证草稿、弱网重试、恢复、收件和执行者离线或移除时的指派保护。`day-boundary.mjs` 对照上海与洛杉矶两个浏览器时区。默认推进测试页时间，设置 `QA_LIVE_DAY=1` 后等待真实的上海零点。
+- 触屏测试也检查六个状态按钮、搜索和两个筛选框的点击区域。勾选后直接撤销，核对原来的筛选条件和备注。重开后立即调出横屏键盘搜索，结果仍要能点开，收起键盘后可继续撤销。
+- `ui.mjs` 验证草稿、弱网重试、恢复、收件和执行者离线或移除时的指派保护。长备注重新加载时已选的执行者不能被自动替换。`day-boundary.mjs` 对照上海与洛杉矶两个浏览器时区。默认推进测试页时间，设置 `QA_LIVE_DAY=1` 后等待真实的上海零点。分别检查「今天」和「逾期」的可见行与数量。
 - 可选的 `QA_OUT` 应指向仓库外的独立输出目录。失败截图可能含配对信息，分享前必须检查。
 
 ## 配色和侧栏
@@ -140,7 +157,9 @@ CHANNEL_MODE=recovery SOAK_SECONDS=1800 node --expose-gc --import tsx task-plugi
 - `recovery` 是默认模式。脚本先保留原消息，再模拟飞书令牌失效、飞书清单限流和微信服务中断。下次请求必须沿用原同步位置。飞书要带新令牌，限流请求要等满指定窗口。恢复后重新交付原来的那一页。
 - 脚本使用真实计时，每次生成的消息总数可能不同。以每组各自的预期记录为准。两组都按来源和原始 ID 核对 SQLite 中的来源、日期和说明，检查消息过滤和执行次数。
 
-跨日收件使用相同的两条渠道命令，改为 `SOAK_SECONDS=1860`，在所选时区的午夜前约 29 分钟启动。报告中的跨日组仅给测试进程设置了 `TZ=America/St_Johns`。语音另行核验。可在[指令测试](../../task-plugin/tests/mobile-actions.test.mjs)中重现发送日和补收日不同的情况。实时时钟下的复测在零点前保留两条带「明天」的语音样例，模拟首次读取失败，恢复后对照发送日、期限、回信次数和执行记录。
+跨日复测沿用上面三条命令，改为 `SOAK_SECONDS=1860`，在所选时区的午夜前约 30 分钟启动。只给测试进程指定时区。报告第 8.2 节使用 `TZ=America/St_Johns`，第 8.4 节使用 `TZ=America/Los_Angeles`。语音另行核验。可在[指令测试](../../task-plugin/tests/mobile-actions.test.mjs)中重现发送日和补收日不同的情况。实时时钟下的复测在零点前保留两条带「明天」的语音样例，模拟首次读取失败，恢复后对照发送日、期限、回信次数和执行记录。
+
+第 8.4 节的浏览器对照使用 `day-boundary.mjs` 的临时副本。参考日按当年 12 月洛杉矶的 UTC 偏移量计算，两页分别使用 `America/Los_Angeles` 和 `America/Adak`。阿达克 2027 年 3 月 14 日 03:30 对应 12:30 UTC。脚本中默认的上海、洛杉矶组合仍可独立复测同一跨日行为。
 
 **如何读结果**　以进程退出码为 0 且最后一行 `phase` 为 `complete` 为准。运行中的 `pendingRecovery` 表示还在等待的记录。
 

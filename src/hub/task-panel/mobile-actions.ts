@@ -38,10 +38,14 @@ const labels = (item: ListEntry) =>
     .filter(Boolean)
     .join(" · ");
 const number = (s: string) => Number(s) || "一二三四五六七八".indexOf(s) + 1;
+// Require a separator between numbers. A year or a month can start the
+// argument, as in “分类 1 2026 预算” and “改期 1，6 月 3 日”.
+const multipleNumbers =
+  /^(?:进度|查看|完成|改期|分类|把)\s*第?\s*[1-8一二三四五六七八](?:个|条|项)?\s*(?:[、,和与及至到/~–—-]|以及)\s*第?\s*(?:\d{1,2}(?!\d|\s*月)|[一二三四五六七八九十])/u;
 // Quoting preserves a literal category called “未分类”, just like the picker.
 const categoryName = (name: string) => (name === "未分类" ? "" : (/^「(.+)」$/u.exec(name)?.[1] ?? name));
 const taskHelp =
-  "发「待办」查清单，「今天」查看今天到期的任务。\n发「记一下 明天下午三点前交周报」或「任务：【工作】明天 15:00 交周报」添加。\n查清单后可发「完成 1」「改期 1 明天」「分类 1 工作」。";
+  "发「待办」查清单，「今天」查今天到期的任务，「逾期」查已过期的未完成任务。\n发「记一下 明天下午三点前交周报」或「任务：【工作】明天 15:00 交周报」添加。\n查清单后可发「完成 1」「改期 1 明天」「分类 1 工作」。";
 const chatHelp = "直接说话，或发「有哪些助手」「找 项目助理 讨论周报」「新对话」。";
 
 // Keep numbers local to a single verified conversation. Never resolve a
@@ -54,17 +58,26 @@ export class MobileActions {
         more: boolean;
         category?: string;
         at: number;
-        sentAt: number;
         items: ListEntry[];
       }
     | undefined;
+  private numberedAt = 0;
   private reset = "";
   constructor(
     private board: TaskBoard,
     private chat: MobileChat,
   ) {}
 
-  clearNumbers() {
+  // Retain the ordering boundary even when a reset or a lost reply clears
+  // the list. Some channels report the same timestamp for successive turns.
+  private acceptNumberTime(sentAt: number) {
+    if (sentAt < this.numberedAt) return false;
+    this.numberedAt = sentAt;
+    return true;
+  }
+
+  clearNumbers(sentAt = this.numberedAt) {
+    this.numberedAt = Math.max(this.numberedAt, sentAt);
     this.list = undefined;
   }
 
@@ -75,6 +88,7 @@ export class MobileActions {
     page = 0,
     paging = false,
   ): Promise<string> {
+    if (!this.acceptNumberTime(ctx.sentAt)) return "已忽略较早的清单请求。";
     const shown = paging && this.list;
     const result = await this.board.read(ctx.owner, {
       ...dayBounds(new Date(ctx.sentAt)),
@@ -91,7 +105,6 @@ export class MobileActions {
     }
     this.list = {
       at: Date.now(),
-      sentAt: ctx.sentAt,
       filter,
       category,
       page,
@@ -106,15 +119,14 @@ export class MobileActions {
         task_state,
       })),
     };
-    const heading =
-      filter === "today"
-        ? "今天到期"
-        : filter === "active"
-          ? "进行中"
-          : filter === "closed"
-            ? "已结束"
-            : "待办";
-    if (!items.length) return "没有符合条件的任务。";
+    const headings: Record<string, string> = {
+      today: "今天到期",
+      overdue: "已逾期",
+      active: "进行中",
+      closed: "已结束",
+    };
+    const heading = headings[filter] ?? "待办";
+    if (!items.length) return filter === "overdue" ? "没有逾期任务。" : "没有符合条件的任务。";
     const lines = items.map(
       (item, i) => i + 1 + ". " + concise(item.text.replace(/\s+/g, " "), 64) + "\n   " + labels(item),
     );
@@ -124,13 +136,14 @@ export class MobileActions {
       page > 0 && "上一页",
       "进度 1",
       filter === "todo" && "完成 1",
+      filter === "overdue" && "改期 1 明天",
     ].filter(Boolean);
     return heading + suffix + "\n" + lines.join("\n") + "\n可发「" + hints.join("」「") + "」。";
   }
 
   private fresh(sentAt: number) {
     const list = this.list;
-    return list && sentAt >= list.sentAt && Date.now() - list.at <= 10 * 60_000 ? list : undefined;
+    return this.acceptNumberTime(sentAt) && list && Date.now() - list.at <= 10 * 60_000 ? list : undefined;
   }
 
   private async change(ctx: ActionContext, action: string, index: number, arg: string) {
@@ -148,7 +161,7 @@ export class MobileActions {
       current.task_state !== entry.task_state ||
       current.text !== entry.text
     ) {
-      this.list = undefined;
+      this.clearNumbers();
       return "该任务已有变化。请重新查看待办，再操作。";
     }
     const meta = { id: entry.id, revision: String(entry.revision ?? 0) };
@@ -156,7 +169,6 @@ export class MobileActions {
     // revision. A racing edit must still invalidate this phone's snapshot.
     const saved = (patch: Partial<ListEntry>) => {
       Object.assign(entry, patch, { revision: Number(meta.revision) + 1 });
-      if (this.list) this.list.sentAt = ctx.sentAt;
     };
     if (action === "完成") {
       if (arg || current.state !== "queued" || current.task_state)
@@ -167,8 +179,8 @@ export class MobileActions {
       return "已完成「" + title + "」。";
     }
     if (action === "改期") {
-      const deadline = arg === "清除" ? "" : messageDeadline("截止" + arg, ctx.sentAt, "draft");
-      if (!deadline && arg !== "清除") return "请说具体日期，例如「改期 1 明天 15:00」。";
+      const deadline = arg === "清除" ? "" : messageDeadline(arg, ctx.sentAt, "reschedule");
+      if (!deadline && arg !== "清除") return "请只说一个明确的日期，例如「改期 1 明天 15:00」。";
       await this.board.act(ctx.owner, { op: "update", ...meta, deadline }, ctx.validate);
       saved({ deadline });
       return (
@@ -194,20 +206,30 @@ export class MobileActions {
   async run(ctx: ActionContext, raw: string): Promise<string> {
     const text = raw.trim();
     if (!text || text.length > 4000) return "请发送 1 到 4000 个字符的消息。";
-    const command = text
+    const spokenCommand = text
       .replace(/[。！？!?]+$/u, "")
       .trim()
       .replace(
-        /^(?:请(?:你)?|麻烦(?:你)?)?(?:帮我)?[，,\s]*(?=把|完成|改期|分类|查|看看|列出|今天|进度|待办)/u,
+        /^(?:请(?:你)?|麻烦(?:你)?)?(?:帮我)?[，,\s]*(?=把|完成|改期|分类|查|看看|看一下|列出|今天|逾期|进度|待办)/u,
         "",
       )
       .replace(/^我(?=今天)/u, "")
-      .replace(/^看一下(?=待办|任务|今天)/u, "查看")
+      .replace(/^看一下(?=待办|任务|今天|逾期|我的)/u, "查看")
+      // Normalize the task number only. A full-width digit in a category
+      // is user data, while a malformed number must never reach an Agent.
+      .replace(
+        /^(?:进度|查看|完成|改期|分类|把)[，,：:\s]*第?\s*[0-9０-９一二三四五六七八九十]+/u,
+        (prefix) => prefix.normalize("NFKC"),
+      )
       .replace(/^把第?([1-8一二三四五六七八])(?:个|条|项)标记为完成$/u, "完成 $1")
       .replace(/^把第?([1-8一二三四五六七八])(?:个|条|项)改到(.+)$/u, "改期 $1 $2")
       .replace(/^把第?([1-8一二三四五六七八])(?:个|条|项)(?:移到|分到|分类为)(.+)$/u, "分类 $1 $2")
-      .replace(/^(完成|改期|分类|查看|进度)[，,：:\s]+/u, "$1 ")
-      .replace(/^(改期|分类)\s*(第?\s*[1-8一二三四五六七八](?:个|条|项))[，,\s]*(?:到|为)/u, "$1 $2 ");
+      .replace(/^(完成|改期|分类|查看|进度)[，,：:\s]+/u, "$1 ");
+    if (multipleNumbers.test(spokenCommand.normalize("NFKC"))) return "请按当前清单中的编号逐条操作。";
+    const command = spokenCommand.replace(
+      /^(改期|分类)\s*(第?\s*[1-8一二三四五六七八](?:个|条|项))[，,\s]*(?:到|为)/u,
+      "$1 $2 ",
+    );
     const tasksOnly = ctx.authorized?.length === 0;
     const help = tasksOnly ? taskHelp : taskHelp + "\n" + chatHelp;
     if (/^(通话|语音通话|开始通话|打电话|连续语音|\/call)$/iu.test(command)) {
@@ -218,7 +240,8 @@ export class MobileActions {
     }
     if (/^(帮助|怎么用|\/help)$/iu.test(command)) return help;
     if (/^(新对话|重新开始|\/new)$/iu.test(command)) {
-      this.list = undefined;
+      if (!this.acceptNumberTime(ctx.sentAt)) return "已忽略较早的新对话请求。";
+      this.clearNumbers();
       this.reset = ctx.id;
       return "已开启新对话。";
     }
@@ -239,6 +262,13 @@ export class MobileActions {
       )
     )
       return this.show(ctx, "today");
+    if (
+      /^(?:查(?:看|一下)?|列出|看看)?(?:我的|我?有哪些)?(?:已)?逾期(?:的)?(?:待办|任务)?(?:有哪些)?$/u.test(
+        command,
+      ) ||
+      /^(?:我?有)?哪些(?:待办|任务)(?:已经|已)?逾期了?$/u.test(command)
+    )
+      return this.show(ctx, "overdue");
     if (/^(进行中|任务进度|进度|执行中)$/u.test(command)) return this.show(ctx, "active");
     if (/^(已完成|已结束|已完成的任务)$/u.test(command)) return this.show(ctx, "closed");
     const byCategory = /^(?:查看分类|查分类|分类待办|待办)\s+(.+)$/u.exec(command);

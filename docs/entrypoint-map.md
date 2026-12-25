@@ -960,8 +960,12 @@ Start with [product responsibilities](polaris/00-product.md), the
 `client/src/TaskPanel.tsx`. `TaskFields.tsx` handles note edits and date
 changes. `task-drafts.ts` keeps tab-scoped drafts separated by paired
 identity. The unified read model advertises `dateOnly` for updates that
-preserve the host's copy of the note. See `task-drafts.test.ts` and the
-paired scenarios under `task-plugin/tests/` for coverage.
+preserve the host's copy of the note. Hosts advertising `overdueFilter`
+apply `filter=overdue` before paging, using the caller's local day and UTC
+instant. The CLI exposes `superagent inbox --state overdue`. A personal
+check or reopen that changes the row returns `checkChange` with the saved
+revision. The UI uses that revision for undo. See `task-drafts.test.ts`,
+`task-edit-conflict.test.tsx` and the paired scenarios under `task-plugin/tests/`.
 SuperAgent delegates through
 `client/src/SuperAgentWorkspace.tsx` and follows the same host record.
 The host owns the inbox, personal fields and read model under

@@ -271,6 +271,38 @@ try {
   assert.ok(await dispatch.isDisabled());
   await picker.selectOption("replacement_qa");
   assert.ok(await dispatch.isEnabled());
+  // Reading a new revision's full notes temporarily replaces the controls
+  // with a loading state. Keep the recipient for the same open task.
+  const { board } = hub.taskPanel;
+  const act = (input) => board.act("owner", input, async () => {});
+  const [assigned] = (await board.read("owner", {})).items;
+  const notes = "只留在个人备注。".repeat(20);
+  await page.setViewportSize({ width: 390, height: 740 });
+  await hub.store.db.serial(() =>
+    hub.store.db.run("UPDATE bots SET online=(id='agent_qa') WHERE id IN ('agent_qa','replacement_qa')"),
+  );
+  await act({ op: "update", id: assigned.id, revision: String(assigned.revision), deadline: "", notes });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await panel.locator(".tt-detail .tt-note").filter({ hasText: notes }).waitFor();
+  assert.equal(await picker.inputValue(), "replacement_qa", "loading full notes changed the chosen Agent");
+  assert.ok(await dispatch.isDisabled());
+  const otherTitle = "独立选择执行者";
+  const otherId = await act({ op: "create", text: otherTitle, requestId: crypto.randomUUID() });
+  await hub.store.db.serial(() => hub.store.db.run("UPDATE bots SET online=1 WHERE id='replacement_qa'"));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await picker.locator('option[value="replacement_qa"]:enabled').waitFor({ state: "attached" });
+  assert.equal(await picker.inputValue(), "replacement_qa");
+  assert.ok(await dispatch.isEnabled());
+  await button("返回任务列表").click();
+  await panel.locator(".tt-row").filter({ hasText: otherTitle }).click();
+  assert.equal(await picker.inputValue(), "", "a different task inherited the previous Agent");
+  assert.ok(await dispatch.isDisabled());
+  await button("返回任务列表").click();
+  await panel.locator(".tt-row").filter({ hasText: prompt }).click();
+  await picker.selectOption("replacement_qa");
+  await act({ op: "dismiss", id: otherId, revision: "0" });
+  await page.setViewportSize({ width: 1330, height: 850 });
+  console.log("PASS: long-note refresh, Agent recovery and independent choices on a narrow screen");
   await hub.store.db.transaction(async () => {
     await hub.store.db.run("DELETE FROM bots WHERE id='replacement_qa'");
     await hub.store.db.run("UPDATE bots SET online=1 WHERE id='agent_qa'");

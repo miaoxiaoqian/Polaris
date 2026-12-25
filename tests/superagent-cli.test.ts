@@ -143,6 +143,19 @@ it("rejects category filters ignored by older hosts while keeping unfiltered req
   await expect(inbox("设计")).rejects.toThrow(/升级主机/);
 });
 
+it("asks for overdue tasks in the caller's timezone and rejects hosts that ignored the filter", async () => {
+  const { request, client } = mockHost({ items: [] });
+  const inbox = () => runSuperAgentCommand(client, "inbox", undefined, { state: "overdue" });
+  await expect(inbox()).rejects.toThrow(/升级主机/);
+  request.mockResolvedValueOnce({ items: [], overdueFilter: true });
+  await expect(inbox()).resolves.toMatchObject({ items: [] });
+  const query = new URL(request.mock.calls[1][0], "http://localhost").searchParams;
+  expect(query.get("filter")).toBe("overdue");
+  expect(query.get("day")).toMatch(/^\d{4}-\d\d-\d\d$/);
+  expect(query.get("timeZone")).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  expect(Date.parse(query.get("asOf")!)).not.toBeNaN();
+});
+
 it("checks category length and control characters before contacting the host", async () => {
   const { request, client } = mockHost();
   const create = (category: string) =>

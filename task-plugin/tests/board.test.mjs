@@ -27,6 +27,42 @@ async function env(t, beforeBoardInit) {
   const act = (input) => board.act("owner", input, async () => {});
   return { board, engine, store, read, act, dir };
 }
+test("calendar deadlines use their own UTC offsets on both sides of a clock change before paging", async (t) => {
+  const { board, store, act } = await env(t);
+  const create = (text, deadline) =>
+    act({ op: "create", requestId: crypto.randomUUID(), text, deadline });
+  const spring = await create("换夏令时前一天", "2027-03-13");
+  const springLate = await create("换夏令时前一天深夜", "2027-03-14T07:30:00.000Z");
+  const fall = await create("换冬令时前一天", "2027-11-06");
+  const fallEarly = await create("换冬令时当天凌晨", "2027-11-07T07:30:00.000Z");
+  // Place the first timed task at the 300-row boundary.
+  await store.db.transaction(async () => {
+    await store.db.run(`WITH RECURSIVE days(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM days WHERE i<299)
+      INSERT INTO task_plugin_items(id,owner_id,source,scope,external_id,text,received_at)
+      SELECT 'old_'||i,'owner','manual','qa',i,'旧记录',i FROM days`);
+    await store.db.run(`INSERT INTO task_plugin_details(owner_id,task_id,notes,deadline,revision)
+      SELECT owner_id,id,'','2027-02-28',1 FROM task_plugin_items WHERE scope='qa'`);
+  });
+  const page = (day, start, page) => board.read("owner", {
+    day, start, page, timeZone: "America/Los_Angeles", asOf: start, filter: "overdue",
+  });
+  const march = (p) => page("2027-03-15", "2027-03-15T07:00:00.000Z", p);
+  assert.equal((await march(0)).items.at(-1).id, springLate);
+  assert.deepEqual((await march(1)).items.map((item) => item.id), [spring]);
+  const november = await page("2027-11-08", "2027-11-08T08:00:00.000Z", 1);
+  assert.deepEqual(november.items.map((item) => item.id), [spring, fall, fallEarly]);
+});
+test("the repeated final hour still sorts before an all-day deadline", async (t) => {
+  const { board, act } = await env(t);
+  const create = (text, deadline) => act({ op: "create", requestId: crypto.randomUUID(), text, deadline });
+  const allDay = await create("全天", "2024-04-06");
+  const laterHour = await create("第二次 23:30", "2024-04-07T03:30:00.000Z");
+  const page = await board.read("owner", {
+    day: "2024-04-07", start: "2024-04-07T04:00:00.000Z", asOf: "2024-04-07T05:00:00.000Z",
+    timeZone: "America/Santiago", filter: "overdue",
+  });
+  assert.deepEqual(page.items.map((item) => item.id), [laterHour, allDay]);
+});
 test("inbox replay, owner, atomic cursor, rollback and double dispatch", async (t) => {
   const { board, store, read, act } = await env(t);
   const batch = [{ id: "1", text: "检查构建" }];
@@ -420,7 +456,13 @@ test("category, search and source filter before counts and paging, with independ
   });
   const first = await read(), second = await read({ page: 1 });
   assert.deepEqual(first.categories, ["__proto__", "all"]);
-  assert.deepEqual(first.counts, { all: 304, todo: 302, active: 0, closed: 2, today: 302 });
+  assert.deepEqual(first.counts, { all: 304, todo: 302, active: 0, closed: 2, today: 302, overdue: 0 });
+  for (const page of [0, 1]) {
+    const overdue = await read({ page, filter: "overdue", day: "2028-04-02" });
+    assert.equal(overdue.counts.overdue, 302);
+    assert.equal(overdue.items.length, page ? 2 : 300);
+    assert.ok(overdue.items.every((item) => !item.checked && item.category === "all"));
+  }
   assert.deepEqual(first.counts, second.counts);
   assert.equal(first.items.length, 300);
   assert.equal(first.more, true);
@@ -602,6 +644,14 @@ test("sort deadlines before paging and count every personal and delegated task i
   );
   const today = await read({ filter: "today" });
   assert.equal(today.counts.today, 2);
+  const expired = (asOf) => read({ filter: "overdue", asOf });
+  const atDeadline = await expired(clock.start);
+  assert.equal(atDeadline.overdueFilter, true);
+  assert.deepEqual(atDeadline.items.map((r) => r.id), [task.id]);
+  const justAfter = await expired("2028-02-28T16:00:00.001Z");
+  assert.equal(justAfter.counts.overdue, 2);
+  assert.equal(justAfter.counts.today, 2);
+  assert.deepEqual(justAfter.items.map((r) => r.id), [task.id, a]);
   assert.deepEqual(
     today.items.map((r) => r.id),
     [a, c],
@@ -665,6 +715,28 @@ test("chat capture uses live membership and exact message ids, never a client su
     store.db.run("UPDATE messages SET status='deleted' WHERE id=?", [task.messageId]),
   );
   await assert.rejects(act(capture), /not_available/);
+});
+
+test("a check receipt reverses only the change that was confirmed, even outside the current page", async (t) => {
+  const { board, act } = await env(t);
+  const id = await act({
+    op: "create", requestId: crypto.randomUUID(), text: "整理资料", category: "工作",
+    notes: "保留备注", deadline: "2030-07-01",
+  });
+  const complete = { op: "check", id, done: "yes", revision: "1" };
+  const receipt = await act(complete);
+  assert.deepEqual(receipt, { checkChange: { id, revision: 2, done: true } });
+  assert.deepEqual((await board.read("owner", { filter: "todo" })).items, []);
+  assert.equal(await act({ ...complete, revision: "2" }), undefined);
+  const undo = { op: "check", id, done: "no", revision: String(receipt.checkChange.revision) };
+  assert.deepEqual(await act(undo), { checkChange: { id, revision: 3, done: false } });
+  await assert.rejects(act(undo), /conflict/);
+  await act({ ...complete, revision: "3" });
+  await act({ op: "update", id, revision: "4", deadline: "2030-07-02" });
+  await assert.rejects(act({ ...undo, revision: "4" }), /conflict/);
+  const [row] = (await board.read("owner", { filter: "closed" })).items;
+  assert.deepEqual([row.id, row.revision, row.deadline, row.category, row.notes],
+    [id, 5, "2030-07-02", "工作", "保留备注"]);
 });
 
 test("removal is reversible once and old devices cannot replay writes against a restored task", async (t) => {

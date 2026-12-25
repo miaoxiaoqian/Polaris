@@ -94,6 +94,32 @@ try {
     "PASS: rollover updates >300 tasks, overdue label and both today filters",
     new Date().toISOString(),
   );
+  const overdue = async ({ tasks }, names) => {
+    await tasks.locator(".tt-tabs button").filter({ hasText: "逾期" }).click();
+    await tasks.locator('.tt-rows[aria-busy="false"]').waitFor();
+    const rows = tasks.locator(".tt-line");
+    assert.equal(await rows.count(), names.length);
+    for (const name of names) {
+      const due = rows.filter({ hasText: name }).locator("time");
+      assert.equal(await due.getAttribute("data-overdue"), "true");
+    }
+    if (!names.length) await tasks.getByText("没有逾期任务", { exact: true }).waitFor();
+  };
+  await overdue(local, ["全天甲"]);
+  await overdue(remote, []);
+  if (!live) {
+    // The same timed deadline expires at one instant in both zones. An
+    // all-day deadline stays open until each device's own midnight.
+    for (const view of [local, remote]) {
+      await view.page.clock.setFixedTime(new Date(end + 6 * 60000));
+      await view.page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await view.tasks.locator(".tt-line").filter({ hasText: "定时丙" }).waitFor();
+    }
+    await overdue(local, ["全天甲", "定时丙"]);
+    await overdue(remote, ["定时丙"]);
+  }
+  console.log("PASS: overdue view tracks local midnight and elapsed timed deadlines across pages");
+  await remote.tasks.locator(".tt-tabs button").filter({ hasText: "今天" }).click();
   await remote.tasks.locator(".tt-line").filter({ hasText: "全天甲" }).locator(".tt-date-action").click();
   const dialog = remote.tasks.getByRole("dialog");
   const clock = dialog.getByLabel("截止时刻");

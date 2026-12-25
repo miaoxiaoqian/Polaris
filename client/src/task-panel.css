@@ -182,7 +182,7 @@
 .tb-task .tt-tools input { flex:1; height:100%; padding:0; outline:none; color:var(--text); }
 .tb-task .tt-tools select { height:35px; flex:none; width:102px; }
 .tb-task .tt-tools select[data-selected=true] { color:var(--accent); border-color:currentColor; }
-.tb-task .tt-tabs { gap:22px; border-bottom:1px solid var(--border); flex:none; overflow:auto; scrollbar-width:none; }
+.tb-task .tt-tabs { gap:18px; border-bottom:1px solid var(--border); flex:none; overflow:auto; scrollbar-width:none; }
 .tb-task .tt-tabs button {
   padding:9px 1px 12px; border-radius:0; gap:5px; color:var(--muted); font-size:14px;
   border-bottom:2px solid transparent; background:none;
@@ -190,15 +190,16 @@
 .tb-task .tt-tabs button:hover { color:var(--text); }
 .tb-task .tt-tabs button[aria-pressed=true] { color:var(--accent); border-color:currentColor; font-weight:600; }
 .tb-task .tt-tabs small { font-size:12px; font-variant-numeric:tabular-nums; color:var(--muted); }
-@container inbox (min-width: 800px) {
+/* Only put search beside the tabs when all six counts and both pickers fit. */
+@container inbox (min-width: 864px) {
   .tb-task .tt-filters {
     display:flex; flex-direction:row-reverse; reading-flow:flex-visual; align-items:end; justify-content:space-between;
     gap:20px; padding-top:16px; border-bottom:1px solid var(--border);
   }
-  .tb-task .tt-tools { width:clamp(380px,48cqw,456px); margin:0 0 11px; }
+  .tb-task .tt-tools { width:clamp(380px,48cqw,456px); margin:0 0 11px; flex:0 1 auto; min-width:342px; }
   .tb-task .tt-tools label:not(:focus-within):has(input:placeholder-shown) kbd { display:inline; }
-  .tb-task .tt-tabs { border:0; min-height:46px; }
-  .tb-task .tt-tabs button { padding:8px 1px 16px; }
+  .tb-task .tt-tabs { border:0; min-height:46px; gap:15px; }
+  .tb-task .tt-tabs button { padding:8px 0 16px; gap:4px; }
 }
 .tb-task .tt-rows { overflow:auto; overscroll-behavior:contain; padding:6px 8px 0; margin-inline:-8px; min-height:0; }
 .tb-task .tt-compose { flex:none; }
@@ -428,8 +429,12 @@
 @container inbox (max-width: 328px) {
   .tb-task .tt-tools label>svg:not(.spin) { display:none; }
 }
-@container inbox (max-width: 402px) {
+@container inbox (max-width: 490px) {
+  .tb-task .tt-tabs { gap:0; }
+  .tb-task .tt-tabs button { flex:1; }
   .tb-task .tt-tabs small { display:none; }
+}
+@container inbox (max-width: 402px) {
   .tb-task .tt-tools { gap:6px; margin:14px 0 10px; }
   .tb-task .tt-tools label { padding-inline:8px; gap:5px; }
   :root .tb-task .tt-tools select:not([multiple]) {
@@ -451,7 +456,6 @@
   .tb-task .tt-snippet { font-size:12px; }
 }
 @container inbox (max-width: 315px) {
-  .tb-task .tt-tabs { gap:6px; }
   .tb-task .tt-tabs button { font-size:12px; }
 }
 @media (min-width: 761px) {
@@ -484,8 +488,12 @@
   html[data-keyboard-open="true"] .tb-task .tt-inbox[data-typing="quick"] .tt-tools,
   html[data-keyboard-open="true"] .tb-task .tt-inbox[data-typing="search"] .tt-compose { display:none; }
 }
-.tb-task .tt-undo { display:flex; gap:18px; align-items:center; justify-content:space-between; flex:none; align-self:center; margin:8px auto 16px; padding:5px 8px 5px 16px; border-radius:10px; background:var(--primary-bg); color:var(--on-primary); font-size:13px; }
-.tb-task .tt-undo button { color:inherit; font-weight:600; }
+@container inbox (max-height: 210px) {
+  html[data-keyboard-open="true"] .tb-task .tt-undo { display:none; }
+}
+.tb-task .tt-undo { display:flex; gap:18px; align-items:center; justify-content:space-between; flex:none; align-self:center; max-width:min(100%, 480px); box-sizing:border-box; margin:8px auto 16px; padding:5px 8px 5px 16px; border-radius:10px; background:var(--primary-bg); color:var(--on-primary); font-size:13px; }
+.tb-task .tt-undo span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.tb-task .tt-undo button { flex:none; color:inherit; font-weight:600; }
 .tb-task .tt-undo button:hover { color:inherit; background:var(--primary-hover); }
 .tb-task .tt-detected { font-size:12px; white-space:nowrap; }
 @container inbox (max-width: 480px) {
@@ -497,7 +505,12 @@
 @media (pointer:coarse) {
   .tb-task .tt-bar { padding:6px 10px; gap:3px; }
   .tb-task .tt-bar button { min-width:44px; min-height:44px; }
-  .tb-task .tt-tabs button, .tb-task .tt-quick button,
+  .tb-task .tt-tools :is(label,select) { height:44px; }
+  @container inbox (max-width: 660px) {
+    .tb-task .tt-tools { margin-block:10px 5px; }
+  }
+  .tb-task .tt-tabs button, .tb-task .tt-undo button { min-height:44px; }
+  .tb-task .tt-quick button,
   .tb-task .tt-detail :is(button,select), .tb-task .tt-host select { min-height:42px; }
   .tb-task .tt-tools input, .tb-task .tt-quick input, .tb-task .tt-detail textarea,
   .tb-task .tt-detail .tt-date-edit input:not([type=checkbox]),

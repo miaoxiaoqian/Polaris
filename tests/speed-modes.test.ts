@@ -50,6 +50,7 @@ async function writeExecutableScript(dir: string, name: string, source: string):
 }
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   resetModelDiscoveryCacheForTest();
   resetOmpModelDiscoveryForTest();
   for (const dir of tempDirs.splice(0)) {
@@ -1625,9 +1626,10 @@ describe("speedSettings runtime, Hub routes, and older worker degradation", () =
   });
 
   it("exposes GET/PUT /api/bots/:id/speed on Hub, advertises capability, and degrades cleanly on older Bot workers", async () => {
-    const prevDiscovery = process.env.TAROBOT_MODEL_DISCOVERY;
-    process.env.TAROBOT_MODEL_DISCOVERY = "0";
     const root = await makeTempDir("hub-speed-route-");
+    // The initial tier must not inherit a developer's CLI default.
+    vi.stubEnv("CODEX_HOME", path.join(root, "codex"));
+    vi.stubEnv("TAROBOT_MODEL_DISCOVERY", "0");
     const botDir = path.join(root, "bot");
     await mkdir(botDir, { recursive: true });
     await writeFile(path.join(botDir, "config.json"), JSON.stringify({ engine: "codex", model: "gpt-6.2-sol", effort: "high" }), "utf8");
@@ -1733,8 +1735,6 @@ describe("speedSettings runtime, Hub routes, and older worker degradation", () =
       ownerWs?.terminate();
       await channel.disconnect();
       await hub.close();
-      if (prevDiscovery === undefined) delete process.env.TAROBOT_MODEL_DISCOVERY;
-      else process.env.TAROBOT_MODEL_DISCOVERY = prevDiscovery;
     }
   });
 });
