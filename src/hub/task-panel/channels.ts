@@ -1,6 +1,7 @@
 import { localDay } from "../../task-deadline.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { ChannelRetry, feishuFailure } from "./channel-retry.js";
 import { feishuPage, weixinPage, parsePacket } from "./inbox.js";
 
 import { weixinMobile, weixinBaseInfo, weixinHeaders } from "./weixin-mobile.js";
@@ -82,6 +83,41 @@ export const configSchema = z
 function key(...data: string[]) {
   return createHash("sha256").update(JSON.stringify(data)).digest("hex");
 }
+const feishuBase = "https://open.feishu.cn/open-apis/";
+
+async function packet(response: Response, signal: AbortSignal) {
+  const limit = response.ok ? 8_000_000 : 65_536;
+  const reader = response.body?.getReader();
+  if (!reader) throw Error("request_failed");
+  const cancel = () => void reader.cancel().catch(() => {});
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    signal.addEventListener("abort", cancel, { once: true });
+    if (Number(response.headers.get("content-length")) > limit) throw Error("response_size");
+    for (;;) {
+      signal.throwIfAborted();
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) throw Error("response_size");
+      chunks.push(value);
+    }
+  } catch (error) {
+    cancel();
+    throw error;
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    reader.releaseLock();
+  }
+  signal.throwIfAborted();
+  try {
+    const result = parsePacket(Buffer.concat(chunks, size).toString("utf8"));
+    if (result && typeof result === "object" && !Array.isArray(result)) return result;
+  } catch {}
+  throw Error("request_failed");
+}
+
 async function call(
   transport: typeof fetch,
   signal: AbortSignal,
@@ -89,21 +125,29 @@ async function call(
   init: RequestInit,
   ms = 15000,
 ) {
+  const active = AbortSignal.any([signal, AbortSignal.timeout(ms)]);
+  active.throwIfAborted();
   const response = await transport(url, {
     ...init,
     redirect: "error",
-    signal: AbortSignal.any([signal, AbortSignal.timeout(ms)]),
+    signal: active,
   });
-  if (!response.ok) {
+  const feishu = url.startsWith(feishuBase);
+  if (!response.ok && !(feishu && response.status === 400)) {
     await response.body?.cancel().catch(() => {});
     if (response.status === 401) throw Error("expired");
     if (response.status === 403) throw Error("permissions");
-    if (response.status === 429) throw Error("rate_limit");
+    if (response.status === 429) throw new ChannelRetry("rate_limit", response.headers);
+    if (response.status === 503) throw new ChannelRetry("request_failed", response.headers);
     throw Error("request_failed");
   }
-  const raw = await response.text();
-  if (raw.length > 8_000_000) throw Error("response_size");
-  return parsePacket(raw);
+  const data = await packet(response, active);
+  if (feishu) {
+    const problem = feishuFailure(data.code, response.headers);
+    if (problem) throw problem;
+  }
+  if (!response.ok) throw Error("request_failed");
+  return data;
 }
 export class Feishu {
   readonly kind: "feishu" | "tasklist";
@@ -121,17 +165,26 @@ export class Feishu {
     this.scope = key(conf.appId, "listId" in conf ? conf.listId : conf.chatId);
   }
   async poll(pos: string | undefined, signal: AbortSignal, infer = true) {
-    try {
-      return await this.readPage(pos, signal, infer);
-    } catch (e) {
-      if (e instanceof Error && ["expired", "permissions"].includes(e.message)) this.until = 0;
-      throw e;
+    // Retry a read only if the rejected token was cached. Failure of a
+    // newly issued token or the grant itself goes back to normal backoff.
+    const now = Date.now();
+    let cached = now < this.until;
+    for (;;) {
+      signal.throwIfAborted();
+      try {
+        return await this.readPage(pos, signal, infer, now);
+      } catch (e) {
+        signal.throwIfAborted();
+        if (e instanceof Error && ["expired", "permissions"].includes(e.message)) this.until = 0;
+        if (!cached || !(e instanceof Error) || e.message !== "expired") throw e;
+        cached = false;
+      }
     }
   }
-  private async readPage(pos: string | undefined, signal: AbortSignal, infer: boolean) {
-    const base = "https://open.feishu.cn/open-apis/";
+  private async readPage(pos: string | undefined, signal: AbortSignal, infer: boolean, now: number) {
+    const base = feishuBase;
     const c = this.conf;
-    if (Date.now() >= this.until) {
+    if (now >= this.until) {
       const auth = await call(this.transport, signal, base + "auth/v3/tenant_access_token/internal", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -150,10 +203,7 @@ export class Feishu {
         base + "task/v2/tasklists/" + encodeURIComponent(c.listId) + "/tasks?" + params,
         { method: "GET", headers: { Authorization: "Bearer " + this.token } },
       );
-      if (data.code !== 0 || !data.data) {
-        this.until = 0;
-        throw Error("permissions");
-      }
+      if (data.code !== 0 || !data.data) throw Error("request_failed");
       const { has_more, page_token, items } = data.data;
       if (has_more && (!page_token || page_token === pos)) throw Error("page");
       const open = (items ?? []).flatMap(
@@ -185,7 +235,7 @@ export class Feishu {
     const saved = pos ? JSON.parse(pos) : undefined;
     const prior = Number.isSafeInteger(saved?.start) && saved.start >= c.since ? saved : {};
     const start = prior.start ?? c.since;
-    const end = prior.end ?? Math.min(start + 86400, Math.floor(Date.now() / 1000) - 2);
+    const end = prior.end ?? Math.min(start + 86400, Math.floor(now / 1000) - 2);
     if (end <= start) return { items: [], pos: JSON.stringify({ start }), delay: 3000 };
     const params = new URLSearchParams({
       container_id_type: "chat",
@@ -200,10 +250,7 @@ export class Feishu {
       method: "GET",
       headers: { Authorization: "Bearer " + this.token },
     });
-    if (data.code !== 0 || !data.data) {
-      this.until = 0;
-      throw Error("permissions");
-    }
+    if (data.code !== 0 || !data.data) throw Error("request_failed");
     const { has_more, page_token, items } = data.data;
     if (has_more && (!page_token || page_token === prior.page)) throw Error("page");
     const next = has_more ? { start, end, page: page_token } : { start: Math.max(c.since, end - 30) };

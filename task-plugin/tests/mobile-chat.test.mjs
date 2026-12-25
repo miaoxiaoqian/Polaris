@@ -126,6 +126,32 @@ test("failed text invalidates both lists while an unconfirmed voice attachment p
   assert.equal((await state()).find((r) => r.text === "核对图纸").state, "queued");
 });
 
+test("unconfirmed replies distinguish a dropped connection from a permission denial and never resend", async (t) => {
+  const { deliver, mobile, request } = await fixture(t);
+  for (const [source, reason, status] of [
+    ["weixin", "connection lost", "回信未确认，请先核对任务或会话"],
+    ["feishu", "permissions", "回信未确认，请检查发信权限"],
+    ["feishu", "rate_limit", "回信受限，请先核对任务或会话"],
+  ]) {
+    const id = randomUUID();
+    let attempts = 0;
+    const channel = {
+      reply: async () => {
+        attempts++;
+        throw Error(reason);
+      },
+    };
+    await deliver("任务：检查清单", { source, id, channel });
+    await deliver("任务：检查清单", { source, id, channel });
+    assert.equal(attempts, 1);
+    assert.equal(mobile.summary().issues[source], status);
+    await deliver("待办", { source });
+    assert.equal(mobile.summary().issues[source], undefined);
+  }
+  const data = await (await request(null, { view: "unified" })).json();
+  assert.equal(data.items.length, 3);
+});
+
 test("lost paired responses invalidate unseen task numbers and confirmed responses enable consecutive edits", async (t) => {
   const { post } = await fixture(t);
   const say = async (text, id = randomUUID(), previous) => {

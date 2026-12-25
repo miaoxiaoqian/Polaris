@@ -179,12 +179,18 @@ export class MobileBridge {
           this.status[source] = "已发文字，语音回复未确认";
         }
       }
-    } catch {
+    } catch (error) {
       // Delivery is ambiguous. Neither the prior numbers nor the replacement
       // list can safely be assumed to be the one visible on the phone.
       peer.actions.clearNumbers();
       signal.throwIfAborted();
-      this.status[source] = "回信未确认，请检查发信权限";
+      const reason = error instanceof Error ? error.message : "";
+      this.status[source] =
+        reason === "permissions"
+          ? "回信未确认，请检查发信权限"
+          : reason === "rate_limit"
+            ? "回信受限，请先核对任务或会话"
+            : "回信未确认，请先核对任务或会话";
     }
   }
 

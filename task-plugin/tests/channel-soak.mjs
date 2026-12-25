@@ -12,6 +12,8 @@ import { TaskPanelPlugin } from "../../src/hub/task-panel/plugin.ts";
 
 const seconds = Number(process.env.SOAK_SECONDS ?? 25);
 assert.ok(Number.isSafeInteger(seconds) && seconds >= 12 && seconds <= 86400);
+const mode = process.env.CHANNEL_MODE ?? "recovery";
+assert.ok(["clean", "recovery"].includes(mode), "CHANNEL_MODE must be clean or recovery");
 const start = Date.now();
 const end = start + seconds * 1000;
 const since = Math.floor(start / 1000) - 120;
@@ -23,79 +25,111 @@ const config = {
   weixin: { bot: "bot", user: "scanner", token: "offline", base: "https://ilinkai.weixin.qq.com" },
 };
 const calls = { auth: 0, feishu: 0, tasklist: 0, weixin: 0 };
-let failures = 0,
-  cursor = "";
+let cursor = "";
+const pending = new Map(),
+  injected = new Set();
+const faults = { feishu: 0, tasklist: 0, weixin: 0 };
 const errors = [],
   expected = new Map();
-function remember(source, id) {
+// Create the upstream record before simulating a failure. The next poll
+// must recover the original page, not a newly generated substitute.
+function serve(source, position, init, shouldFail, makePage) {
+  const retry = pending.get(source);
+  if (retry) {
+    assert.equal(position, retry.position, "failed page was skipped");
+    if (source === "feishu")
+      assert.notEqual(init.headers.Authorization, retry.authorization, "old token reused");
+    if (source === "tasklist") assert.ok(Date.now() - retry.at >= 5950, "retried before the 6s window");
+    pending.delete(source);
+    return retry.send();
+  }
+  const { id, send } = makePage();
   expected.set(source + "/" + id, Date.now());
-  return id;
-}
-function fail(status) {
-  failures++;
-  return new Response("simulated", { status });
+  if (mode === "clean" || !shouldFail || Date.now() > end - 7000) return send();
+  pending.set(source, { position, authorization: init.headers.Authorization, send, at: Date.now() });
+  injected.add(source + "/" + id);
+  const n = ++faults[source];
+  if (source === "weixin") return new Response("simulated", { status: 503 });
+  if (source === "tasklist")
+    return Response.json(
+      { code: 99991400 },
+      { status: n % 2 ? 429 : 400, headers: { "x-ogw-ratelimit-reset": "6" } },
+    );
+  return Response.json({ code: 99991663 }, { status: n % 2 ? 401 : 400 });
 }
 function simulate(url, init) {
   const target = new URL(url);
   init.signal.throwIfAborted();
   if (target.pathname.includes("/auth/")) {
     calls.auth++;
-    return Response.json({ code: 0, tenant_access_token: "offline", expire: 450 });
+    return Response.json({ code: 0, tenant_access_token: "offline-" + calls.auth, expire: 450 });
   }
   if (target.pathname.endsWith("/messages")) {
     const n = ++calls.feishu;
     assert.equal(target.searchParams.get("container_id"), config.feishu.chatId);
     assert.ok(Number(target.searchParams.get("start_time")) >= since);
-    if (n % 19 === 1) return fail(401);
-    const msg = {
-      message_id: remember("feishu", "fs" + n),
-      chat_id: "oc_demo",
-      msg_type: "text",
-      create_time: String(Number(target.searchParams.get("end_time")) * 1000 - 500),
-      sender: { id: "ou_demo", sender_type: "user" },
-      body: { content: JSON.stringify({ text: "请帮我明早九点前整理资料 " + n }) },
-    };
-    const items = [
-      msg,
-      msg,
-      { ...msg, message_id: "bad-actor", sender: { id: "ou_other", sender_type: "user" } },
-      { ...msg, message_id: "old", create_time: String(since * 1000 - 1) },
-    ];
-    return Response.json({ code: 0, data: { items, has_more: false } });
+    return serve("feishu", target.searchParams.get("start_time"), init, n % 19 === 1, () => {
+      const msg = {
+        message_id: "fs" + n,
+        chat_id: "oc_demo",
+        msg_type: "text",
+        create_time: String(Number(target.searchParams.get("end_time")) * 1000 - 500),
+        sender: { id: "ou_demo", sender_type: "user" },
+        body: { content: JSON.stringify({ text: "请帮我明早九点前整理资料 " + n }) },
+      };
+      const items = [
+        msg,
+        msg,
+        { ...msg, message_id: "bad-actor", sender: { id: "ou_other", sender_type: "user" } },
+        { ...msg, message_id: "old", create_time: String(since * 1000 - 1) },
+      ];
+      return { id: msg.message_id, send: () => Response.json({ code: 0, data: { items, has_more: false } }) };
+    });
   }
   if (target.pathname.endsWith("/tasks")) {
     const n = ++calls.tasklist;
-    if (n % 13 === 1) return fail(429);
-    const item = {
-      guid: remember("tasklist", "list" + n),
-      summary: "检查材料 " + n,
-      description: "仅供本人查阅",
-    };
-    return Response.json({
-      code: 0,
-      data: { items: [item, item, { ...item, guid: "closed", completed_at: "1000" }], has_more: false },
+    return serve("tasklist", target.searchParams.get("page_token"), init, n % 13 === 1, () => {
+      const item = {
+        guid: "list" + n,
+        summary: "检查材料 " + n,
+        description: "仅供本人查阅",
+      };
+      return {
+        id: item.guid,
+        send: () =>
+          Response.json({
+            code: 0,
+            data: { items: [item, item, { ...item, guid: "closed", completed_at: "1000" }], has_more: false },
+          }),
+      };
     });
   }
   assert.equal(target.pathname, "/ilink/bot/getupdates");
   const n = ++calls.weixin;
   assert.equal(JSON.parse(init.body).get_updates_buf, cursor);
-  if (n % 31 === 2) return fail(503);
-  cursor = String(n);
-  const msg = {
-    message_type: 1,
-    message_id: remember("weixin", "wx" + n),
-    from_user_id: "scanner",
-    item_list: [{ type: 1, text_item: { text: "待办：检查本周反馈 " + n } }],
-  };
-  return Response.json({
-    ret: 0,
-    get_updates_buf: cursor,
-    msgs: [
-      msg,
-      msg,
-      { ...msg, message_id: "group", group_id: "other" },
-      { ...msg, message_id: "peer", from_user_id: "someone" },
-    ],
+  return serve("weixin", cursor, init, n % 31 === 2, () => {
+    const msg = {
+      message_type: 1,
+      message_id: "wx" + n,
+      from_user_id: "scanner",
+      item_list: [{ type: 1, text_item: { text: "待办：检查本周反馈 " + n } }],
+    };
+    return {
+      id: msg.message_id,
+      send: () => {
+        cursor = String(n);
+        return Response.json({
+          ret: 0,
+          get_updates_buf: cursor,
+          msgs: [
+            msg,
+            msg,
+            { ...msg, message_id: "group", group_id: "other" },
+            { ...msg, message_id: "peer", from_user_id: "someone" },
+          ],
+        });
+      },
+    };
   });
 }
 
@@ -135,13 +169,19 @@ async function inspect(final) {
   for (const [name, at] of expected) {
     if (final || at < Date.now() - 10000) assert.ok(ids.has(name), name);
   }
+  const recovered = [...injected].filter((name) => ids.has(name)).length;
+  const dispatched = (await db.serial(() => db.get("SELECT count(*) AS total FROM sa_execution_attempts")))
+    .total;
+  assert.equal(dispatched, 0);
   if (final) {
-    for (const source of ["weixin", "feishu", "tasklist"])
+    for (const source of ["weixin", "feishu", "tasklist"]) {
       assert.ok(rows.some((row) => row.name.startsWith(source + "/")));
-    assert.equal(
-      (await db.serial(() => db.get("SELECT count(*) AS total FROM sa_execution_attempts"))).total,
-      0,
-    );
+      assert.equal(page.channels[source], "已连接", source);
+      assert.equal(faults[source] > 0, mode === "recovery", source);
+    }
+    assert.equal(pending.size, 0);
+    assert.equal(recovered, injected.size);
+    assert.equal(expected.size, ids.size);
   }
   global.gc?.();
   console.log(
@@ -150,7 +190,19 @@ async function inspect(final) {
       time: new Date().toISOString(),
       seconds: Math.round((Date.now() - start) / 1000),
       calls,
-      failures,
+      mode,
+      injectedFaults: injected.size,
+      faultsBySource: faults,
+      recovered,
+      pendingRecovery: injected.size - recovered,
+      ...(final
+        ? {
+            unexpectedErrors: errors.length,
+            missing: expected.size - ids.size,
+            duplicates: rows.length - ids.size,
+            dispatched,
+          }
+        : {}),
       received: ids.size,
       expected: expected.size,
       heapMiB: Math.round(process.memoryUsage().heapUsed / 1048576),
@@ -169,6 +221,16 @@ try {
   }
   await plugin.close();
   await inspect(true);
+} catch (error) {
+  console.error(
+    JSON.stringify({
+      phase: "failed",
+      mode,
+      injectedFaults: injected.size,
+      unexpectedErrors: Math.max(1, errors.length),
+    }),
+  );
+  throw error;
 } finally {
   await plugin.close();
   await store.db.close();

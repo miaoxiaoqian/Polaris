@@ -899,3 +899,51 @@ test("task search handles mixed widths, accents and literal punctuation before a
   await act({ op: "dispatch", id, botId: "agent_test" });
   await checks();
 });
+
+test(
+  "Feishu validates again before asking for new access, while a revoked iLink binding needs its owner",
+  { timeout: 14000 },
+  async (t) => {
+    const { dir, board } = await env(t);
+    const { setTimeout: wait } = await import("node:timers/promises");
+    const { TaskPanelPlugin } = await import("../../src/hub/task-panel/plugin.ts");
+    const { saveConfig } = await import("../config.mjs");
+    const app = { appId: "cli_demo", secret: "offline" };
+    await saveConfig(dir, {
+      feishu: { ...app, users: ["ou_demo"], chatId: "oc_demo", since: Math.floor(Date.now() / 1000) - 120 },
+      tasklist: { ...app, listId: "fixture_list" },
+      weixin: { user: "fixture", bot: "first", token: "offline", base: "https://ilinkai.weixin.qq.com" },
+    });
+    let lists = 0;
+    const plugin = new TaskPanelPlugin(board, dir, async (url) => {
+      if (url.includes("/auth/")) return Response.json({ code: 0, tenant_access_token: "offline" });
+      if (url.endsWith("/getupdates")) return Response.json({ ret: -14 });
+      if (new URL(url).pathname.endsWith("/tasks") && ++lists === 2)
+        return Response.json({ code: 0, data: { items: [], has_more: false } });
+      return Response.json({ code: 99991663 }, { status: 400 });
+    });
+    const until = async (check) => {
+      for (let n = 0; n < 160; n++) {
+        const state = await plugin.read("owner", {});
+        if (check(state)) return state;
+        await wait(50);
+      }
+      assert.fail("channel did not reach the expected status");
+    };
+    try {
+      await plugin.start();
+      const first = await until((state) => !Object.values(state.channels).includes("连接中"));
+      assert.deepEqual(first.channels, {
+        feishu: "正在重新验证",
+        weixin: "需重新授权",
+        tasklist: "正在重新验证",
+      });
+      const next = await until((state) => state.synced.tasklist && state.channels.feishu === "需重新授权");
+      assert.equal(next.channels.tasklist, "已连接");
+      assert.equal(next.synced.feishu, undefined);
+      assert.deepEqual(next.items, []);
+    } finally {
+      await plugin.close();
+    }
+  },
+);

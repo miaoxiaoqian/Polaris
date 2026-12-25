@@ -1,15 +1,16 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { TaskBoard } from "./board.js";
 import { Feishu, Weixin } from "./channels.js";
+import { pollDelay } from "./channel-retry.js";
 import { MobileBridge } from "./mobile.js";
 import { MobileSpeech } from "./mobile-speech.js";
 import type { AnnounceConversation } from "./mobile-chat.js";
 import { readChannelConfig } from "./channel-config.js";
 
-function channelStatus(error: unknown) {
+function channelStatus(error: unknown, willRevalidate: boolean) {
   switch (error instanceof Error && error.message) {
     case "expired":
-      return "需重新授权";
+      return willRevalidate ? "正在重新验证" : "需重新授权";
     case "permissions":
       return "请检查访问权限";
     case "rate_limit":
@@ -106,6 +107,7 @@ export class TaskPanelPlugin {
 
   private connect(channel: Feishu | Weixin) {
     const { kind, scope } = channel;
+    let revalidating = false;
     const signal = AbortSignal.any([this.root.signal, this.subscriptions.signal]);
     this.channels[kind] = "连接中";
     this.run(
@@ -128,11 +130,14 @@ export class TaskPanelPlugin {
           await this.board.importPage(kind, scope, page.items, page.pos, signal);
         signal.throwIfAborted();
         this.synced[kind] = Date.now();
+        revalidating = false;
         this.channels[kind] = "已连接";
         return page.delay;
       },
       (e) => {
-        this.channels[kind] = channelStatus(e);
+        // Feishu can obtain a new tenant token, iLink requires a new binding.
+        this.channels[kind] = channelStatus(e, kind !== "weixin" && !revalidating);
+        if (e instanceof Error && e.message === "expired") revalidating = true;
       },
     );
   }
@@ -151,7 +156,7 @@ export class TaskPanelPlugin {
       } catch (e) {
         if (signal.aborted) return;
         error(e);
-        delay = backoff;
+        delay = pollDelay(backoff, e);
         backoff = Math.min(300000, backoff * 2);
       }
       await wait(delay, undefined, { signal, ref: false }).catch(() => {});

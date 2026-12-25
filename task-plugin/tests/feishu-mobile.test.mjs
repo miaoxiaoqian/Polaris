@@ -182,6 +182,23 @@ test("voice uploads use OPUS, MP3 is a file attachment, and rejected uploads nev
   assert.equal(calls.length, 2);
 });
 
+test("private chat verification respects throttling while outbound sends remain single attempt", async () => {
+  const limited = () =>
+    Response.json(
+      { code: 99991400, msg: "do-not-log" },
+      { status: 400, headers: { "x-ogw-ratelimit-reset": "15" } },
+    );
+  const { poll, calls } = fake(limited, p2p, limited);
+  const throttled = (e) => e.message === "rate_limit" && e.retryAfterMs === 15000;
+  await assert.rejects(poll([item()]), throttled);
+  const [message] = await poll([item()]);
+  await assert.rejects(message.reply("收到", signal), throttled);
+  assert.deepEqual(
+    calls.map((c) => c.method),
+    ["GET", "GET", "POST"],
+  );
+});
+
 test("expired grants, redirects, malformed responses and transport failures never echo private fields", async () => {
   const privateDetails = "do-not-log";
   const redirected = ok({ chat_mode: "p2p" });
@@ -189,6 +206,8 @@ test("expired grants, redirects, malformed responses and transport failures neve
   for (const [reply, error] of [
     [() => new Response(privateDetails, { status: 401 }), "expired"],
     [() => Response.json({ code: 99991663, msg: privateDetails }, { status: 400 }), "expired"],
+    [() => Response.json({ code: 99991672, msg: privateDetails }, { status: 400 }), "permissions"],
+    [() => Response.json({ code: 105001, msg: privateDetails }), "request_failed"],
     [() => new Response(privateDetails, { status: 403 }), "permissions"],
     [() => new Response(privateDetails, { status: 429 }), "rate_limit"],
     [() => Response.redirect("https://example.invalid/"), "request_failed"],

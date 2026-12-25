@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { ChannelRetry, feishuFailure } from "./channel-retry.js";
 import { recentMessage, type MobileMessage, type MobilePoll } from "./mobile-types.js";
 
 const base = "https://open.feishu.cn/open-apis/im/v1/";
@@ -82,6 +83,7 @@ export async function feishuMobile(
   async function request(path: string, operation: AbortSignal, body?: string | FormData, audio = false) {
     const active = AbortSignal.any([signal, operation, AbortSignal.timeout(15_000)]);
     let failure = "request_failed";
+    let classified: Error | undefined;
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     const cancel = () => void reader?.cancel().catch(() => {});
     try {
@@ -103,7 +105,8 @@ export async function feishuMobile(
       if ((response.status !== 200 && response.status !== 400) || response.redirected || !reader) {
         if (response.status === 401) failure = "expired";
         if (response.status === 403) failure = "permissions";
-        if (response.status === 429) failure = "rate_limit";
+        if (response.status === 429) classified = new ChannelRetry("rate_limit", response.headers);
+        if (response.status === 503) classified = new ChannelRetry("request_failed", response.headers);
         throw Error();
       }
       const mime = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
@@ -136,8 +139,7 @@ export async function feishuMobile(
       if (format) return { bytes, format };
       if (length > maxJson) throw Error();
       const packet = parse(bytes.toString("utf8"));
-      if (packet.code === 99991663 || packet.code === 99991665) failure = "expired";
-      else if (typeof packet.code === "number" && packet.code !== 0) failure = "permissions";
+      classified = feishuFailure(packet.code, response.headers);
       if (
         audio ||
         !response.ok ||
@@ -150,7 +152,7 @@ export async function feishuMobile(
       return { data: record(packet.data) };
     } catch {
       cancel();
-      throw Error(failure);
+      throw classified ?? Error(failure);
     } finally {
       active.removeEventListener("abort", cancel);
       reader?.releaseLock();
