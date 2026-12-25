@@ -5789,6 +5789,34 @@
       "reviewer": "codex",
       "method": "visual-review",
       "note": "Inspected Polaris star artwork and metadata, including extracted icon variants. No personal content."
+    },
+    {
+      "path": "assets/product/polaris-tasks/desktop.png",
+      "sha256": "4813ea939d78554cf2a6d19de009f6f4b856b6d3cc503d266695bb96929a5675",
+      "reviewer": "codex",
+      "method": "visual-review",
+      "note": "Visual inspection, offline OCR and PNG metadata review."
+    },
+    {
+      "path": "assets/product/polaris-tasks/details.png",
+      "sha256": "427ce94cf426ee6dde7b89db064ef8150a073ae11981da1f6c040a47dcf13abc",
+      "reviewer": "codex",
+      "method": "visual-review",
+      "note": "Visual inspection, offline OCR and PNG metadata review."
+    },
+    {
+      "path": "assets/product/polaris-tasks/overdue.png",
+      "sha256": "6d38314ac2232740f7351367cb6a02c7b13327751f08fcdafcb83355e2c82a3b",
+      "reviewer": "codex",
+      "method": "visual-review",
+      "note": "Visual inspection, offline OCR and PNG metadata review."
+    },
+    {
+      "path": "assets/product/polaris-tasks/reschedule.png",
+      "sha256": "fe39a6b56893e5c8153875ff28f043dbd88494e8388d5c2a7f2c5fd9f6233a8b",
+      "reviewer": "codex",
+      "method": "visual-review",
+      "note": "Visual inspection, offline OCR and PNG metadata review."
     }
   ]
 }

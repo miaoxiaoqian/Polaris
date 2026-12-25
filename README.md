@@ -1,9 +1,25 @@
 <p align="center"><img src="client/src/brand/relay-mark-180.png" width="88" alt="Polaris"></p>
 <h1 align="center">Polaris · 北极星</h1>
-<p align="center">一张待办清单，自己做或交给 Agent，做完回来验收。</p>
-<p align="center"><a href="docs/polaris/11-user-guide.md">使用指南</a> · <a href="task-plugin/README.md">接入飞书与微信</a> · <a href="docs/polaris-technical-report.md">技术报告</a> · <a href="README.en.md">English</a> · <a href="README.ja.md">日本語</a></p>
+<p align="center">一张清单，自己做或交给 Agent，做完验收。</p>
+<p align="center"><a href="docs/polaris/11-user-guide.md">指南</a> · <a href="task-plugin/README.md" title="接入飞书与微信">消息接入</a> · <a href="docs/polaris-technical-report.md">技术报告</a> · <a href="README.en.md" title="English">EN</a> · <a href="README.ja.md">日本語</a></p>
 
-在电脑侧栏或手机底部导航打开 **任务**，直接看到待办、截止时间和备注。点左侧圆圈就能完成一项个人待办。需要 AI 帮忙时，点开这一项，选择 Agent 或交给 **中枢**。审批、执行会话、结果和修改意见都能从原任务找到。
+在电脑侧栏或手机底部打开 **任务**，就能看到截止时间、分类和备注。自己做完，点左侧圆圈打勾。需要帮忙时，选一个在线 Agent，或交给 **中枢** 推荐人选。个人待办无需连接模型，运行 Agent 需先在执行主机上配置引擎。
+
+[![Polaris 桌面清单。左侧按期限排列手动添加、飞书和微信收件的待办，右侧显示「确认移动端交互细节」的备注和指派选项](assets/product/polaris-tasks/desktop.png)](assets/product/polaris-tasks/desktop.png?raw=1)
+
+*桌面和手机布局均在浏览器中截取，使用示例数据。点图可放大。*
+
+## 在手机上改期
+
+打开 **逾期**，点「确认移动端交互细节」右侧的 **12/23**。选 **明天**，点 **保存日期**。这条待办会从逾期列表移出。回到 **全部**，点开它就能核对新日期。
+
+<p align="center">
+  <a href="assets/product/polaris-tasks/overdue.png?raw=1"><img src="assets/product/polaris-tasks/overdue.png" width="32%" alt="第一步，逾期清单首条任务的截止日为 12 月 23 日"></a>
+  <a href="assets/product/polaris-tasks/reschedule.png?raw=1"><img src="assets/product/polaris-tasks/reschedule.png" width="32%" alt="第二步，在截止时间面板选择明天，点右下角的保存日期"></a>
+  <a href="assets/product/polaris-tasks/details.png?raw=1"><img src="assets/product/polaris-tasks/details.png" width="32%" alt="第三步，详情显示明天到期，保留产品设计分类和原备注，可自行完成或指派 Agent"></a>
+</p>
+
+在连接同一主机的电脑上刷新清单，也能看到「明天」。分类和备注都保留在原任务里，改期不会触发派发。
 
 在 **设置 → 通用 → 配色风格** 选择 **北极星蓝**，可切换浅色、深色或跟随系统。首次使用默认浅色。已经选过其他配色的设备会沿用原设置。
 
@@ -14,13 +30,13 @@
 1. 点 **添加待办**，输入上面这句话后按回车。清单会显示「明天 15:00」。想先写详细备注，用 **新建任务** 或在快速输入时按 Shift + Enter。
 2. 点开待办，选择 **编辑**。把 **分类** 设为「工作」，备注写「周会上讨论第三条反馈」，在 **Agent 验收要求** 中写「列出三个问题，每个问题附一条原话」。派发时，执行者收到任务正文和验收要求。分类和个人备注留在清单里。
 3. 自己做完就勾选。想委托时，先确认 Agent 有权访问访谈资料，再选择在线 Agent 并 **确认派发**。也可以点 **交给中枢**，查看推荐、拆分步骤或安排复核。
-4. Agent 交付后，在 **待验收** 的任务里查看结果，选 **验收通过** 或 **要求修改**。保存修改意见后，再次确认派发。原任务保留前一轮的结果和执行记录。
+4. Agent 交付后，在 **待验收** 的任务里查看结果，选 **验收通过** 或 **要求修改**。保存修改意见后，再次确认派发。历次审批、执行会话、结果和修改意见都能从原任务找到。
 
 每条任务可选一个分类，留空时显示 **未分类**。点详情中的分类名即可修改。按「工作」筛选后，快速添加会沿用这个分类。
 
-点 **逾期** 查看已过期限、还没结束的任务。点右侧日期改期，选好后点 **保存日期**。点 **清除截止时间** 会立即移除期限。没有日期时，在详情中点 **设置截止时间**。误勾或误重开个人待办，10 秒内可点清单下方的 **撤销**。
+**逾期** 只显示已过期限、还没结束的任务。没有日期时，在详情中点 **设置截止时间**。点 **清除截止时间** 会立即移除期限。误勾或误重开个人待办，10 秒内可点清单下方的 **撤销**。
 
-会话存储可用时，刷新同一标签页后可点清单下方的 **继续编辑草稿** 恢复新待办，或打开标有「有未保存的编辑」的任务。关闭窗口前请保存。个人清单无需连接模型。截止时间用于排序和提示逾期，到期不会自动执行或通知他人。
+会话存储可用时，刷新同一标签页后可点清单下方的 **继续编辑草稿** 恢复新待办，或打开标有「有未保存的编辑」的任务。关闭窗口前请保存。截止时间用于排序和提示逾期，到期不会自动执行或通知他人。
 
 ## 五个入口
 

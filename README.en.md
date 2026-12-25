@@ -1,23 +1,38 @@
-<img src="client/src/brand/relay-mark-180.png" width="76" alt="Polaris">
+<p align="center"><img src="client/src/brand/relay-mark-180.png" width="88" alt="Polaris"></p>
+<h1 align="center">Polaris</h1>
+<p align="center">One list for your own tasks and the work you assign to agents.</p>
+<p align="center"><a href="#try-it">Try it</a> · <a href="#feishu-wechat-and-voice">Feishu &amp; WeChat</a> · <a href="README.md" title="简体中文">中文</a> · <a href="README.ja.md">日本語</a></p>
 
-# Polaris
+Open **Task** (任务) in the desktop sidebar or the bottom bar on your phone to see deadlines, categories and notes. Personal tasks work without a model. To delegate, configure an engine on the host, then choose an online agent or ask **SuperAgent** (中枢) to recommend one.
 
-[简体中文](README.md) · [English](README.en.md) · [日本語](README.ja.md)
+[![Polaris desktop list with deadlines and items from Feishu and WeChat on the left. The selected mobile UI review task shows its note and assignment options on the right.](assets/product/polaris-tasks/desktop.png)](assets/product/polaris-tasks/desktop.png?raw=1)
 
-Open **Task** (任务) in the desktop sidebar or the bottom navigation on a phone to see your to-do list, deadlines and notes. Check off a personal item yourself or open its details to assign an agent. Approvals, execution conversations, results and requests for changes all belong to the same task.
+*These browser screenshots show the Chinese interface with sample data. Select any image to enlarge it.*
+
+## Reschedule on your phone
+
+Open **Overdue** (逾期) and tap **12/23** next to the first task, “Review mobile interactions.” Choose **Tomorrow** (明天) and tap **Save date** (保存日期). The task leaves the overdue list. Open it under **All** (全部) to check the new date.
+
+<p align="center">
+  <a href="assets/product/polaris-tasks/overdue.png?raw=1"><img src="assets/product/polaris-tasks/overdue.png" width="32%" alt="Step 1. The first overdue task is due December 23."></a>
+  <a href="assets/product/polaris-tasks/reschedule.png?raw=1"><img src="assets/product/polaris-tasks/reschedule.png" width="32%" alt="Step 2. Tomorrow is selected in the date picker. Save date is at the bottom right."></a>
+  <a href="assets/product/polaris-tasks/details.png?raw=1"><img src="assets/product/polaris-tasks/details.png" width="32%" alt="Step 3. The same task is due tomorrow. Its Product Design category, note and agent options are visible."></a>
+</p>
+
+Refresh the desktop list on the same host to see the new date. The category and note stay with the task. Changing the date does not start an agent.
 
 New devices start with **Polaris Blue** in light mode. Choose **Settings → General → Color palette** to change the palette or follow your system appearance. Existing preferences take priority.
 
 ## Try it
 
-1. Choose **添加待办**, type a task and press Enter. Shift + Enter opens the full form with a deadline, category (分类) and notes. Personal tasks work without an AI engine.
+1. Choose **添加待办**, type a task and press Enter. Shift + Enter opens the full form with a deadline, category (分类) and notes.
 2. Edit the task to add acceptance criteria. The agent receives the task text and those criteria. Your category and personal notes stay out of the assignment.
 3. Choose an online agent or select **交给中枢** to let SuperAgent suggest an assignee, subtasks and reviews. Manual confirmation is the default. HIGH and CRITICAL risks require approval even in automatic mode.
-4. Inspect the result, accept it or request changes. A revision keeps the previous result and requires a new dispatch decision.
+4. Inspect the result, accept it or request changes. Approvals, conversations, earlier results and revision requests stay with the task. You decide when to dispatch it again.
 
 Each task can have one category. Select **未分类** (Uncategorized) or the current category in the details to change it. Combine category, source and status filters. Quick additions inherit the selected category.
 
-To reschedule an open task, select its date and choose **保存日期**. **清除截止时间** removes the deadline immediately. With session storage available, choose **继续编辑草稿** below the list to resume a new task after refreshing the same tab. Save before closing the window.
+**清除截止时间** removes the deadline immediately. With session storage available, choose **继续编辑草稿** below the list to resume a new task after refreshing the same tab. Save before closing the window.
 
 Choose **逾期** to see open tasks past their deadline. If you set only a date, the task becomes overdue when the next day begins in your time zone. If you complete or reopen a personal task by mistake, choose **撤销** within 10 seconds.
 
