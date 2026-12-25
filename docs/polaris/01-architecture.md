@@ -5,8 +5,15 @@
 | 排查问题 | 入口 | 核心责任 |
 | --- | --- | --- |
 | 清单、勾选、收件和详情 | [TaskPanel](../../client/src/TaskPanel.tsx) · [TaskFields](../../client/src/TaskFields.tsx) | 选择主机，区分个人待办和已委托任务 |
+| 配色或明暗模式不一致 | [外观选项](../../client/src/palettes.ts) · [主题色](../../client/src/porcelain-details.css) · [设置](../../client/src/PreferencesPanel.tsx) | 读取已有选择，为初次使用提供北极星蓝。主题预览与工作区使用同一组颜色 |
+| 刷新后的本地草稿 | [暂存](../../client/src/task-drafts.ts) · [设备清理](../../client/src/storage.ts) | 按主机、配对设备和用户隔离本标签页的未提交内容，旧回执只能清除对应版本 |
 | 日期或备注不一致 | [日期](../../src/task-deadline.ts) · [编辑比较](../../client/src/task-edit.ts) | 全天与具体时刻区分保存，合并未冲突字段 |
 | 识别与来源 | [规则](../../src/hub/task-panel/inbox.ts) · [渠道](../../src/hub/task-panel/channels.ts) · [连接管理](../../src/hub/task-panel/plugin.ts) | 先按授权过滤，再解析文字和截止时间，按来源同步 |
+| 私聊收发和手机编号 | [接入](../../src/hub/task-panel/mobile.ts) · [命令](../../src/hub/task-panel/mobile-actions.ts) · [对话](../../src/hub/task-panel/mobile-chat.ts) | 核对授权与最近回信、阻止重复执行、限制回传内容。任务指令先于普通对话处理 |
+| 授权失效与限流 | [错误分类和等待](../../src/hub/task-panel/channel-retry.ts) · [轮询](../../src/hub/task-panel/channels.ts) · [连接状态](../../src/hub/task-panel/plugin.ts) | 只重读未确认的收件页，保留原同步位置。重试前核对服务要求的等待时间 |
+| 私聊格式与附件 | [飞书](../../src/hub/task-panel/feishu-mobile.ts) · [微信](../../src/hub/task-panel/weixin-mobile.ts) | 核对消息与收件人，按授权处理附件，回复上下文只保留在内存 |
+| 手机连续对话 | [界面](../../client/src/MobileTalk.tsx) · [录音与播放](../../client/src/mobile-talk-media.ts) · [主机语音](../../src/hub/task-panel/mobile-speech.ts) | 所有者按轮发起，取消时停止录音及播放，语音不可用时保留文字 |
+| 分类与多端编辑 | [任务字段](../../client/src/TaskFields.tsx) · [草稿恢复](../../client/src/UnlistedTaskEdits.tsx) | 分类、期限和备注分别比较。任务不在当前清单时保留未提交内容 |
 | 同一条收件重复出现 | [写入](../../src/hub/task-panel/board.ts) · [列表](../../src/hub/task-panel/list.ts) | 事务去重、首次指派、筛选、分页 |
 | 推荐或派发目标异常 | [中枢](../../client/src/SuperAgentWorkspace.tsx) · [提交与重试](../../client/src/superagent-store.ts) | 推荐、提交和连接身份校验 |
 | 审批、执行、结果和返工 | [引擎](../../src/hub/superagent/engine.ts) · [详情](../../client/src/PolarisTasks.tsx) | 风险策略、状态变化、投递回执与用户验收 |

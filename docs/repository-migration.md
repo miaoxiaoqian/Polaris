@@ -1,7 +1,7 @@
-# TaroBird repository migration
+# Polaris source and release boundaries
 
-`cloveric/tarobird` is the active development repository, initially private.
-`cloveric/tarobot` is retained as a private historical archive.
+[miaoxiaoqian/Polaris](https://github.com/miaoxiaoqian/Polaris) is the public
+source repository. Keep any older archives separate.
 
 The new repository starts with a reviewed current-file snapshot and fresh commit
 history. No old commits, PRs, issues, tags, Actions records, release assets or
@@ -18,10 +18,11 @@ release request. Its first release will contain only the then-current version;
 the historical release catalog stays in the archive. All future GitHub Release
 titles and notes are written in English.
 
-Future builds must use `TAROBOT_GITHUB_REPOSITORY=cloveric/tarobird`. The existing
+Before a release, verify the approved Polaris destination for
+`TAROBOT_GITHUB_REPOSITORY`. The existing
 desktop build planners validate this setting, and GitHub workflows use their own
-repository context. Before shipping, authorize the updater's GitHub OAuth application for the
-new private repository, provision the required CI signing credentials through
+repository context. Before shipping, verify the updater's access to the
+intended repository, provision the required CI signing credentials through
 their approved secret stores, and verify the exact new manifest/download URLs,
 signature and source binding. Repository source does not carry those secrets.
 

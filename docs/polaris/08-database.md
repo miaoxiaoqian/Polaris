@@ -8,7 +8,11 @@
 | v2 | `required_tools_json` | 历史记录默认空工具数组 |
 | v3 | `acceptance_criteria`、`user_accepted_at`、按所有者与最近更新时间查询的索引 | 验收要求为 NULL 的历史交付继续沿用原逻辑，空字符串表示启用用户验收且无额外要求 |
 
-清单另存于 `task_plugin_items`、`task_plugin_details`、`task_plugin_offsets` 和 `task_plugin_settings`。这些表由[任务面板](../../src/hub/task-panel/board.ts)在初始化时检查，包含来源、去重键、个人备注、到期时间、修订号、同步位置与识别偏好。渠道密钥另存于主机目录的配置文件。
+清单另存于 `task_plugin_items`、`task_plugin_details`、`task_plugin_offsets` 和 `task_plugin_settings`。这些表由[任务面板](../../src/hub/task-panel/board.ts)在初始化时检查，包含来源、去重键、个人备注、分类、到期时间、修订号、同步位置与识别偏好。渠道密钥另存于主机目录的配置文件。
+
+旧版 `task_plugin_details` 缺少 `category` 时，初始化增加默认空字符串的字段，并建立仅包含非空分类的 `task_plugin_categories` 索引。无详情的旧条目仍可按未分类查询。索引及字段检查可重复执行，不修改原修订号。
+
+`task_plugin_mobile_seen` 仅登记已认领的私聊消息和配对页请求的摘要及时间。主机下次认领时清理超过 24 小时的记录。恢复旧快照后，这个表也会回退。重新联网前先核对同步位置、是否有未确认的投递和仍然有效的绑定，避免重放。显示过的任务编号、进度订阅和回复上下文在重启后失效。
 
 ## 在离线副本上演练
 

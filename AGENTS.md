@@ -1,31 +1,29 @@
-# Agent Entry
+# Polaris 项目工作入口
 
-The product is **TaroBird** (`tarobird`). Read
-[repository privacy](docs/repository-privacy.md) and
-[versioning](docs/versioning.md) before any commit, PR, push or release.
+## 项目需求与开发原则
+
+每次开始或继续开发、设计算法或编写实现前，先读取本文件，再读取并遵循[项目需求、开发原则与验收标准](docs/polaris/00-product.md)。这里链接的原文档是 Polaris 的有效需求记录。按任务范围查阅[入口与测试映射](docs/entrypoint-map.md#polaris-tasks-and-delegation)、[源码结构](docs/polaris/01-architecture.md)和[验证方法](docs/polaris/10-testing.md)。
+
+- 按用户最新明确要求更新原记录。先核对既有结论，补充或替换变化的部分，移除失效要求，保留无关内容。区分已确认、实现选择和待确认事项。
+- 记录目标、边界和可观察的验收结果。不得记录密钥、配对凭据、真实私人消息或本机私有配置。
+- 交付前复核需求、实现和验证证据是否一致，并从所在文件逐一检查相关相对链接。尚未验证的能力须注明范围。
 
 ## Canonical repository and releases
 
-The active repository is **cloveric/tarobird**, initially private. The former
-`cloveric/tarobot` repository is a private historical archive. All new development
-and future releases belong here. Never merge or mirror old history, PR refs,
-tags, Actions records or release assets into this repository. Port a reviewed
-source patch when an old change is needed.
+The product is **Polaris**. Its public source repository is
+[miaoxiaoqian/Polaris](https://github.com/miaoxiaoqian/Polaris).
+Read [repository privacy](docs/repository-privacy.md) and
+[versioning](docs/versioning.md) before any commit, PR, push or release.
+Use the Polaris origin for source work. References to earlier repositories,
+release infrastructure and binary identities in retained maintenance guides
+describe historical compatibility only. Do not publish to those destinations,
+import old history or rewrite existing Git history.
 
-The migration publishes no Release and installs no App. Releases stay empty
-until the owner explicitly requests publication. The first release here contains
-only the then-current version; do not import the old release catalog. Write all
-future GitHub Release titles and notes in **English**. Continue semantic
-versioning; migration does not reset the product version. Corrected same-version
-package replacements follow the verification, counter and disclosure rules in
-[versioning](docs/versioning.md).
-
-Before the first new release, build with `TAROBOT_GITHUB_REPOSITORY=cloveric/tarobird`
-and verify updater OAuth access and downloaded signatures for this repository.
-Existing binaries still use the historical update endpoint. Preserve their old
-downloads and verify a one-time upgrade path without changing App identities,
-signing keys, saved Host data or credentials. See
-[repository migration](docs/repository-migration.md).
+Source work does not authorize publishing a Release or installing an App.
+Preserve existing installations, signing identities, data and credentials.
+Before a release, verify the approved Polaris destinations, updater access
+and signatures. Release notes and titles use English. Continue semantic
+versioning and follow the [same-version replacement rules](docs/versioning.md).
 
 ## Owner acceptance before stable publication
 
@@ -51,9 +49,9 @@ privacy, signatures or affected-runtime checks. See the
 
 ## Official homepage and release updates
 
-The official homepage is <https://cloveric.github.io/tarobird-site/>; its source
-repository is **cloveric/tarobird-site**. For every owner-authorized stable release,
-update and deploy the homepage to reflect the published version, platform
+For every owner-authorized stable release, verify the Polaris homepage
+destination with its owner before use. Update the authorized homepage
+to reflect the published version, platform
 downloads, release link and affected feature descriptions or screenshots. Keep
 the existing page structure and keep its Chinese and English content aligned.
 
@@ -179,7 +177,7 @@ processes, verify copied bytes and links, and retain path compatibility where ne
 
 ## Desktop, mobile and CLI evolve together
 
-TaroBot's headless CLI is a first-class entry point to the same host core as the
+Polaris's headless CLI is a first-class entry point to the same host core as the
 desktop and mobile Apps. For every feature or behavior change, assess the CLI
 impact before implementation. Host capabilities (Bots, conversations, files,
 collaboration, scheduled work, permissions, pairing, network membership and
@@ -336,29 +334,22 @@ separately in regressions; keep shared iOS changes intentional and explicit.
 
 ## Product naming
 
-New shared App/CLI code, prompts, environment variables and workspace artifacts
-must use TaroBird or neutral names. Put shared implementation outside optional
-transport directories. Keep Lark/Telegram names only for genuine integrations or
-explicitly documented compatibility boundaries; never mass-rewrite persisted
-session/routing identifiers. Read [docs/neutral-naming.md](docs/neutral-naming.md)
-before changing historical names and cover old-state read/new-state write behavior.
+Use Polaris or neutral names in new shared App/CLI code, prompts, documentation
+and artifacts. Keep channel names for actual integrations. Read the
+[compatibility inventory](docs/neutral-naming.md) before changing old identifiers.
+Preserve stored session and routing IDs, App IDs, keychain services, data paths,
+deep links, published CLI aliases and updater settings until the corresponding
+migration has been explicitly authorized and tested. Cover both old data and
+new writes. Preserve third-party licences and notices.
 
-TaroBird display copy is separate from compatibility identifiers: retain current
-App IDs, credentials/keychain services, stored paths, deep links, updater URLs,
-release-channel tags and old `tarobot` CLI commands until an explicit migration
-is implemented and tested. The `tarobird` CLI alias uses the same host.
-
-New installers, App bundle names and default installation directories use
-**TaroBird**, including `TaroBird.app` and new Windows shortcuts. Do not retain
-TaroBot filenames as a compatibility shortcut. Use
-`scripts/release-artifact-names.mjs` for the distribution filenames. Existing
+Use `scripts/release-artifact-names.mjs` for distribution filenames. Existing
 install locations, data directories and Bot workspaces remain unchanged under
-the owner's current scope; do not move them as a branding side effect.
+the owner's current scope. Do not move them as a branding side effect.
 
 ## Product version rule
 
-`release-version.json` is the single source of truth. Starting with the next
-TaroBird line, App and bundled/standalone CLI use the same `MAJOR.MINOR.PATCH`.
+`release-version.json` is the single source of truth. The Polaris
+App and bundled/standalone CLI use the same `MAJOR.MINOR.PATCH`.
 Breaking compatibility increments MAJOR; compatible features increment MINOR;
 fixes increment PATCH. Use `npm run version:bump -- patch|minor|major`, then
 `npm run version:check`; never independently increment platform/package files.

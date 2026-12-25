@@ -8,13 +8,30 @@
 node node_modules/typescript/bin/tsc -p tsconfig.app.json
 npm --prefix client run build
 npm run test:node:task-plugin
-node_modules/.bin/vitest run tests/superagent-*.test.ts client/tests/polaris-tasks.test.ts
+node_modules/.bin/vitest run tests/superagent-*.test.ts client/tests/polaris-tasks.test.ts client/tests/task-drafts.test.ts client/tests/mobile-talk-media.test.ts tests/core-voice.test.ts
 node task-plugin/start.mjs --smoke
 ```
 
 覆盖身份、消息范围、去重、识别开关、日历时间、长备注、并发版本、子任务和风险、回执、返工、迁移及主机 CLI。主机或共享协议更改后重新编译。仓库全量测试使用 `npm test -- --maxWorkers=2 --testTimeout=15000`，包含与任务无关的引擎、网络和客户端用例。
 
-[实例网关用例](../../task-plugin/tests/gateway.test.mjs)由 `npm run test:node:task-plugin` 自动执行。测试在临时目录启动主机和一个模拟 Agent，通过本机 WebSocket 传递任务与回执，不调用真实模型。使用缺失的工作目录模拟执行受阻，核对审批、恢复、两次交付、原会话复用和备注隔离。
+[实例网关用例](../../task-plugin/tests/gateway.test.mjs)由 `npm run test:node:task-plugin` 自动执行。测试在临时目录启动主机和一个模拟 Agent，通过本机 WebSocket 传递任务与回执，不调用真实模型。使用缺失的工作目录模拟执行受阻，核对审批、恢复、两次交付、原会话复用和个人备注、分类隔离。另一用例从配对页连续提问三次，再从微信和飞书的已验证私聊入口各发一次合成消息。五次回复分别回到三个会话，清单保持为空。
+
+## 手机通信与分类
+
+`npm run test:node:task-plugin` 包含以下隔离场景。只执行手机和分类回归时，先完成上方主机编译，再运行 `node --import tsx --test task-plugin/tests/*mobile*.test.mjs task-plugin/tests/category-http.test.mjs`。
+
+- [分类与分页](../../task-plugin/tests/category-http.test.mjs)检验缺省、空分类、组合查询、旧数据和越权输入。配合 [CLI 用例](../../tests/superagent-cli.test.ts)核对前后端语义。
+- [渠道联调](../../task-plugin/tests/mobile-channels.test.mjs)使用临时配置、真实轮询和注入的本地响应，验证授权更换、单条去重、语音失败与进度范围。
+- [任务指令](../../task-plugin/tests/mobile-actions.test.mjs)和[手机回执](../../task-plugin/tests/mobile-chat.test.mjs)检查编号过期、重排、回信丢失、会话隔离、子任务等待、投递取消与重放。带附件的录音测试仅使用格式标记与替身服务。
+- [手机对话](../../task-plugin/tests/mobile-talk.mjs)使用真实配对页面与临时主机。浏览器媒体设备、转写和合成由测试替身提供。检查发起、打断、静音、挂断、后台与权限变化，不能据此推断真机音质或第三方服务可用性。
+
+### 三端并发验证
+
+从项目根目录运行一次即可。脚本每 30 轮核对写入、重复请求和权限，最后核对第二页与冲突拦截数。两个私聊使用通过授权检查后的内存消息，配对页面通过真实的本机 HTTP 端点访问。独立的渠道测试验证原始消息过滤。主机响应耗时不含外部平台或模型。
+
+```bash
+node --import tsx task-plugin/tests/mobile-workflow.mjs
+```
 
 ## 浏览器工作流
 
@@ -26,6 +43,7 @@ export PLAYWRIGHT_PACKAGE="$PWD/client/node_modules/playwright"
 QA_TWO=1 QA_TODO=1 QA_SHARED=1 QA_LEAD=1 QA_TOUCH=1 QA_CONTENT=1 QA_BENCH=1 QA_SLOW_QUERY=1 QA_ARCHIVE=1 node task-plugin/tests/polaris.mjs
 QA_TWO=1 QA_DRAFT=1 QA_INBOX=1 QA_RECOVER=1 QA_BACKOFF=1 node task-plugin/tests/ui.mjs
 node task-plugin/tests/phone.mjs
+node task-plugin/tests/mobile-talk.mjs
 node task-plugin/tests/day-boundary.mjs
 ```
 
@@ -45,14 +63,23 @@ done
 
 - `polaris.mjs` 使用真实配对界面和两台隔离主机。覆盖讨论会话复用、审批、派发、暂停、取消、跨机复核和直达目标记录。
 - `todo.mjs` 由第一条测试调用。覆盖收件、期限、个人完成、多端编辑冲突、撤销移除、验收、修改、长按或右键菜单使用的消息转换路径，以及 320 至 850 像素等宽度的布局检查。
-- `QA_SHARED=1` 暂停第一次保存的回执，返回清单后再次编辑同一条待办。新内容应保留。随后验证两台配对浏览器的合并与冲突。还会在修改意见未提交时生成第二轮交付，确认旧意见只能在核对后主动沿用。
+- `QA_SHARED=1` 暂停第一次保存的回执，返回清单后再次编辑同一条待办。新内容应保留。添加或移除期间切换搜索和详情，检查迟到的回执不会改变焦点。两台配对浏览器同时改期，旧弹窗只能载入最新日期，载入时主机修订号保持不变。再测试不同字段合并和同字段冲突。还会在修改意见未提交时生成第二轮交付，确认旧意见只能在核对后主动沿用。
 - `QA_ARCHIVE=1` 核对从任务回到已归档的原消息。会话保持归档状态，输入框不可用。
 - `QA_CONTENT=1` 模拟长待办的全文读取失败。重试后编辑一项备注，核对多行原文、换行和验收要求。
 - `QA_BENCH=1` 额外生成合成记录，检查超出列表预览长度的全角备注、跨页搜索、切换时的读取请求和[性能样本](09-performance.md)。
 - `QA_SLOW_QUERY=1` 在基准数据上延迟一次跨页搜索，等待后台清单自动刷新。原查询应继续完成，只发出一次请求。
-- `phone.mjs` 用触屏浏览器从首次配对开始。在没有历史会话和在线 Agent 的情况下，检查 320、375、390 像素下的任务入口，再新建、编辑、刷新、完成并重开一条待办。模拟竖屏和横屏软键盘，分别保留 260 和 196 像素的可视高度。检查日期和添加按钮、带草稿搜索、点开结果和返回后的内容。另检查圆圈四角是否可点、勾选后是否出现重复对勾、无可用执行者时是否阻止提交，并模拟 Android 返回操作逐层回到任务详情、清单和消息页。
+- `phone.mjs` 用触屏浏览器从首次配对开始。在没有历史会话和在线 Agent 的情况下，检查 320、375、390 像素下的任务入口，再新建、编辑、刷新、完成并重开一条待办。刷新后可继续新待办和已有任务的未保存修改，不会自动提交。主动丢弃后再次刷新，确认草稿未恢复。模拟竖屏和横屏软键盘，分别保留 260 和 196 像素的可视高度。检查日期和添加按钮、带草稿搜索、点开结果和返回后的内容。另检查圆圈四角是否可点、勾选后是否出现重复对勾、无可用执行者时是否阻止提交，并模拟 Android 返回操作逐层回到任务详情、清单和消息页。
 - `ui.mjs` 验证草稿、弱网重试、恢复、收件和执行者离线或移除时的指派保护。`day-boundary.mjs` 对照上海与洛杉矶两个浏览器时区。默认推进测试页时间，设置 `QA_LIVE_DAY=1` 后等待真实的上海零点。
 - 可选的 `QA_OUT` 应指向仓库外的独立输出目录。失败截图可能含配对信息，分享前必须检查。
+
+## 配色和侧栏
+
+```bash
+npm --prefix client run test:e2e -- e2e/palettes.spec.ts e2e/retired-palettes.spec.ts e2e/theme-font-size.spec.ts e2e/porcelain-details.spec.ts
+npm --prefix client run test:e2e -- e2e/inline-report-palette.spec.ts e2e/widget-theme-contrast.spec.ts e2e/desktop-modern-layout.spec.ts e2e/sidebar-resize.spec.ts
+```
+
+检查新设备默认值、旧偏好迁移、主题预览、明暗切换和刷新后的首帧。核对每套配色的图表系列是否可区分，以及图表和小组件在明暗背景上的对比度。手机视口检查长名称和单选按钮是否重叠。桌面分别检查侧栏展开、收起、拖动、键盘调节、跨主机切换和滚到底部后的可读性。
 
 ## 首次打开与恢复
 
@@ -73,15 +100,42 @@ QA_SAMPLES=6 QA_LIMITED=1 node task-plugin/tests/startup.mjs
 
 默认测试中文、英文和日文。第二条仅用中文和 Chromium，在浏览器中设置 80 毫秒延迟，下载速率 8 Mbps，上传速率 2 Mbps。可另设 `QA_REFERENCE_DIST` 指向自己构建并信任的另一份 `client/dist` 目录。脚本逐轮交换两个构建的测试顺序，输出单次记录和各版本中位数。主机在配对码可见后立即批准，每次应只有一项设备申请。[指标定义](09-performance.md)
 
+## 读取与回信时断线
+
+从项目根目录运行[本机 HTTP 断线测试](../../task-plugin/tests/channel-disconnect.mjs)，约需 20 秒。脚本只监听回环地址的随机端口，使用合成消息和临时数据库。
+
+```bash
+node --import tsx task-plugin/tests/channel-disconnect.mjs
+```
+
+测试服务先截断收件响应，再让微信轮询等待 12 秒。飞书在第二页更换令牌，清单按限流窗口等待 7 秒。服务端接到回信后主动断开，主机无法确认回信结果。预期四条不同任务各写入一次，回信请求只有一次，页面状态提示核对，自动派发为零。最后的 `replyConfirmed: false` 对应测试刻意丢失的回执。
+
 ## 持续运行
 
 ```bash
-SOAK_SECONDS=1800 SOAK_INTERVAL=30 node --expose-gc --import tsx task-plugin/tests/soak.mjs
-SOAK_SECONDS=1800 node --expose-gc --import tsx task-plugin/tests/channel-soak.mjs
+SOAK_SECONDS=1800 SOAK_INTERVAL=5 node --expose-gc --import tsx task-plugin/tests/soak.mjs
+CHANNEL_MODE=clean SOAK_SECONDS=1800 node --expose-gc --import tsx task-plugin/tests/channel-soak.mjs
+CHANNEL_MODE=recovery SOAK_SECONDS=1800 node --expose-gc --import tsx task-plugin/tests/channel-soak.mjs
 ```
 
-第一项用独立主机重复导入消息、保存备注、勾选和重开，抽取部分任务经过审批与模拟交付后验收。观察计数、会话续期、延迟及内存。调高持续时间前确认测试机可保持唤醒。应用的真实外部账号与付费模型均不参与这条测试。
+第一项用独立主机重复导入消息、保存备注、单独设置或清除截止时间、勾选和重开，抽取部分任务经过审批与模拟交付后验收。观察计数、会话续期、延迟及内存。调高持续时间前确认测试机可保持唤醒。应用的真实外部账号与付费模型均不参与这条测试。
 
-第二项向三个渠道的轮询器传入本地模拟请求函数。定期返回令牌失效、限流和服务错误。对照 SQLite 检查发送人、日期和说明、来源标识、遗漏及重复，最后核对执行次数为零。脚本不连接飞书或微信服务器。
+后两条命令在独立数据库中运行同一个[收件脚本](../../task-plugin/tests/channel-soak.mjs)，都不连接外部平台。
+
+- `clean` 正常收件，不注入错误。即使接口把相同记录返回两次，也只应写入一次。
+- `recovery` 是默认模式。脚本先保留原消息，再模拟飞书令牌失效、飞书清单限流和微信服务中断。下次请求必须沿用原同步位置。飞书要带新令牌，限流请求要等满指定窗口。恢复后重新交付原来的那一页。
+- 脚本使用真实计时，每次生成的消息总数可能不同。以每组各自的预期记录为准。两组都按来源和原始 ID 核对 SQLite 中的来源、日期和说明，检查消息过滤和执行次数。
+
+跨日收件使用相同的两条渠道命令，改为 `SOAK_SECONDS=1860`，在所选时区的午夜前约 29 分钟启动。报告中的跨日组仅给测试进程设置了 `TZ=America/St_Johns`。语音另行核验。可在[指令测试](../../task-plugin/tests/mobile-actions.test.mjs)中重现发送日和补收日不同的情况。实时时钟下的复测在零点前保留两条带「明天」的语音样例，模拟首次读取失败，恢复后对照发送日、期限、回信次数和执行记录。
+
+**如何读结果**　以进程退出码为 0 且最后一行 `phase` 为 `complete` 为准。运行中的 `pendingRecovery` 表示还在等待的记录。
+
+| 字段 | 通过条件 |
+| --- | --- |
+| `injectedFaults`、`recovered` | 前者为脚本主动模拟的次数。正常组均为 0，恢复组每个来源都要覆盖且最终两者相等 |
+| `received`、`expected` | 实际收到的不同记录数等于该组预期数 |
+| `unexpectedErrors`、`pendingRecovery`、`missing`、`duplicates`、`dispatched` | 完成时意外错误、未恢复、遗漏、重复和自动派发均为 0 |
+
+[接口测试](../../task-plugin/tests/channels.test.mjs)单独核对重试上限、超大响应、读取中断和时间窗口。[面板测试](../../task-plugin/tests/board.test.mjs)覆盖重新验证、持续失效与重新授权的区别。
 
 [技术报告](../polaris-technical-report.md) · [项目首页](../../README.md)

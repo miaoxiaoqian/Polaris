@@ -1,4 +1,4 @@
-# TaroBird version policy
+# Polaris version policy
 
 `release-version.json` owns the product version and platform build counters.
 The first unified product line is **1.1.0**. It is newer than the released
@@ -76,13 +76,14 @@ uploads. Record any further correction before another channel is packaged.
 
 ## Existing update clients remain compatible
 
-Publish future releases only to `cloveric/tarobird`, with English titles and
-release notes. The clean repository migration publishes no release and imports
+Publish only after the owner authorizes a release and the Polaris distribution
+destination is verified. Use English titles and release notes.
+The clean repository migration publishes no release and imports
 no historical tags or assets. Retain the current platform tag prefixes, such
 as `macos-tarobot-v1.2.0`, `windows-tarobot-v1.2.0`,
 `android-tarobot-v1.2.0` and CLI `v1.2.0`; these carry the **same** version.
-New distribution filenames come from `scripts/release-artifact-names.mjs` and
-use TaroBird. Compatibility update-manifest names retain their current spelling.
+Distribution filenames come from `scripts/release-artifact-names.mjs`.
+Compatibility update-manifest names retain their current spelling.
 
 A canonical `vX.Y.Z` Release page may collect all platform downloads and the
 TestFlight link. The repository homepage points to `/releases/latest`. This
@@ -109,7 +110,7 @@ preparing and publishing an RC; it is not approval to promote it to stable. See 
 
 Keep the numeric product version, such as `1.5.2`, inside native packages and
 updater manifests. Use `status: rc` before freezing the candidate, the GitHub
-prerelease flag and English titles/notes such as `TaroBird 1.5.2 RC1` to describe
+prerelease flag and English titles/notes such as `Polaris 1.5.2 RC1` to describe
 its maturity. A title suffix alone does not keep a build out of stable updates.
 The unified page and every platform compatibility release must remain draft or
 prerelease until the owner approves promotion. Retain the prior stable downloads.

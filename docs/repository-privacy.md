@@ -1,9 +1,9 @@
 # Repository privacy
 
-The active repository is `cloveric/tarobird`, initialized from a reviewed file
-snapshot without importing old commits, PRs, tags, Actions records or Releases.
-The old private repository remains a historical archive; this does not erase its
-prior content or external copies. See [migration boundaries](repository-migration.md).
+The public source repository is [miaoxiaoqian/Polaris](https://github.com/miaoxiaoqian/Polaris).
+Review every outgoing commit. Keep old repository history, PRs, tags, Actions
+records and release assets outside this project. Publishing a clean source tree
+cannot remove earlier copies elsewhere. See [migration boundaries](repository-migration.md).
 
 ## Every main and PR upload
 

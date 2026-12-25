@@ -957,12 +957,44 @@ and the existing network/run/delete suites listed in that audit.
 Start with [product responsibilities](polaris/00-product.md), the
 [implementation map](polaris/01-architecture.md) and the
 [verification guide](polaris/10-testing.md). The sidebar list lives in
-`client/src/TaskPanel.tsx`. SuperAgent delegates through
+`client/src/TaskPanel.tsx`. `TaskFields.tsx` handles note edits and date
+changes. `task-drafts.ts` keeps tab-scoped drafts separated by paired
+identity. The unified read model advertises `dateOnly` for updates that
+preserve the host's copy of the note. See `task-drafts.test.ts` and the
+paired scenarios under `task-plugin/tests/` for coverage.
+SuperAgent delegates through
 `client/src/SuperAgentWorkspace.tsx` and follows the same host record.
 The host owns the inbox, personal fields and read model under
 `src/hub/task-panel/`. Execution, approval and acceptance use
 `src/hub/superagent/`. CLI operations enter through
 `src/host-cli/superagent.ts` and use the same authenticated routes.
+
+Task categories are optional personal metadata on the same task ID.
+`board.ts` migrates the field and `list.ts` applies category and status
+filters before pagination. Cover both empty and omitted values with
+`category-http.test.mjs` and `superagent-cli.test.ts`.
+
+For channel recovery, `src/hub/task-panel/channel-retry.ts` classifies
+service limits and `plugin.ts` schedules the next read. Cover the original
+cursor, cached credentials, cancellation and private chat checks with
+`channels.test.mjs`, `board.test.mjs` and `feishu-mobile.test.mjs`.
+Run `channel-soak.mjs` in both [modes](polaris/10-testing.md#持续运行) and
+[disconnect a local HTTP fixture](polaris/10-testing.md#读取与回信时断线).
+
+[Phone conversations](polaris/14-mobile-messaging.md) enter via the
+owner-only `POST /api/task-panel/talk` or an opted-in private channel.
+`src/hub/task-panel/mobile.ts` handles replay, reply state and notifications.
+`mobile-actions.ts` resolves numbered tasks. `mobile-chat.ts` routes
+authorized direct messages. `mobile-speech.ts` uses host ASR and optional
+speech output. `client/src/MobileTalk.tsx` owns the call lifecycle.
+Check `task-plugin/tests/*mobile*.test.mjs`, `mobile-talk.mjs`,
+`client/tests/mobile-talk-media.test.ts` and `tests/core-voice.test.ts`.
+Use isolated fixtures and keep live channel acceptance separate.
+
+The initial Polaris Blue palette in `client/index.html` matches
+`client/src/palettes.ts`. The appearance picker and the workspace share
+`porcelain-details.css` tokens. Check `palettes`, `retired-palettes`,
+`desktop-modern-layout` and `sidebar-resize` after changing these surfaces.
 
 New web clients enter through `client/src/Bootstrap.tsx`. The pairing
 page shares `client/src/host-registry-events.ts` with the full host
