@@ -39,6 +39,14 @@ host saved the sample with timers disabled. Its three history entries are
 synthetic. The captures used no personal plan or external channel.
 See the [weekly setup guide](../../../docs/polaris/11-user-guide.md#每周选几天).
 
+## Feishu inbox check
+
+The [read-only check](feishu-check.gif) runs for 7.6 seconds at 585 × 1008.
+The recording follows **Tasks → Inbox → Check Feishu** in a paired phone
+viewport. The host uses three fictional tasks and a simulated Feishu
+connection. The final screen confirms that replies are still off. No
+messages were sent. See the [check guide](../../../docs/polaris/14-mobile-messaging.md#检查飞书).
+
 ## Mobile briefs
 
 The [phone recording](mobile-brief.gif) runs for 14.09 seconds at 585 × 798.

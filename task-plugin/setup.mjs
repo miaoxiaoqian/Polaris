@@ -6,6 +6,9 @@ import { taskHostDirectory } from "./host-directory.mjs";
 import { setTimeout as wait } from "node:timers/promises";
 import qr from "qrcode-terminal";
 import { weixinHeaders, configSchema, Feishu } from "../dist/src/hub/task-panel/channels.js";
+import { readChannelConfig } from "../dist/src/hub/task-panel/channel-config.js";
+import { resolveDesktopHostDirectory } from "../dist/src/host-cli/paths.js";
+import { feishuCheckText } from "../dist/src/client-protocol/feishu-check.js";
 import { saveConfig, loadConfig, origin } from "./config.mjs";
 
 async function prompt(label, hidden = false) {
@@ -104,6 +107,7 @@ const modes = [
   "mobile-weixin",
   "speech",
   "status",
+  "check-feishu",
   "off-feishu",
   "off-tasklist",
   "off-weixin",
@@ -148,7 +152,7 @@ async function configureMobile(kind, data, { ask, print }) {
   if (kind === "feishu") {
     if (channel.users.length !== 1)
       throw new SetupError("飞书回信仅允许一个用户。请用 feishu 重新绑定本人的机器人单聊和唯一 open_id。");
-    print("飞书机器人需有单聊消息读取和发送权限。请确认所选会话不是群聊。");
+    print("飞书机器人需有单聊消息读取、会话核验和发送权限。可先用 check-feishu 只读检查。");
     if (!(await yes(ask, "确认会话和唯一 open_id 属于你本人与机器人的单聊吗？"))) return false;
   }
   print(
@@ -246,6 +250,28 @@ export async function runSetup(mode, dir, overrides = {}) {
   const { ask, print, transport } = io;
   if (!modes.includes(mode)) {
     print("用法  node task-plugin/setup.mjs " + modes.join("|") + " [任务版主机目录]");
+    print("只读查看桌面主机  node task-plugin/setup.mjs status|check-feishu --desktop");
+    return;
+  }
+  if (mode === "check-feishu") {
+    const { revision, config } = await readChannelConfig(dir);
+    if (!config.feishu) throw new SetupError("所选主机未配置飞书消息。请核对主机和收件设置。");
+    print("飞书消息  " + status(config.feishu, config.speech));
+    print("仅检查读取和单聊类型，未发送消息，未测试发信权限。");
+    // A switch away and back can leave identical settings in a new file.
+    // Check its revision before each read and before reporting success.
+    const verify = async () => {
+      if (await readChannelConfig(dir, revision)) throw new SetupError("配置已更改，请重新检查。");
+    };
+    const inspect = async (url, init) => {
+      await verify();
+      init.signal.throwIfAborted();
+      return transport(url, init);
+    };
+    const result = await new Feishu(config.feishu, inspect).check(AbortSignal.timeout(32000));
+    await verify();
+    if (result.stage !== "ready") throw new SetupError(feishuCheckText(result));
+    print(feishuCheckText(result));
     return;
   }
   const data = await loadConfig(dir);
@@ -301,10 +327,28 @@ export async function runSetup(mode, dir, overrides = {}) {
   print("已保存。运行中的 Polaris 主机会自动读取配置。");
 }
 
+async function main([mode, which, ...rest]) {
+  const inspect = mode === "status" || mode === "check-feishu";
+  const desktop = which === "--desktop";
+  if (rest.length || which?.startsWith("-") && !(desktop && inspect) || which !== undefined && !which.trim())
+    throw new SetupError("请核对参数。--desktop 仅适用于 status 和 check-feishu 两项只读操作，不能同时指定目录。");
+  let dir;
+  if (desktop) {
+    try {
+      dir = await resolveDesktopHostDirectory();
+    } catch {
+      throw new SetupError("无法确定唯一的桌面主机目录，请核对后明确指定主机目录。");
+    }
+  } else dir = resolve(which || taskHostDirectory());
+  if (inspect) {
+    console.log(desktop ? "桌面主机" : which ? "指定主机" : "独立任务主机 · 查看桌面主机请加 --desktop");
+  }
+  await runSetup(mode, dir);
+}
+
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   process.umask(0o077);
-  const [, , mode, which] = process.argv;
-  runSetup(mode, resolve(which || taskHostDirectory())).catch((e) => {
+  main(process.argv.slice(2)).catch((e) => {
     console.error(
       e instanceof SetupError
         ? e.message

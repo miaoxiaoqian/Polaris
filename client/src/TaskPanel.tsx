@@ -52,6 +52,8 @@ import {
   useTaskFields,
 } from "./TaskFields.js";
 import MobileTalk from "./MobileTalk.js";
+import TaskChannels from "./TaskChannels.js";
+import { t } from "./i18n.js";
 import UnlistedTaskEdits from "./UnlistedTaskEdits.js";
 import "./task-panel.css";
 
@@ -74,6 +76,7 @@ export type TaskData = {
   items: Item[];
   bots: { id: string; online: boolean; name: string }[];
   channels: { feishu: string; tasklist: string; weixin: string };
+  feishuCheck?: string;
   receiptError: boolean;
   mobile?: {
     talk: boolean;
@@ -215,96 +218,6 @@ function Assignee({
         <Send size={14} />
         确认派发
       </button>
-    </div>
-  );
-}
-
-function mobileMode(mode: NonNullable<TaskData["mobile"]>["modes"]["weixin"]) {
-  if (!mode) return "仅收件";
-  return (
-    { tasks: "待办助手", hub: "中枢对话", agent: "指定 Agent" }[mode.mode] +
-    (mode.voice ? " · 语音" : "") +
-    (mode.notify ? " · 进度" : "")
-  );
-}
-
-function Channels({
-  data,
-  working,
-  change,
-}: {
-  data: TaskData;
-  working: boolean;
-  change: (mode: string) => void;
-}) {
-  return (
-    <div className="tt-setup">
-      <h3>消息收件</h3>
-      <p>收到的任务先进入待办。分类和个人备注不会随任务发给 Agent。</p>
-      <div className="tt-channels" role="group" aria-label="收件状态">
-        {(["feishu", "weixin", "tasklist"] as const).map((s) => (
-          <div key={s} data-ok={data.channels[s] === "已连接"}>
-            <strong>{sources[s]}</strong>
-            <span>{data.channels[s]}</span>
-            {s !== "tasklist" && data.mobile && (
-              <span className="tt-mode">{mobileMode(data.mobile.modes[s])}</span>
-            )}
-            {data.synced?.[s] && <time>上次同步 {stamp(data.synced[s]!)}</time>}
-            {s !== "tasklist" && data.mobile?.issues[s] && <span role="status">{data.mobile.issues[s]}</span>}
-          </div>
-        ))}
-      </div>
-      {data.capture && (
-        <label className="tt-toggle">
-          <input
-            type="checkbox"
-            checked={data.capture === "requests"}
-            disabled={working}
-            onChange={(e) => change(e.target.checked ? "requests" : "marked")}
-          />
-          自动识别明确委托
-        </label>
-      )}
-      <p>
-        {data.capture === "requests"
-          ? "可识别“请帮我整理周报”等明确请求。"
-          : "只收带「任务：」「待办：」「TODO:」或「/task 」标记的消息。"}
-        飞书清单单独同步未完成事项。
-      </p>
-      {data.mobile && (
-        <details>
-          <summary>在微信或飞书里对话</summary>
-          <p>
-            先接入本人和机器人的单聊，再在主机上开启回信。可选择只管待办、让中枢选助手，或直接找指定 Agent。
-          </p>
-          <p>在定时任务详情中单独开启手机简报后，发「简报」即可查当天结果。飞书也可以在计划完成时自动发送。</p>
-          <code>node task-plugin/setup.mjs mobile-weixin</code>
-          <code>node task-plugin/setup.mjs mobile-feishu</code>
-          <p>
-            试着发「我的待办」「记一下明天下午三点前交周报」或「找 项目助理
-            讨论下周计划」。已授权的对话会发送给对应 Agent。
-          </p>
-          <p>
-            语音消息可转写后回复文字。连续对话请点任务页顶部的语音图标，或在已配置链接的私聊里发「通话」。
-          </p>
-          <p>{data.mobile.speech ? "主机已配置语音回复。" : "如需语音回复，请在主机配置语音服务。"}</p>
-          <code>node task-plugin/setup.mjs speech</code>
-          <p>开启后，回复文字会发给所选语音服务。飞书可发语音，微信回传音频文件。</p>
-        </details>
-      )}
-      <details>
-        <summary>如何接入</summary>
-        <p>
-          在任务主机的 Polaris
-          项目目录运行对应命令，授权后自动生效。使用自定义主机目录时，请将目录路径作为最后一个参数。
-        </p>
-        <code>node task-plugin/setup.mjs feishu</code>
-        <p>只收指定会话和授权发送人的文字消息。</p>
-        <code>node task-plugin/setup.mjs weixin</code>
-        <p>在终端扫码授权。只收授权账号发给机器人的私聊。</p>
-        <code>node task-plugin/setup.mjs tasklist</code>
-        <p>选择要导入的飞书任务清单。勾选完成仅更新 Polaris。</p>
-      </details>
     </div>
   );
 }
@@ -726,13 +639,13 @@ function Board({
   const subscribe = useCallback((notify: () => void) => connection.subscribe(notify), [connection]);
   const online = useSyncExternalStore(subscribe, () => connection.state.status === "online");
   const [stale, setStale] = useState(true);
-  const canTalk = !!(
+  const ownerOnline = !!(
     active &&
     online &&
-    data?.mobile?.talk &&
     connection.state.user?.role === "owner" &&
     !connection.isReadOnly
   );
+  const canTalk = ownerOnline && !!data?.mobile?.talk;
   useEffect(() => {
     if (!canTalk) {
       setTalk(false);
@@ -1298,17 +1211,17 @@ function Board({
           aria-pressed={settings}
           className="tt-settings"
           ref={settingsButton}
-          title="飞书和微信收件"
+          title={t("飞书和微信收件")}
           onClick={(event) => {
             create(false);
             setQuick(false);
             setSettings(!settings);
             if (!settings && event.detail === 0) enterDetail();
           }}
-          aria-label="收件"
+          aria-label={t("收件")}
         >
           <Inbox size={16} />
-          <span>收件</span>
+          <span>{t("收件")}</span>
         </button>
         <button
           type="button"
@@ -1673,7 +1586,7 @@ function Board({
             ref={detailRef}
             tabIndex={-1}
             role="region"
-            aria-label={settings ? "收件设置" : newTask ? "新建任务" : "任务详情"}
+            aria-label={settings ? t("收件设置") : newTask ? "新建任务" : "任务详情"}
             onKeyDown={(e) => {
               if (
                 e.key === "Escape" &&
@@ -1811,8 +1724,10 @@ function Board({
                 </div>
               </form>
             ) : settings && data ? (
-              <Channels
+              <TaskChannels
                 data={data}
+                stamp={stamp}
+                connection={ownerOnline && !blocked ? connection : undefined}
                 working={working}
                 change={(mode) => void refresh({ op: "capture", mode })}
               />

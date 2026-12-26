@@ -34,6 +34,7 @@ const weixin = { user: "reader", bot: "assistant", token: "offline", mobile, bas
 const inbox = { weixin: [], feishu: [] };
 const out = { weixin: [], feishu: [] };
 let failSend = false, blocked = 0, serial = 0, calls = 0, turns = 0;
+let historyReads = 0, chatChecks = 0;
 let scheduler, control, hub, channel;
 
 function say(source, text) {
@@ -55,10 +56,14 @@ async function transport(url, init) {
   if (origin === "https://open.feishu.cn") {
     if (pathname.endsWith("/tenant_access_token/internal"))
       return Response.json({ code: 0, tenant_access_token: "offline", expire: 7200 });
-    if (pathname.endsWith("/chats/" + feishu.chatId))
+    if (pathname.endsWith("/chats/" + feishu.chatId)) {
+      chatChecks++;
       return Response.json({ code: 0, data: { chat_mode: "p2p", chat_id: feishu.chatId } });
-    if (pathname.endsWith("/messages") && init.method === "GET")
+    }
+    if (pathname.endsWith("/messages") && init.method === "GET") {
+      if (inbox.feishu.length) historyReads++;
       return Response.json({ code: 0, data: { items: inbox.feishu } });
+    }
     if (pathname.endsWith("/messages") && init.method === "POST") {
       const packet = JSON.parse(init.body);
       assert.equal(packet.receive_id, feishu.users[0]);
@@ -150,7 +155,12 @@ try {
   say("feishu", "简报");
   await until("handshake", () => out.feishu.length === 1);
   assert.match(out.feishu[0].text, /已确认/);
+  // Model a 30-second overlap across nine reads, not one unique command
+  // per page. Only the handshake and each fresh push may need p2p proof.
+  await until("overlapping history", () => historyReads >= 9, 55_000);
   inbox.feishu = [];
+  assert.equal(chatChecks, 1);
+  assert.equal(out.feishu.length, 1);
   assert.equal((await schedules("brief")).find(s => s.channel === "feishu").state, "ready");
   runtime.cronRuntime = { store, scheduler };
   await scheduler.start();
@@ -228,13 +238,14 @@ try {
   assert.ok((await schedules("brief")).every(s => s.mode === "off"));
   assert.equal(blocked, 0);
   assert.equal(out.feishu.length, ticks + 1);
+  assert.equal(chatChecks, ticks + 1);
   assert.equal(out.weixin.length, ticks);
   assert.equal(new Set(out.feishu.map(e => e.id)).size, ticks + 1);
   const chat = await hub.store.snapshot("owner", dm.id);
   assert.equal(chat.messages.filter(m => m.authorType === "bot" && m.status === "complete").length, ticks);
   console.log(JSON.stringify({
     phase: "complete", calls, turns, confirmed: ticks - 1, unconfirmed: 1, queries: out.weixin.length,
-    duplicateWakes: ticks * 5, extra: 0, retained: recentRuns.length, saved: taskIds.size, latencies,
+    historyReads, chatChecks, duplicateWakes: ticks * 5, extra: 0, retained: recentRuns.length, saved: taskIds.size, latencies,
   }));
 } finally {
   await scheduler?.stop();

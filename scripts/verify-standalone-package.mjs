@@ -54,6 +54,10 @@ try {
  for (const file of ['bin/polaris.mjs', 'task-plugin/start.mjs', 'task-plugin/setup.mjs', 'task-plugin/config.mjs', 'task-plugin/host-directory.mjs']) {
   await access(path.join(root, file));
  }
+ // Existence alone misses setup imports omitted from the packaged host graph.
+ // Inspect an empty directory under the temporary home, never a live account.
+ const inbox = await promisify(execFile)(process.execPath, [path.join(root, 'task-plugin/setup.mjs'), 'status', path.join(home, 'task-check')], { cwd: root, env, timeout: 10000 });
+ if (!/飞书消息\s+未配置/.test(inbox.stdout)) throw new Error('Packaged task status did not inspect the empty host');
  // Exercise the task launcher from the installed production directory, where
  // repo-level dev dependencies and a source checkout cannot mask missing files.
  if (!windows) {

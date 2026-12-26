@@ -80,6 +80,8 @@ BRIEF_TICKS=12 node task-plugin/tests/brief-soak.mjs
 
 [定时简报复测](../../task-plugin/tests/brief-soak.mjs)在第二次自动发送时返回 503。核对该次状态为未确认，后续执行可正常发送。每轮追加五次重复通知、一次微信转写文本查询，分别按最新记录和指定消息 ID 核对同一条结果。跑满 12 轮后，预期自动发送确认 11 次、未确认 1 次、主动查询 12 次、额外发送 0 次。执行历史保留最近 10 条，最早一条已移出的记录不可按消息 ID 取回。结束时关闭两个渠道并移除临时环境。
 
+测试会先让飞书模拟接口连续九次返回同一条确认指令。在启动定时器前应有一次单聊核验和一次确认回信。运行十二轮后，`historyReads` 为 9，`chatChecks` 为 13，覆盖确认消息和每一轮实际发送尝试。超过十轮后还要验证最旧的结果已从最近十条中移出。
+
 ## 本机更新与回退
 
 先用[桌面更新测试](../../tests/desktop-update.test.ts)核对主机空闲等待、身份保留和失败恢复。用[主机终端测试](../../tests/host-terminal.test.ts)独立确认设备撤权后的输出拦截和关闭记录。两组都使用临时环境。
@@ -108,6 +110,21 @@ node_modules/.bin/vitest run tests/desktop-update.test.ts tests/desktop-host.tes
 - [渠道联调](../../task-plugin/tests/mobile-channels.test.mjs)使用临时配置、真实轮询和注入的本地响应，验证授权更换、单条去重、语音失败与进度范围。
 - [任务指令](../../task-plugin/tests/mobile-actions.test.mjs)和[手机回执](../../task-plugin/tests/mobile-chat.test.mjs)检查编号过期、重排、回信丢失、会话隔离、子任务等待、投递取消与重放。带附件的录音测试仅使用格式标记与替身服务。
 - [手机对话](../../task-plugin/tests/mobile-talk.mjs)使用真实配对页面与临时主机。浏览器媒体设备、转写和合成由测试替身提供。检查发起、打断、静音、挂断、后台与权限变化，不能据此推断真机音质或第三方服务可用性。
+
+### 飞书收件检查
+
+构建后从仓库根目录运行以下两组测试。前一组使用本地接口和临时数据库，后一组用浏览器配对主机，均无需真实账号。
+
+```bash
+node --import tsx --test task-plugin/tests/{feishu-check,feishu-mobile,mobile-channels,mobile-setup,channels,setup}.test.mjs
+(cd client && npx playwright test e2e/feishu-check.spec.ts)
+```
+
+- [只读检查](../../task-plugin/tests/feishu-check.test.mjs)分别拒绝鉴权、收件和会话信息请求。仅会话核验收到权限错误时提示 `im:chat:read`。失败时不得泄露令牌、账号、原始错误或消息。目录缺失不新建，桌面主机存在歧义时停止，写命令拒绝 `--desktop`。
+- 在鉴权、读取历史消息、核验单聊三个阶段分别取消绑定、换绑、换绑后切回。终端应提示配置已更改，不再请求下一步，也不显示旧的通过结果。
+- [重复收件](../../task-plugin/tests/mobile-channels.test.mjs)用同一个编号重复返回指令并改变文字。原应用不再次查询或按普通收件导入，另一个应用的同号指令正常处理。新消息核验失败时没有回信或待办，恢复后只处理一次。
+- [配对页面](../../client/e2e/feishu-check.spec.ts)分别用 390 像素触屏和 1360 像素桌面。打开页面没有主动检查。手动检查时只读，不改变回信开关。在上次请求返回前切换绑定，结果区清空，旧回执不显示。另用主机接口测试确认权限在收件读取后被撤销时不再请求会话信息。
+- 真实账号验证与上述测试分开。经授权后仅核对本人单聊，先按[自检步骤](14-mobile-messaging.md#检查飞书)检查。不保存正文或凭据。需要验证实际回信时另行确认范围，并区分服务端回执、客户端可见和手机通知。
 
 ### 三端并发验证
 

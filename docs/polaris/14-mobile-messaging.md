@@ -4,6 +4,17 @@
 
 ## 1. 找到保存待办的主机
 
+**已经在用桌面版**　打开「任务 → 收件」查看当前主机。也可以在构建后的项目根目录运行 `node task-plugin/setup.mjs status --desktop`，只看桌面主机配置。已有待办时无需启动第二台主机。需要在终端更改桌面版设置时，用下列命令选定目录，先看状态，再决定是否操作。
+
+```bash
+TASK_DIR="$(node --input-type=module -e 'import {resolveDesktopHostDirectory} from "./dist/src/host-cli/paths.js"; console.log(await resolveDesktopHostDirectory())')" &&
+node task-plugin/setup.mjs status "$TASK_DIR"
+```
+
+若无法确定唯一的桌面主机，请先核对目录。`--desktop` 只用于 `status` 和 `check-feishu`。上面的命令成功后可直接进入第 2 步。
+
+**使用独立任务主机**
+
 按[任务版启动说明](../../task-plugin/README.md)完成构建。若主机尚未运行，执行 `node task-plugin/start.mjs` 并保持运行。在这台电脑的 Polaris 项目根目录另开终端。
 
 ```bash
@@ -25,6 +36,24 @@ node task-plugin/setup.mjs status "$TASK_DIR"
 
 - **微信**　用支持 iLink 机器人的本人账号扫码，按手机提示确认。验证码只在本机终端输入。仅接收你发给已绑定机器人的消息，不读取好友会话或个人聊天数据库。参见[腾讯 iLink 授权及消息协议](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol.md)。
 - **飞书**　启用并发布自建应用机器人，准备 App ID、应用密钥、本人和机器人单聊的 `chat_id`，以及同一应用下你自己的 `open_id`。只填一个用户。应用需要[读取历史消息](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message/list)、[查询会话信息](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/chat/get)和[以应用身份发送消息](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message/create)的权限。主机会核对 `chat_mode` 为 `p2p`。收发语音还需[下载消息资源](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message-resource/get)和[上传文件](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/file/create)的权限。
+
+### 检查飞书
+
+已绑定飞书的主机上，打开 **任务 → 收件 → 检查飞书**。只需收件时可以跳过这一步。已配对的手机也能点同一个按钮。[查看 8 秒动图](../../assets/product/polaris-tasks/feishu-check.gif?raw=1)
+
+终端使用 `node task-plugin/setup.mjs check-feishu "$TASK_DIR"`。检查桌面应用可直接用 `node task-plugin/setup.mjs check-feishu --desktop`。自检申请应用访问令牌，尝试读取最近 5 秒内至多一条消息，再核对会话类型。不会显示消息正文、保存任务、推进同步位置、开启回信或发出测试消息。
+
+| 看到的结果 | 可以怎么做 |
+| --- | --- |
+| 未配置 | 核对正在查看的主机。独立任务主机和桌面应用使用不同配置，登录飞书客户端也不会自动绑定机器人 |
+| 应用鉴权失败 | 确认所选应用、凭据和网络。不要把密钥粘贴到聊天或故障报告 |
+| 收件读取失败 | 查看历史消息读取权限、会话范围和连接状态。收到限流提示时等候重试 |
+| 收件读取通过，单聊核验缺少权限 | 如需回信，在对应自建应用中核对只读权限 `im:chat:read`。确认权限已生效后点「重新检查」。参见[飞书权限错误说明](https://open.feishu.cn/document/faq/trouble-shooting/how-to-fix-the-99991672-error?lang=zh-CN) |
+| 未确认是所选单聊 | 核对本人和机器人的单聊、唯一用户和同一应用下的标识。不要用私密群代替单聊 |
+| 配置已更改 | 自检时切换过账号或更新过设置。核对当前绑定后重新检查，即使切回原账号也要重查 |
+| 三项通过，回信未开启 | 收件可以独立使用。如需回信再执行第 3 步。检查结果不证明发信、音频权限、手机通知或实际送达 |
+
+变更配置会清除上次检查结果。已启用回信时，每个包含新指令的轮询页仍需单独核验，定时发送前也会再次核验。
 
 ## 3. 决定手机可以做什么
 

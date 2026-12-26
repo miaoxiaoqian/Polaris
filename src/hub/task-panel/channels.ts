@@ -1,11 +1,12 @@
 import { localDay } from "../../task-deadline.js";
+import type { FeishuCheck } from "../../client-protocol/feishu-check.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { ChannelRetry, feishuFailure } from "./channel-retry.js";
 import { feishuPage, weixinPage, parsePacket } from "./inbox.js";
 
 import { weixinMobile, weixinBaseInfo, weixinHeaders } from "./weixin-mobile.js";
-import { feishuMobile, prepareFeishuBrief } from "./feishu-mobile.js";
+import { checkPrivateChat, FeishuChatError, feishuMobile, prepareFeishuBrief } from "./feishu-mobile.js";
 import { speechConfig } from "./mobile-speech.js";
 import type { MobileMessage } from "./mobile-types.js";
 
@@ -132,6 +133,10 @@ async function call(
     redirect: "error",
     signal: active,
   });
+  if (response.redirected) {
+    await response.body?.cancel().catch(() => {});
+    throw Error("request_failed");
+  }
   const feishu = url.startsWith(feishuBase);
   if (!response.ok && !(feishu && response.status === 400)) {
     await response.body?.cancel().catch(() => {});
@@ -164,6 +169,7 @@ export class Feishu {
   constructor(
     private conf: z.infer<typeof fsConfig> | z.infer<typeof listConfig>,
     private transport = fetch,
+    private claimed?: (scope: string, ids: string[]) => Promise<ReadonlySet<string>>,
   ) {
     this.kind = "listId" in conf ? "tasklist" : "feishu";
     this.scope = key(conf.appId, "listId" in conf ? conf.listId : conf.chatId);
@@ -193,7 +199,8 @@ export class Feishu {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ app_id: c.appId, app_secret: c.secret }),
       });
-      if (auth.code !== 0 || !auth.tenant_access_token) throw Error("expired");
+      if (auth.code !== 0 || typeof auth.tenant_access_token !== "string" ||
+        !/^[!-~]{1,8192}$/.test(auth.tenant_access_token)) throw Error("expired");
       this.token = auth.tenant_access_token;
       this.until = Date.now() + Math.max(0, Number(auth.expire ?? 7200) - 300) * 1000;
     }
@@ -203,6 +210,47 @@ export class Feishu {
     if (!("chatId" in c) || !c.mobile || c.users.length !== 1) throw Error("permissions");
     await this.authenticate(signal, Date.now());
     return prepareFeishuBrief({ transport: this.transport, token: this.token, signal, user: c.users[0]!, chatId: c.chatId });
+  }
+  private async history(chat: string, start: number, end: number, signal: AbortSignal, size: 1 | 50, page?: string) {
+    const params = new URLSearchParams({
+      container_id_type: "chat", container_id: chat, start_time: String(start), end_time: String(end),
+      sort_type: "ByCreateTimeAsc", page_size: String(size),
+    });
+    if (page) params.set("page_token", page);
+    const data = await call(this.transport, signal, feishuBase + "im/v1/messages?" + params, {
+      method: "GET", headers: { Authorization: "Bearer " + this.token },
+    });
+    if (data.code !== 0 || !data.data || typeof data.data !== "object" || Array.isArray(data.data) ||
+      !Array.isArray(data.data.items ?? []) || data.data.items?.length > size) throw Error("request_failed");
+    return data.data as { items?: Record<string, unknown>[]; page_token?: string; has_more?: boolean };
+  }
+  /** A fresh connection check reads at most one message. Never enter the
+   * intake, command or delivery paths, including when mobile is enabled. */
+  async check(signal: AbortSignal): Promise<FeishuCheck> {
+    const c = this.conf;
+    if (!("chatId" in c)) throw Error("permissions");
+    let stage: "auth" | "inbox" | "chat" = "auth";
+    try {
+      signal.throwIfAborted();
+      const now = Date.now();
+      await this.authenticate(signal, now);
+      stage = "inbox";
+      const end = Math.floor(now / 1000);
+      const start = Math.max(c.since, end - 5);
+      if (start >= end) return { stage: "pending" };
+      await this.history(c.chatId, start, end, signal, 1);
+      if (c.users.length !== 1) return { stage: "binding" };
+      stage = "chat";
+      await checkPrivateChat({ transport: this.transport, token: this.token, signal, user: c.users[0]!, chatId: c.chatId });
+      signal.throwIfAborted();
+      return { stage: "ready" };
+    } catch (e) {
+      signal.throwIfAborted();
+      const reason = e instanceof Error && e.message;
+      const issue = e instanceof FeishuChatError ? e.issue :
+        reason === "expired" || reason === "permissions" || reason === "rate_limit" ? reason : "request_failed";
+      return { stage, issue };
+    }
   }
   private async readPage(pos: string | undefined, signal: AbortSignal, infer: boolean, now: number) {
     const base = feishuBase;
@@ -251,27 +299,24 @@ export class Feishu {
     const start = prior.start ?? c.since;
     const end = prior.end ?? Math.min(start + 86400, Math.floor(now / 1000) - 2);
     if (end <= start) return { items: [], pos: JSON.stringify({ start }), delay: 3000 };
-    const params = new URLSearchParams({
-      container_id_type: "chat",
-      container_id: c.chatId,
-      start_time: String(start),
-      end_time: String(end),
-      sort_type: "ByCreateTimeAsc",
-      page_size: "50",
-    });
-    if (prior.page) params.set("page_token", prior.page);
-    const data = await call(this.transport, signal, base + "im/v1/messages?" + params, {
-      method: "GET",
-      headers: { Authorization: "Bearer " + this.token },
-    });
-    if (data.code !== 0 || !data.data) throw Error("request_failed");
-    const { has_more, page_token, items } = data.data;
+    const { has_more, page_token, items = [] } = await this.history(c.chatId, start, end, signal, 50, prior.page);
     if (has_more && (!page_token || page_token === prior.page)) throw Error("page");
     const next = has_more ? { start, end, page: page_token } : { start: Math.max(c.since, end - 30) };
-    const inbox = feishuPage(items ?? [], c.chatId, c.users, infer, c.since * 1000);
+    // History overlaps by 30 seconds. Exclude already claimed commands from
+    // both paths. This never establishes p2p proof for any *new* message.
+    let fresh = items;
+    if (c.mobile && this.claimed && items.length) {
+      const ids = items.filter((m) => m?.chat_id === c.chatId &&
+        (m.sender as { sender_type?: unknown } | undefined)?.sender_type === "user")
+        .map((m) => m.message_id).filter((id): id is string => typeof id === "string" && id.length <= 256);
+      const seen = await this.claimed(this.scope, ids);
+      signal.throwIfAborted();
+      fresh = items.filter((m) => typeof m?.message_id !== "string" || !seen.has(m.message_id));
+    }
+    const inbox = feishuPage(fresh, c.chatId, c.users, infer, c.since * 1000);
     const mobile =
       c.mobile &&
-      (await feishuMobile(items ?? [], {
+      (await feishuMobile(fresh, {
         token: this.token,
         user: c.users[0]!,
         chatId: c.chatId,

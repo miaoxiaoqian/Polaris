@@ -387,13 +387,28 @@
 .tb-task .tt-channels { margin-block:18px; }
 .tb-task .tt-channels>div { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:12px 0; border-bottom:1px solid var(--border); }
 .tb-task .tt-channels>div::before { content:""; width:7px; height:7px; background:var(--border); border-radius:50%; }
-.tb-task .tt-channels>div[data-ok=true]::before { background:#209973; }
-.tb-task .tt-channels :is(span,time) { color:var(--muted); font-size:12px; }
+.tb-task .tt-channels>div[data-ok=true]::before { background:var(--green); }
+.tb-task .tt-channels :is(span,time) { color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
 .tb-task .tt-channels time { margin-left:auto; }
 .tb-task .tt-channels .tt-mode { padding:2px 6px; background:var(--surface); border-radius:5px; }
-.tb-task .tt-channels span[role=status] { width:100%; color:var(--danger); }
-.tb-task .tt-setup details { border-block-start:1px solid var(--border); padding:8px 0; }
-.tb-task .tt-setup summary { font-size:14px; font-weight:550; color:var(--text); }
+.tb-task .tt-channels span[role=status] { width:100%; color:var(--red); }
+.tb-task .tt-probe { width:100%; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.tb-task .tt-probe button {
+  color:var(--text); background:var(--surface); border:1px solid var(--border);
+  font-weight:550; padding-inline:12px;
+}
+.tb-task .tt-probe button:hover { background:var(--hover); }
+.tb-task .tt-probe [role=status]:empty { position:absolute; width:1px; height:1px; overflow:hidden; }
+.tb-task .tt-probe [role=status] {
+  width:100%; display:flex; gap:7px; line-height:1.6; overflow-wrap:anywhere;
+}
+.tb-task .tt-probe [role=status] svg { color:var(--red); margin-top:2px; }
+.tb-task .tt-probe [data-ok=true] svg { color:var(--green); }
+.tb-task .tt-detail .tt-probe button, .tb-task .tt-setup .tt-toggle { min-height:44px; }
+.tb-task .tt-setup details { border-block-start:1px solid var(--border); }
+.tb-task .tt-setup summary {
+  min-height:44px; padding-block:12px; font-size:14px; line-height:1.5; font-weight:550; color:var(--text); cursor:pointer;
+}
 .tb-task .tt-setup code { padding:7px 10px; background:var(--surface); border-radius:6px; user-select:all; }
 .tb-task .tt-setup p { color:var(--muted); line-height:1.65; }
 .tb-task .tt-talk { color:var(--accent); }

@@ -83,7 +83,9 @@ Enable replies on the host for each private chat with your bot. Choose **只管�
 
 Replies start with text. Enabling voice replies sends that text to your configured speech service. Feishu can add a voice message and WeChat can attach an MP3. For continuous conversation on a paired phone, open **任务 → 语音对话** and tap **开始说话** to activate the microphone.
 
-Voice support depends on channel permissions, transcription and audio codecs. Testing with live accounts and physical phones is still pending. [Mobile setup and commands (Chinese)](docs/polaris/14-mobile-messaging.md)
+**Receiving tasks but no reply in Feishu?** Open **Tasks → Inbox → Check Feishu** to check app authentication, inbox access and the direct chat. The check sends no messages and leaves replies off if disabled. [Watch the 8-second demo](assets/product/polaris-tasks/feishu-check.gif?raw=1) · [Troubleshooting (Chinese)](docs/polaris/14-mobile-messaging.md#检查飞书)
+
+Voice support depends on channel permissions, transcription and audio codecs. Test WeChat, voice and delivery to a physical phone separately. [Mobile setup and commands (Chinese)](docs/polaris/14-mobile-messaging.md)
 
 ## Run the local browser app on macOS
 

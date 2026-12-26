@@ -29,6 +29,26 @@ Changing the plan or binding requires a new selection. See
 [owner controls](polaris/14-mobile-messaging.md#手机简报) and
 [persistence](state-model.md#cron-jobsjson).
 
+## Feishu inbox checks
+
+The [inbox check](polaris/14-mobile-messaging.md#检查飞书) works on an
+already configured host. Only the paired owner can initiate it remotely.
+The request carries an opaque revision for the selected binding. Neither
+the destination nor the application credentials come from the client.
+Changing the binding invalidates the revision and any outstanding result.
+Before each provider request the host rechecks the binding and owner session.
+The host requests a tenant token, checks at most one history item within
+five seconds of the current time and, for a single allowed sender, checks
+the selected chat type. The response contains only fixed diagnostic codes.
+The check never advances a cursor, claims a command or sends a message.
+It does not verify the recipient's identity, authorize replies or establish
+proof for future deliveries.
+
+An overlapping history page can skip commands already claimed for this
+application and chat. Both intake paths exclude those IDs. Fresh commands
+still require a direct chat check and an atomic claim. Scheduled deliveries
+verify the chat independently.
+
 ## Optional concurrency-pool files
 
 The default turn-pool directory may be beneath Linux's shared temporary

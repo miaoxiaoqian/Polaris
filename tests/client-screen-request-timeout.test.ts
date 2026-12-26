@@ -63,6 +63,35 @@ describe("schedule reads, to-do saves and brief consent have a bounded wait with
   });
 });
 
+it("bounds an owner-initiated Feishu inspection, without retries or a late result", async () => {
+  const { value, internal } = connection();
+  const check = () => value.taskFeishuCheck("binding", new AbortController().signal);
+  await expect(check()).rejects.toThrow();
+  expect(network.calls).toHaveLength(0);
+  Object.assign(value.state, { status: "online", user: { id: "owner", role: "owner" } });
+  network.mode = "stall-body";
+  const result = check().catch(error => error);
+  await vi.advanceTimersByTimeAsync(35_000);
+  expect(network.calls[0]?.route).toBe("/api/task-panel/check-feishu");
+  expect(network.calls[0]?.init.signal?.aborted).toBe(true);
+  expect(await result).toMatchObject({ status: 408, code: "task_request_timeout" });
+  expect(internal.httpMutations).toBe(0);
+  network.body[0]?.({ stage: "ready" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(network.calls).toHaveLength(1);
+});
+
+it("rejects an invalid check receipt instead of displaying a successful diagnosis", async () => {
+  const { value } = connection();
+  Object.assign(value.state, { status: "online", user: { id: "owner", role: "owner" } });
+  network.mode = "stall-body";
+  const done = value.taskFeishuCheck("binding", new AbortController().signal).catch(error => error);
+  await vi.advanceTimersByTimeAsync(0);
+  network.body[0]?.({ stage: "ready", transcript: "private" });
+  expect(await done).toMatchObject({ name: "ZodError" });
+  expect(network.calls).toHaveLength(1);
+});
+
 describe("remote-screen HTTP calls have their own short bound", () => {
   it("is 15 s, far below the general 5-minute HTTP bound", () => { expect(SCREEN_REQUEST_TIMEOUT_MS).toBe(15_000); });
 

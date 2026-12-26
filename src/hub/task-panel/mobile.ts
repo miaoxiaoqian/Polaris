@@ -91,6 +91,21 @@ export class MobileBridge {
     });
   }
 
+  // A read-only prefilter for overlapping history. The write transaction
+  // in deliver() still owns the decision to execute a command exactly once.
+  async claimedFeishu(scope: string, ids: string[]) {
+    const result = new Set<string>();
+    if (!ids.length) return result;
+    const keys = new Map(ids.map((id) => [digest("feishu", scope, id), id]));
+    const db = this.board.store.db;
+    const rows = await db.serial(() => db.all<{ digest: string }>(
+      "SELECT digest FROM task_plugin_mobile_seen WHERE seen_at>=? AND digest IN (SELECT value FROM json_each(?))",
+      [Date.now() - 86_400_000, JSON.stringify([...keys.keys()])],
+    ));
+    for (const row of rows) result.add(keys.get(row.digest)!);
+    return result;
+  }
+
   async deliver(
     source: Source,
     scope: string,

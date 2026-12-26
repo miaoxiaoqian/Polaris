@@ -104,6 +104,16 @@ node --input-type=module -e 'import {taskHostDirectory} from "./task-plugin/host
 
 ## 断开与排查
 
+**先核对主机。** 在已绑定的主机打开「任务 → 收件 → 检查飞书」。检查会访问飞书的鉴权、历史消息和会话信息接口，保留收件进度和回信设置。仅收件时无需为回信增加权限。[看操作动图](../assets/product/polaris-tasks/feishu-check.gif?raw=1) · [按提示排查](../docs/polaris/14-mobile-messaging.md#检查飞书)
+
+| 要检查的主机 | 只看配置 | 联网检查飞书，不发消息 |
+| --- | --- | --- |
+| 独立任务主机 | `node task-plugin/setup.mjs status` | `node task-plugin/setup.mjs check-feishu` |
+| 桌面应用 | `node task-plugin/setup.mjs status --desktop` | `node task-plugin/setup.mjs check-feishu --desktop` |
+| 自定义目录 | `node task-plugin/setup.mjs status "$TASK_DIR"` | `node task-plugin/setup.mjs check-feishu "$TASK_DIR"` |
+
+`--desktop` 仅适用于这两个只读命令。修改配置需明确指定正确的主机目录。
+
 - **只关回信或语音**　重新运行对应的 `mobile-weixin` 或 `mobile-feishu` 配置命令，选 `0` 保留普通收件。运行 `node task-plugin/setup.mjs off-speech` 停用主机语音合成服务。
 - **关闭单个来源**　分别运行 `node task-plugin/setup.mjs off-feishu`、`off-tasklist` 或 `off-weixin`。主机读到新配置后停止对应请求。已导入的待办保留。需要彻底撤销来源授权时，还应在来源服务内处理。
 - **配置或权限有误**　检查执行命令的主机目录、配置文件所有者和文件权限。程序拒绝符号链接和权限过宽的凭据文件。

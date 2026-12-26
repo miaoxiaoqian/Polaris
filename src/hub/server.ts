@@ -3318,7 +3318,7 @@ export class HubServer {
         }
         throw new HubError("method_not_allowed", 405);
       }
-      if (route === "/api/task-panel/talk") {
+      if (route === "/api/task-panel/talk" || route === "/api/task-panel/check-feishu") {
         await requireOwner();
         if (!this.taskPanel) throw new HubError("tasks_unavailable", 503);
         if (req.method !== "POST") throw new HubError("method_not_allowed", 405);
@@ -3328,6 +3328,12 @@ export class HubServer {
         res.once("close", cancel);
         if (res.destroyed) cancel();
         try {
+          if (route === "/api/task-panel/check-feishu") {
+            const { revision } = z.object({ revision: z.string().uuid() }).strict().parse(await this.jsonBody(req, 256));
+            const result = await this.taskPanel.checkFeishu(revision, controller.signal, validate);
+            if (!controller.signal.aborted) await reply(200, result);
+            return;
+          }
           const input = await this.jsonBody(req, 4 * 1024 * 1024 + 4096);
           const answer = await this.taskPanel.talk(userId, session.deviceId, input, controller.signal, validateInQueue);
           await validate();

@@ -108,6 +108,7 @@ import { PRIVATE_NETWORK_CAPABILITY, PRIVATE_NETWORK_RECOVERY_CAPABILITY, networ
 import { hostProfileSchema, type HostProfileState } from "../../src/client-protocol/host-profile.js";
 import { verifyNetworkMembership } from "./network-identity.js";
 import { z } from "zod";
+import { feishuCheckSchema } from "../../src/client-protocol/feishu-check.js";
 import { AUDIO_RECORDING_CAPABILITY, CAPABILITIES, CROSS_HOST_FORWARD_CAPABILITY, CUSTOM_ACP_AGENTS_CAPABILITY, RENAME_UNFILED_CAPABILITY, REQUEST_LOCALES_CAPABILITY, MAX_FRAME_BYTES, MAX_FILE_BYTES, uploadLimitsSchema, clientFrameSchema, conversationSchema, eventSchema, type ClientFrame, type Conversation, type Json } from "../../src/client-protocol/index.js";
 import { CONVERSATION_SYNC_CAPABILITY, SNAPSHOT_ACTIVITY_CAPABILITY, SYNC_LINEAGE_CAPABILITY, snapshotFrameSchema } from "../../src/client-protocol/snapshot.js";
 import { cache as legacyCache, type ClientCache, type OutboxEntry, type Identity, type Route, type PendingPairing, type PendingPinChange } from "./storage.js";
@@ -2504,6 +2505,17 @@ export class HubConnection {
     signal.throwIfAborted();
     if (this.state.user?.id !== owner || this.state.user.role !== "owner" || this.isReadOnly) throw new Error("主机授权已变化");
     return response;
+  }
+  async taskFeishuCheck(revision: string, signal: AbortSignal) {
+    const owner = this.state.user?.id;
+    if (!owner || this.state.user?.role !== "owner" || this.state.status !== "online" || this.isReadOnly) throw new Error("需要在线主机和所有者权限");
+    const result = await this.httpRequest(
+      "/api/task-panel/check-feishu", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ revision }), signal },
+      { ms: 35_000, code: "task_request_timeout" },
+    );
+    signal.throwIfAborted();
+    if (this.state.user?.id !== owner || this.state.user.role !== "owner" || this.state.status !== "online" || this.isReadOnly) throw new Error("主机授权已变化");
+    return feishuCheckSchema.parse(result);
   }
   taskFields(id: string, signal: AbortSignal) {
     return this.httpRequest<import("./task-edit.js").TaskFields & { id: string; revision: number; result?: string }>(

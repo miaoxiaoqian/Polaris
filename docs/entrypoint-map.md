@@ -990,6 +990,14 @@ cursor, cached credentials, cancellation and private chat checks with
 Run `channel-soak.mjs` in both [modes](polaris/10-testing.md#持续运行) and
 [disconnect a local HTTP fixture](polaris/10-testing.md#读取与回信时断线).
 
+The [Feishu check](polaris/14-mobile-messaging.md#检查飞书) is explicit.
+`client/src/TaskChannels.tsx` calls the owner-only `POST /api/task-panel/check-feishu`
+with the current binding revision. The Hub and `task-plugin/setup.mjs check-feishu`
+use the same bounded read in `channels.ts`. The UI receives only the stage
+and a fixed issue code. Check `task-plugin/tests/feishu-check.test.mjs`,
+`mobile-channels.test.mjs` and `client/e2e/feishu-check.spec.ts` for account
+changes, overlap and user-visible recovery. See the [test steps](polaris/10-testing.md#飞书收件检查).
+
 [Phone conversations](polaris/14-mobile-messaging.md) enter via the
 owner-only `POST /api/task-panel/talk` or an opted-in private channel.
 `src/hub/task-panel/mobile.ts` handles replay, reply state and notifications.

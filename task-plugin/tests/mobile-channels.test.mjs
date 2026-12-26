@@ -88,6 +88,7 @@ async function lab(t) {
   const board = new TaskBoard(store, engine);
   const messages = { feishu: [], weixin: [] };
   const out = { feishu: [], weixin: [] };
+  const chat = { checks: 0, response: () => ok({ chat_mode: "p2p", chat_id: fs.chatId }) };
   const operations = [];
   let cursor = 0;
   const ok = (data) => Response.json({ code: 0, data });
@@ -101,7 +102,10 @@ async function lab(t) {
         assert.equal(init.headers.Authorization, "Bearer offline-tenant");
         const api = "/open-apis/im/v1/";
         if (pathname === api + "messages" && init.method === "GET") return ok({ items: messages.feishu });
-        if (pathname === api + "chats/" + fs.chatId) return ok({ chat_mode: "p2p", chat_id: fs.chatId });
+        if (pathname === api + "chats/" + fs.chatId) {
+          chat.checks++;
+          return chat.response();
+        }
         if (pathname.endsWith("/resources/audio_in"))
           return new Response(opus, { headers: { "Content-Type": "audio/ogg" } });
         if (pathname === api + "files") {
@@ -198,6 +202,7 @@ async function lab(t) {
     board,
     plugin,
     speechStub,
+    chat,
     out,
     messages,
     operations,
@@ -209,6 +214,49 @@ async function lab(t) {
     gate,
   };
 }
+
+test("overlapping Feishu pages skip claimed commands but every fresh page still needs a p2p check", async (t) => {
+  const x = await lab(t);
+  const { feishu: cfg } = config();
+  const apply = (sync) => x.apply({ feishu: cfg }, sync);
+  const ok = x.chat.response;
+  x.messages.feishu = [feishu("first", "我的待办")];
+  await apply();
+  assert.equal(x.out.feishu.length, 1);
+  // Reloading uses a new subscription with the same durable claim. Even an
+  // edited duplicate that now matches intake cannot be imported a second way.
+  x.messages.feishu = [feishu("first", "待办：重复消息")];
+  x.chat.response = () => Response.json({ code: 99991672, msg: "offline-private" }, { status: 400 });
+  await apply(false);
+  await until(async () => (await x.read()).channels.feishu !== "连接中");
+  assert.equal(x.chat.checks, 1);
+  assert.equal((await x.read()).channels.feishu, "已连接");
+  assert.equal((await x.read()).items.length, 0);
+  x.messages.feishu.push(feishu("next", "待办：新的计划"));
+  await apply(false);
+  await until(async () => (await x.read()).channels.feishu !== "连接中");
+  assert.match((await x.read()).channels.feishu, /im:chat:read/);
+  assert.equal(x.chat.checks, 2);
+  assert.equal((await x.read()).items.length, 0);
+  assert.equal(x.out.feishu.length, 1);
+  x.chat.response = () => Response.json({ code: 0, data: { chat_mode: "group" } });
+  await apply(false);
+  await until(async () => (await x.read()).channels.feishu !== "连接中");
+  assert.match((await x.read()).channels.feishu, /单聊/);
+  assert.equal(x.out.feishu.length, 1);
+  x.chat.response = ok;
+  await apply();
+  assert.equal(x.chat.checks, 4);
+  assert.deepEqual((await x.read()).items.map((row) => row.text), ["新的计划"]);
+  assert.equal(x.out.feishu.length, 2);
+  await apply();
+  assert.equal(x.chat.checks, 4);
+  assert.equal(x.out.feishu.length, 2);
+  // The same message ids in a different app must not be suppressed.
+  await x.apply({ feishu: { ...cfg, appId: "cli_another" } });
+  assert.equal(x.chat.checks, 5);
+  assert.equal(x.out.feishu.length, 4);
+});
 
 test("two task-only channels create, categorize, reschedule, list and receive only their own desktop completion", async (t) => {
   const x = await lab(t);

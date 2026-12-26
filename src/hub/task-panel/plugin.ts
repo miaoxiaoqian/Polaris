@@ -1,6 +1,10 @@
 import { setTimeout as wait } from "node:timers/promises";
+import { randomUUID } from "node:crypto";
+import { HubError } from "../errors.js";
+import { feishuCheckSchema } from "../../client-protocol/feishu-check.js";
 import { TaskBoard } from "./board.js";
 import { Feishu, Weixin } from "./channels.js";
+import { FeishuChatError } from "./feishu-mobile.js";
 import { pollDelay } from "./channel-retry.js";
 import { MobileBridge } from "./mobile.js";
 import { MobileSpeech } from "./mobile-speech.js";
@@ -9,6 +13,8 @@ import { readChannelConfig } from "./channel-config.js";
 import { ScheduleBriefs, type ReadSchedules } from "./briefs.js";
 
 function channelStatus(error: unknown, willRevalidate: boolean) {
+  if (error instanceof FeishuChatError)
+    return error.issue === "chat_scope" ? "单聊核验缺少权限，请检查 im:chat:read" : "未确认是所选单聊，请核对会话";
   switch (error instanceof Error && error.message) {
     case "expired":
       return willRevalidate ? "正在重新验证" : "需重新授权";
@@ -26,6 +32,7 @@ export class TaskPanelPlugin {
   private subscriptions = new AbortController();
   private jobs = new Set<Promise<void>>();
   private revision?: string;
+  private feishuProbe?: { key: string; busy: boolean };
   private channels = { feishu: "未配置", tasklist: "未配置", weixin: "未配置" };
   private error = false;
   private readonly bridge: MobileBridge;
@@ -73,6 +80,7 @@ export class TaskPanelPlugin {
     if (!state || this.root.signal.aborted || previous !== this.revision || state.revision === previous)
       return;
     this.revision = state.revision;
+    this.feishuProbe = state.config?.feishu ? { key: randomUUID(), busy: false } : undefined;
     // An old long poll must not import items, save its cursor or turn the
     // status green after the user changes accounts or removes access.
     this.subscriptions.abort();
@@ -104,7 +112,8 @@ export class TaskPanelPlugin {
         },
       );
     }
-    const feishu = config?.feishu && new Feishu(config.feishu, this.transport);
+    const feishu = config?.feishu && new Feishu(config.feishu, this.transport,
+      (scope, ids) => this.bridge.claimedFeishu(scope, ids));
     const weixin = config?.weixin && new Weixin(config.weixin, this.transport);
     const signal = AbortSignal.any([this.root.signal, this.subscriptions.signal]);
     await this.briefs.configure(state.revision, signal, feishu, weixin);
@@ -171,6 +180,41 @@ export class TaskPanelPlugin {
       await wait(delay, undefined, { signal, ref: false }).catch(() => {});
     }
   }
+  // The paired device can inspect only the binding it just saw. Neither
+  // the revision on disk nor any provider identifier leaves the host.
+  async checkFeishu(key: string, signal: AbortSignal, validate: () => Promise<unknown>) {
+    const probe = this.feishuProbe;
+    const revision = this.revision;
+    const changed = () => new HubError("channel_changed", 409);
+    if (!probe || probe.key !== key || !revision) throw changed();
+    if (probe.busy) throw new HubError("channel_check_busy", 409);
+    probe.busy = true;
+    const active = AbortSignal.any([
+      this.root.signal, this.subscriptions.signal, signal, AbortSignal.timeout(32_000),
+    ]);
+    try {
+      const state = await readChannelConfig(this.dir);
+      if (!state?.config.feishu || state.revision !== revision) throw changed();
+      // The owner or the selected account can change between the grant,
+      // the history sample and the private chat lookup. Stop at that step.
+      const inspect: typeof fetch = async (url, options) => {
+        if (await readChannelConfig(this.dir, revision)) throw changed();
+        await validate();
+        active.throwIfAborted();
+        return this.transport(url, options);
+      };
+      const result = await new Feishu(state.config.feishu, inspect).check(active);
+      if (await readChannelConfig(this.dir, revision)) throw changed();
+      active.throwIfAborted();
+      return feishuCheckSchema.parse(result);
+    } catch (error) {
+      if (this.feishuProbe !== probe) throw changed();
+      if (error instanceof HubError) throw error;
+      throw new HubError("channel_check_unavailable", 503);
+    } finally {
+      probe.busy = false;
+    }
+  }
   async talk(
     owner: string,
     device: string,
@@ -194,6 +238,7 @@ export class TaskPanelPlugin {
     return {
       ...page,
       channels: { ...this.channels },
+      ...(this.feishuProbe && { feishuCheck: this.feishuProbe.key }),
       mobile: { ...this.bridge.summary(), modes: { ...this.modes } },
       receiptError: this.error,
       capture: capture ?? this.defaultCapture,

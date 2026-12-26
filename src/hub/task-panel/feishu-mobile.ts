@@ -82,6 +82,17 @@ export async function feishuMobile(
 
 type PrivateChat = Omit<MobilePoll, "sinceMs"> & { chatId: string; user: string };
 
+export class FeishuChatError extends Error {
+  constructor(readonly issue: "chat_scope" | "not_private") {
+    super("permissions");
+  }
+}
+
+/** Same p2p proof as a reply, without returning any send capability. */
+export async function checkPrivateChat(context: PrivateChat) {
+  await privateChat(context);
+}
+
 async function privateChat({ transport, token, signal, chatId, user }: PrivateChat) {
   if (!/^oc_[\w-]{1,252}$/.test(chatId) || !/^ou_[\w-]{1,252}$/.test(user)) throw Error("permissions");
   if (!/^[!-~]{1,8192}$/.test(token)) throw Error("expired");
@@ -147,7 +158,9 @@ async function privateChat({ transport, token, signal, chatId, user }: PrivateCh
       if (format) return { bytes, format };
       if (length > maxJson) throw Error();
       const packet = parse(bytes.toString("utf8"));
-      classified = feishuFailure(packet.code, response.headers);
+      classified = path === "chats/" + chatId && packet.code === 99991672
+        ? new FeishuChatError("chat_scope")
+        : feishuFailure(packet.code, response.headers);
       if (
         audio ||
         !response.ok ||
@@ -171,7 +184,7 @@ async function privateChat({ transport, token, signal, chatId, user }: PrivateCh
   // A group (including a private group) must never reach the mobile session.
   const { data: chat } = await request("chats/" + chatId, signal);
   if (chat?.chat_mode !== "p2p" || (chat.chat_id !== undefined && chat.chat_id !== chatId))
-    throw Error("permissions");
+    throw new FeishuChatError("not_private");
   return request;
 }
 

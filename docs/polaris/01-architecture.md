@@ -5,6 +5,7 @@
 | 排查问题 | 入口 | 核心责任 |
 | --- | --- | --- |
 | 清单、勾选、收件和详情 | [TaskPanel](../../client/src/TaskPanel.tsx) · [TaskFields](../../client/src/TaskFields.tsx) | 选择主机，区分个人待办和已委托任务 |
+| 飞书收件检查 | [收件设置](../../client/src/TaskChannels.tsx) · [只读结果](../../src/client-protocol/feishu-check.ts) · [终端入口](../../task-plugin/setup.mjs) | 从当前主机检查鉴权、收件和会话类型。只在用户操作时发起，不派发任务或发送测试消息 |
 | 配色或明暗模式不一致 | [外观选项](../../client/src/palettes.ts) · [主题色](../../client/src/porcelain-details.css) · [设置](../../client/src/PreferencesPanel.tsx) | 读取已有选择，为初次使用提供北极星蓝。主题预览与工作区使用同一组颜色 |
 | 刷新后的本地草稿 | [暂存](../../client/src/task-drafts.ts) · [设备清理](../../client/src/storage.ts) | 按主机、配对设备和用户隔离本标签页的未提交内容，旧回执只能清除对应版本 |
 | 日期或备注不一致 | [日期](../../src/task-deadline.ts) · [编辑比较](../../client/src/task-edit.ts) | 全天与具体时刻区分保存，合并未冲突字段 |
