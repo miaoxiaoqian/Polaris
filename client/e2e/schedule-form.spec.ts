@@ -1,12 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { ScheduleMutation, ScheduledTask } from "../../src/client-protocol/schedules.js";
+import type { BriefChange } from "../../src/client-protocol/schedule-briefs.js";
 import { createServer } from "./fixtures/vite.js";
 
 // Exercise the real dialog with an in-memory transport. No worker or timer runs.
 type Fixture = {
   requests: string[];
+  briefChanges: BriefChange[];
+  receipt(state: "checking" | "sent"): void;
   posts: ScheduleMutation[]; created: string[]; fail(status: number, code: string): void;
-  archive(id: string): void; revise(): void; release(): void;
+  archive(id: string): void; revise(): void; hold(): void; release(response?: unknown): void;
   replaceJob(patch: Partial<ScheduledTask>): void;
 };
 declare global { interface Window { scheduleFixture: Fixture } }
@@ -17,6 +20,94 @@ test.beforeAll(async () => {
   await server.listen();
 });
 test.afterAll(async () => { await server.close(); });
+
+test("result reads stay bound to the selected run when records change or access is lost", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 620 });
+  const { dialog, button } = await open(page, "?group");
+  const old = { outcome: "completed" as const, ranAt: "2028-03-15T07:30:00.000Z", resultMessageId: "msg_old" };
+  const fresh = { ...old, ranAt: "2028-03-16T07:30:00.000Z", resultMessageId: "msg_new" };
+  const loadJob = async (recentRuns: ScheduledTask["recentRuns"]) => {
+    await page.evaluate(recentRuns => window.scheduleFixture.replaceJob({ conversationId: "result", recentRuns }), recentRuns);
+    await button("刷新").click();
+  };
+  await loadJob([old]);
+  const view = dialog.locator(".schedule-times").getByRole("button", { name: /查看结果/ });
+  await page.evaluate(() => window.scheduleFixture.hold());
+  await view.click({ timeout: 2500 });
+  await expect(dialog.getByRole("status").filter({ hasText: "正在读取" })).toBeVisible();
+  await loadJob([fresh, old]);
+  await expect(view).toBeVisible();
+  await page.evaluate(run => window.scheduleFixture.release({
+    jobId: "abcdef01", messageId: run.resultMessageId, conversationId: "result", ranAt: run.ranAt, text: "旧简报",
+  }), old);
+  await expect(dialog.getByText("旧简报")).toHaveCount(0);
+  await page.evaluate(() => window.scheduleFixture.fail(404, "message_not_found"));
+  await view.click();
+  await expect(dialog.getByRole("alert")).toContainText("无法查看这次结果");
+  const close = dialog.getByRole("button", { name: /收起结果/ });
+  await close.click();
+  await page.evaluate(() => window.scheduleFixture.hold());
+  await view.click();
+  await expect(dialog.getByRole("status").filter({ hasText: "正在读取" })).toBeVisible();
+  await page.evaluate(run => window.scheduleFixture.release({
+    jobId: "abcdef01", messageId: run.resultMessageId, conversationId: "result", ranAt: run.ranAt, text: "今日简报",
+  }), fresh);
+  await expect(dialog.locator(".schedule-answer-text")).toHaveText("今日简报");
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async (value: string) => { document.body.dataset.copied = value; } },
+    });
+  });
+  await button("复制结果").click();
+  await expect(page.locator("body")).toHaveAttribute("data-copied", "今日简报");
+  await expect(button("已复制")).toBeVisible();
+  await page.evaluate(() => window.scheduleFixture.archive("result"));
+  await expect(dialog.locator(".schedule-answer-text")).toHaveCount(0);
+  await expect(view).toHaveCount(0);
+  expect(await page.evaluate(() => window.scheduleFixture.posts)).toHaveLength(0);
+});
+
+test("mobile briefs stay opt-in, warn before switching plans and never post a schedule mutation", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 620 });
+  const { dialog, button } = await open(page, "?group&brief");
+  const details = dialog.locator(".schedule-details summary");
+  const changes = () => page.evaluate(() => window.scheduleFixture.briefChanges);
+  const fs = dialog.getByRole("group", { name: "飞书简报" });
+  const wx = dialog.getByRole("group", { name: "微信简报" });
+  await expect(fs).not.toBeVisible();
+  await details.click();
+  await expect(wx.getByText("已选其他计划")).toBeVisible();
+  await expect(wx.getByText("完成后发送")).toHaveCount(0);
+  await wx.getByText("仅查询").click();
+  await expect(wx.getByText(/原先选择的计划会被替换/)).toBeVisible();
+  await wx.getByText("取消").click();
+  await fs.getByText("完成后发送").click();
+  await expect(fs.getByText(/每天训练和买菜/)).toBeVisible();
+  await expect(fs.getByText(/首次请在飞书/)).toBeVisible();
+  expect(await changes()).toEqual([]);
+  expect(await dialog.evaluate(d => d.scrollWidth - d.clientWidth)).toBeLessThanOrEqual(1);
+  await fs.getByText("确认授权").click();
+  await expect(dialog.locator(".schedule-brief-summary")).toContainText("请在飞书单聊发送");
+  expect(await changes()).toEqual([{ channel: "feishu", mode: "push", version: "a".repeat(64), jobId: "abcdef01",
+    conversationId: "result", botId: "alpha", expectedUpdatedAt: "2030-01-01T00:00:00.000Z" }]);
+  await fs.getByText("关闭简报").click();
+  await fs.getByText("确认关闭").click();
+  await expect(dialog.locator(".schedule-brief-summary")).toHaveCount(0);
+  expect((await changes())[1]).toEqual({ channel: "feishu", mode: "off", version: "1".padStart(64, "0") });
+  await wx.getByText("仅查询").click();
+  await page.evaluate(() => window.scheduleFixture.fail(409, "brief_conflict"));
+  await button("确认授权").click();
+  await expect(dialog.getByRole("alert")).toContainText("未确认");
+  await expect(wx.getByText("已选其他计划")).toBeVisible();
+  await fs.getByText("完成后发送").click();
+  await page.evaluate(() => window.scheduleFixture.revise());
+  await button("刷新").click();
+  await expect(dialog.getByText("另一设备的标题")).toBeVisible();
+  await expect(button("确认授权")).toHaveCount(0);
+  await expect(dialog.locator(".schedule-brief")).toHaveCount(0);
+  expect(await changes()).toHaveLength(3);
+  expect(await page.evaluate(() => window.scheduleFixture.posts)).toHaveLength(0);
+});
 
 async function open(page: Page, query = "") {
   await page.goto(server.resolvedUrls!.local[0] + "e2e/fixtures/schedule-picker.html" + query);
@@ -198,6 +289,29 @@ test("shows scheduling outcomes separately from the next date, preserving old ho
   await expect(button("启用任务")).toBeEnabled();
   expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   expect(await page.evaluate(() => window.scheduleFixture.posts)).toHaveLength(0);
+});
+
+test("a pending private confirmation and delivery receipt refresh briefly without replaying consent", async ({ page }) => {
+  const start = Date.parse("2035-01-07T23:29:00Z");
+  await page.clock.install({ time: start - 10_000 });
+  await page.clock.pauseAt(start);
+  const { dialog, button } = await open(page, "?group&brief");
+  const summary = dialog.locator(".schedule-brief-summary");
+  await dialog.locator(".schedule-details summary").click();
+  await button("完成后发送").click();
+  await button("确认授权").click();
+  await expect(summary).toContainText("请在飞书单聊发送");
+  const count = () => page.evaluate(() => window.scheduleFixture.requests.length);
+  const reads = await count();
+  await page.evaluate(() => window.scheduleFixture.receipt("checking"));
+  await page.clock.fastForward(2_000);
+  await expect(summary).toContainText("正在确认发送状态");
+  await page.evaluate(() => window.scheduleFixture.receipt("sent"));
+  await page.clock.fastForward(2_000);
+  await expect(summary).toContainText("上次发送成功");
+  await page.clock.fastForward(3_600_000);
+  expect(await count()).toBe(reads + 2);
+  expect(await page.evaluate(() => window.scheduleFixture.briefChanges)).toHaveLength(1);
 });
 
 test("rereads around a due time until a result arrives, with no polling between runs", async ({ page }) => {

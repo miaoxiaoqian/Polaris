@@ -88,6 +88,61 @@ it("lists just the latest run, reserving prior outcomes for a request by ID", as
   expect(await runScheduleCommand({ request }, "list", job.id, { bot: "alpha" }, vi.fn())).toMatchObject({ recentRuns });
 });
 
+it("reads only a requested result, rejects unrelated responses and keeps reads free of mutations", async () => {
+  const answer = { jobId: job.id, conversationId: job.conversationId, messageId: "msg_1", ranAt: updatedAt, text: "Two tomatoes" };
+  const request = vi.fn().mockResolvedValue({ ...answer, prompt: "Never return" });
+  const announce = vi.fn();
+  const read = (id?: string, message?: string) => runScheduleCommand({ request }, "result", id, { bot: "alpha", message }, announce);
+  await expect(read()).rejects.toThrow();
+  await expect(read("not-an-id")).rejects.toThrow();
+  await expect(read(job.id, "bad/path")).rejects.toThrow();
+  expect(request).not.toHaveBeenCalled();
+  expect(await read(job.id)).toEqual(answer);
+  expect(await read(job.id, answer.messageId)).toEqual(answer);
+  expect(request.mock.calls).toEqual([[route + "/" + job.id + "/result"], [route + "/" + job.id + "/result?messageId=msg_1"]]);
+  await expect(read(job.id, "msg_2")).rejects.toThrow();
+  await expect(read("ab123456")).rejects.toThrow();
+  expect(announce).not.toHaveBeenCalled();
+  expect(HOST_CLI_HELP).toContain("schedules result");
+});
+
+it("previews exactly one bound channel and rejects a stale confirmation without a write", async () => {
+  await initializeHost(root, "Schedule CLI");
+  const destination = "/api/schedule-briefs";
+  const bound = { channel: "feishu", mode: "off", version: "a".repeat(64) };
+  const selected = { ...job };
+  const request = vi.fn(async (path: string, _method?: string, _body?: unknown) => path === destination
+    ? [bound] : { schedulerAvailable: true, jobs: [selected], briefs: [bound], briefRevisions: { [job.id]: updatedAt } });
+  vi.spyOn(LocalHostClient, "connect").mockResolvedValue({ request, close: vi.fn() } as unknown as LocalHostClient);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const run = (...args: string[]) => runHostCli(["schedules", "brief", ...args, "--state-dir", root, "--json"]);
+  const enable = [job.id, "--bot", "alpha", "--channel", "feishu", "--mode", "push"];
+  await run();
+  expect(JSON.parse(log.mock.calls[0]![0])).toEqual([bound]);
+  await expect(run(job.id, "--bot", "alpha", "--channel", "weixin", "--mode", "push")).rejects.toThrow();
+  await expect(run(...enable, "--yes")).rejects.toThrow();
+  await run(...enable);
+  const preview = JSON.parse(log.mock.calls.at(-1)![0]);
+  expect(preview).toMatchObject({ preview: true, title: plan.title, channel: "feishu", mode: "push" });
+  expect(JSON.stringify(preview)).not.toContain("Private");
+  const confirm = ["--revision", preview.revision, "--yes"];
+  selected.updatedAt = "2031-06-10T00:05:00.000Z";
+  await expect(run(...enable, ...confirm)).rejects.toThrow("重新预览");
+  selected.updatedAt = updatedAt;
+  bound.version = "b".repeat(64);
+  await expect(run(...enable, ...confirm)).rejects.toThrow("重新预览");
+  expect(request.mock.calls.every(call => call.length === 1)).toBe(true);
+  bound.version = "a".repeat(64);
+  await run(...enable, ...confirm);
+  expect(request.mock.calls.at(-1)).toEqual([destination, "POST", { ...bound, mode: "push", botId: "alpha",
+    conversationId: direct.id, jobId: job.id, expectedUpdatedAt: updatedAt }]);
+  const off = ["--channel", "feishu", "--mode", "off"];
+  await run(...off);
+  await run(...off, "--revision", JSON.parse(log.mock.calls.at(-1)![0]).revision, "--yes");
+  expect(request.mock.calls.at(-1)).toEqual([destination, "POST", bound]);
+  expect(HOST_CLI_HELP).toContain("schedules brief");
+});
+
 it("prints the request ID before submitting once, with a usable receipt after a lost response", async () => {
   await initializeHost(root, "Schedule CLI");
   const requestId = randomUUID();

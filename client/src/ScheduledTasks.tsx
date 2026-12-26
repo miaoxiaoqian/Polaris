@@ -1,12 +1,14 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CalendarClock, Check, ChevronRight, Clock3, Info, MessageSquare, Pause, Pencil, Play, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
 import type { Conversation } from "../../src/client-protocol/index.js";
-import { scheduledTasksSchema, scheduleResultSchema, scheduleSettingsSchema, type ScheduledTask, type ScheduleMutation } from "../../src/client-protocol/schedules.js";
+import { scheduleResultSchema, scheduleSettingsSchema, type ScheduledTask, type ScheduleMutation } from "../../src/client-protocol/schedules.js";
+import { briefSettingsSchema, hostSchedulesSchema, type BriefChange, type BriefSetting } from "../../src/client-protocol/schedule-briefs.js";
 import type { Bot, HubConnection } from "./connection.js";
 import { CreationDialog } from "./CreationDialog.js";
 import { Avatar } from "./Avatar.js";
 import { useBotLabels } from "./BotReferences.js";
 import { ScheduleActivity, ScheduleDetails, scheduleDates } from "./ScheduleActivity.js";
+import { BriefControls, BriefSummary } from "./ScheduleBriefs.js";
 import { useScheduleRefresh } from "./use-schedule-refresh.js";
 import { ScheduleForm } from "./ScheduleForm.js";
 import { continueDraft, editDraft, fresh, groupNotice, previewSchedule, scheduleDestinations, settings, type Draft } from "./schedule-draft.js";
@@ -52,7 +54,8 @@ export function ScheduledTasks({ connection, bots, conversations, initialBot, in
   const cleanDraft = useRef(draft);
   const resumeEditor = useRef<{ scroll: number; focus: HTMLElement | null }>(undefined);
   const [editing, setEditing] = useState<ScheduledTask>();
-  const [jobs, setJobs] = useState<ScheduledTask[]>([]), [busy, setBusy] = useState(false);
+  const [jobs, setJobs] = useState<(ScheduledTask & { canShare: boolean })[]>([]), [busy, setBusy] = useState(false);
+  const [briefs, setBriefs] = useState<BriefSetting[]>([]);
   const [loading, setLoading] = useState<false | "visible" | "background">(false);
   const [error, setError] = useState(""), [notice, setNotice] = useState("");
   const sequence = useRef(0), alive = useRef(true);
@@ -76,6 +79,8 @@ export function ScheduledTasks({ connection, bots, conversations, initialBot, in
   const owner = connection.state.user?.role === "owner" && !connection.isReadOnly && !connection.isClosed;
   const online = owner && connection.state.status === "online" && !!bot?.online;
   const destinations = useMemo(() => scheduleDestinations(conversations, botId), [conversations, botId, locale]);
+  const privateChats = useMemo(() => new Set(conversations.filter(c => c.type === "direct" && !c.parentId &&
+    !c.hidden && !c.ticket && !c.archived && c.botIds.length === 1 && c.botIds[0] === botId).map(c => c.id)), [conversations, botId]);
   const unavailable = !!draft?.conversationId && (rejectedId === draft.conversationId || !destinations.get(draft.conversationId)?.available);
   const change = (patch: Partial<Draft>) => {
     if (busy || retry) return;
@@ -137,15 +142,18 @@ export function ScheduledTasks({ connection, bots, conversations, initialBot, in
   const load = async (quiet = false) => {
     const request = ++sequence.current; setLoading(quiet ? "background" : "visible"); setConfirmation(undefined);
     try {
-      const result = scheduledTasksSchema.parse(await connection.http(`/api/bots/${botId}/schedules`));
-      if (alive.current && request === sequence.current) { setJobs(result.jobs); setReadError(undefined); }
+      const result = hostSchedulesSchema.parse(await connection.http(`/api/bots/${botId}/schedules`));
+      if (alive.current && request === sequence.current) {
+        setJobs(result.jobs.map(job => ({ ...job, canShare: !!result.briefRevisions?.[job.id] })));
+        setBriefs(result.briefs ?? []); setReadError(undefined);
+      }
     } catch (e) {
       if (!alive.current || request !== sequence.current) return;
       // Keep last-known records during transport failures, but drop the
       // visible list when the host explicitly rejects access.
       const http = e instanceof HubHttpError ? e : undefined;
       const denied = http?.status === 401 || http?.status === 403;
-      if (denied) { setJobs([]); setConfirmation(undefined); }
+      if (denied) { setJobs([]); setBriefs([]); setConfirmation(undefined); }
       const retryable = quiet && !denied && http?.status !== 429 && http?.code !== "bot_offline" &&
         http?.code !== "scheduler_unavailable" && transientUploadError(e);
       setReadError({ message: retryable ? t("暂时无法更新，仍显示上次的记录。") : errorText(e, "load"), retryable });
@@ -155,10 +163,33 @@ export function ScheduledTasks({ connection, bots, conversations, initialBot, in
   // A different Bot, host or role starts a fresh list. A connection blip keeps
   // the last result (a failed read shows its error beside it) and rereads once
   // the host is back online, instead of blanking the list on every transition.
-  useEffect(() => { setJobs([]); if (botId && owner) void load(); return () => { sequence.current++; }; }, [botId, connection, owner]);
+  useEffect(() => { setJobs([]); setBriefs([]); if (botId && owner) void load(); return () => { sequence.current++; }; }, [botId, connection, owner]);
   const hostOnline = connection.state.status === "online", wasOffline = useRef(!hostOnline);
+  const saveBrief = async (change: BriefChange) => {
+    if (!owner || !hostOnline || busy || loading || reviewing || (change.mode !== "off" && !online)) throw Error();
+    const current = ++sequence.current;
+    setBusy(true); setConfirmation(undefined);
+    try {
+      const saved = briefSettingsSchema.parse(await connection.http("/api/schedule-briefs", {
+        method: "POST", body: JSON.stringify(change),
+      }));
+      const row = saved.find(s => s.channel === change.channel);
+      if (!row || row.mode !== change.mode || row.version === change.version ||
+        change.mode !== "off" && (row.mode === "off" || row.botId !== change.botId || row.jobId !== change.jobId))
+        throw Error();
+      if (alive.current && sequence.current === current) setBriefs(saved);
+    } finally {
+      if (alive.current) {
+        setBusy(false);
+        if (sequence.current === current) void load(true);
+      }
+    }
+  };
+  const push = briefs.find(s => s.mode === "push" && s.botId === botId);
+  const pendingBrief = push?.mode === "push" && (push.state === "waiting" || push.state === "checking")
+    ? push.version + push.state : undefined;
   useScheduleRefresh(jobs, online && !draft && !choosingBot && !busy && !loading && !confirmation && (!readError || readError.retryable),
-    () => { void load(true); });
+    () => { void load(true); }, pendingBrief);
   useEffect(() => {
     if (hostOnline && wasOffline.current && botId && owner) void load();
     wasOffline.current = !hostOnline;
@@ -308,9 +339,10 @@ export function ScheduledTasks({ connection, bots, conversations, initialBot, in
         </div>}
         <div className="schedule-list">{jobs.map(job => {
           const target = destinations.get(job.conversationId);
+          const reader = online && !readError && !reviewing && privateChats.has(job.conversationId) && /^[a-f0-9]{8}$/.test(job.id) ? connection : undefined;
           const started = job.recentRuns?.[0]?.outcome === "started";
           const pending = confirmation?.job === job ? confirmation.action : undefined;
-          return <article key={job.id} className="schedule-item">
+          return <article key={`${botId}:${job.conversationId}:${job.id}`} className="schedule-item">
           <header className="schedule-item-heading">
             <div className="schedule-item-title"><span className="schedule-task-icon"><CalendarClock size={19} aria-hidden="true"/></span><h3>{job.title}</h3></div>
             <span className={`schedule-state ${(job.enabled || started) && !job.validationError ? "is-enabled" : "is-paused"}`}>
@@ -322,13 +354,19 @@ export function ScheduledTasks({ connection, bots, conversations, initialBot, in
           </header>
           {job.validationError && <p role="alert" className="error-text">{t("执行时间缺失，请编辑或删除此任务。")}</p>}
           <p className="schedule-cadence"><Clock3 size={14} aria-hidden="true"/>{scheduleCadence(job.timing)}<span>{job.timezone}</span></p>
-          <ScheduleActivity job={job} date={date}/>
+          <ScheduleActivity job={job} date={date} reader={reader} botId={botId}/>
           {reviewing && <p className="schedule-prompt-preview">{job.prompt}</p>}
           <button className="schedule-conversation" disabled={reviewing || !target?.available} aria-label={t("结果对话：{0}", target?.label ?? t("原对话不可用"))} onClick={() => openConversation(job.conversationId)}><MessageSquare size={16} aria-hidden="true"/><span><small>{t("结果对话")}</small><strong>{target?.label ?? t("原对话不可用")}</strong></span><ChevronRight size={16} aria-hidden="true"/></button>
           {!target?.available && <p className="schedule-destination-note">{t("请先恢复对话或核对任务列表。")}</p>}
           {target?.available && job.lastError && !started && <p className="schedule-destination-note error-text">{t("上次未完成，可展开任务详情查看原因。")}</p>}
+          {!reviewing && <BriefSummary job={job} botId={botId} settings={briefs}/>}
           <div className="schedule-item-footer">
-          <ScheduleDetails job={job} date={date}/>
+          <ScheduleDetails job={job} date={date} reader={reader} botId={botId}>
+            {!reviewing && <BriefControls key={job.updatedAt + briefs.map(s => s.version).join("-")}
+              job={job} botId={botId} settings={briefs} save={saveBrief}
+              eligible={!!reader && job.canShare && job.enabled && job.timing.kind === "cron" && job.deliveryMode === "agent"}
+              busy={busy || !!loading || !owner || !hostOnline}/>}
+          </ScheduleDetails>
           {!reviewing && <div className="schedule-actions schedule-item-actions">
             <button disabled={busy || !online} onClick={() => { cleanDraft.current = editDraft(job); setEditing(job); setDraft(cleanDraft.current); setError(""); setNotice(""); setConfirmation(undefined); }}>
               <Pencil size={14} aria-hidden="true"/>{t("编辑")}

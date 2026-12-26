@@ -581,6 +581,23 @@ For App/Feishu shared conversation queues, `timeoutMins` starts when the queued 
 
 The owner schedule API exposes up to ten recent timestamps and outcomes in reverse order. An admitted one-shot may have a temporary `started` entry. The API omits claim identity and historical error text from this list. The separate last error uses the existing redaction policy. A group input marked `submitted` can still be awaiting its Bot reply.
 
+An eligible completed private run may include a `resultMessageId` pointing
+to a single answer in the original conversation. The optional flag
+`scheduled: true` identifies an automatic run with that reference. Manual
+runs may be read locally. They never trigger mobile delivery. Missing
+references on older records are never inferred from the latest chat message.
+The original message remains authoritative for content and deletion.
+
+The Hub's `task_plugin_briefs` table holds one selection per bound mobile
+channel. It stores a revision, binding digest, job and Bot IDs, plan digest,
+mode, activation and verification times, last attempt digest and status.
+It stores no prompt or reply. Closing a brief keeps a revision without an
+active selection to reject stale writes. The plan digest uses the schedule
+revision, independent of run history. The existing one-day
+`task_plugin_mobile_seen` ledger claims an attempt before sending. A lost
+acknowledgement stays unconfirmed. There is no replay queue. See
+[mobile brief policy](security-boundaries.md#private-schedule-briefs).
+
 ### Write rules
 
 - built on `JsonStore`

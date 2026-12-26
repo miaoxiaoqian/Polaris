@@ -59,6 +59,11 @@
 
 [看 13 秒手机演示，给同一条计划加上周三和周五](assets/product/polaris-tasks/weekly-schedule.gif?raw=1)。画面使用示例数据。
 
+**出门前看清单。** 私聊计划完成后，点 **查看结果** 就能读到、复制这次的清单。想在手机上收取，先[开启本人单聊回信](docs/polaris/14-mobile-messaging.md#手机简报)，再到 **任务详情 → 手机简报** 选择一条重复计划。
+
+- **微信、飞书** 都可选「仅查询」。在单聊发 `简报` 查今天的结果，发 `关闭简报` 停用。
+- **飞书** 还可选「完成后发送」。先在单聊发一次 `简报` 确认，之后按时执行有了新结果才会发送。[看 14 秒手机演示](assets/product/polaris-tasks/mobile-brief.gif?raw=1)
+
 <details>
 <summary>看 13 秒演示，从任务清单到确认时间</summary>
 

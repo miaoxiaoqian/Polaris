@@ -6,8 +6,18 @@ import { parseStoredDeliveryTurnOutcome } from "../../client-protocol/bot-messag
 import { redactSecretsText } from "../../superagent/security.js";
 import { redactSecrets } from "../../runtime/secret-redaction.js";
 import type { TaskBoard } from "./board.js";
+import type { HubStore } from "../store.js";
 
 export const digest = (...keys: string[]) => createHash("sha256").update(JSON.stringify(keys)).digest("hex");
+// Shared by inbound commands and outbound brief attempts. The caller
+// verifies the current owner and binding in the same write transaction.
+export async function claimMobileInTransaction(store: HubStore, key: string) {
+  const now = Date.now();
+  await store.db.run("DELETE FROM task_plugin_mobile_seen WHERE seen_at<?", [now - 86400000]);
+  const result = await store.db.run("INSERT OR IGNORE INTO task_plugin_mobile_seen(digest,seen_at) VALUES(?,?)",
+    [key, now]);
+  return !!result.changes;
+}
 export const concise = (text: string, limit = 1500) => {
   const cleaned = redactSecrets(redactSecretsText(text)).trim();
   if (cleaned.length <= limit) return cleaned;

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { idSchema } from "../client-protocol/id.js";
 
 import { LocaleSchema } from "../runtime/locale.js";
 import { normalizeCronTimezone } from "./cron-timezone.js";
@@ -24,6 +25,8 @@ export const CronRunHistoryEntrySchema = z.object({
   // Preserve the distinction without interpreting a localized error or a
   // later edit to the job. Older records have just the scheduler verdict.
   outcome: z.enum(["missed", "budget_exhausted", "unconfirmed", "muted", "submitted"]).optional(),
+  resultMessageId: idSchema.optional(),
+  scheduled: z.literal(true).optional(),
   error: z.string().max(2000).optional(),
 });
 

@@ -1791,6 +1791,9 @@ export class ClientCache {
     }
     return withMessageHistoryLineage(loaded.slice(), lineage);
   }
+  async isMessageDeleted(id: string): Promise<boolean> {
+    return (await (await this.db).get("messages", id))?.status === "deleted";
+  }
   async deletedMessageIds(): Promise<Set<string>> { return new Set(await (await this.db).getAllKeysFromIndex("messages", "status", "deleted")); }
   async activeMessages(): Promise<string[]> {
     const tx = (await this.db).transaction("messages"), status = tx.store.index("status");

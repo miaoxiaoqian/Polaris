@@ -5854,6 +5854,13 @@
       "note": "Visual inspection, offline OCR and PNG metadata review of an isolated schedule with synthetic data."
     },
     {
+      "path": "assets/product/polaris-tasks/mobile-brief.gif",
+      "sha256": "6978302c5dce66b59d8539a4d0412f5b7edbdedf39fc698c24905b7ab293cf43",
+      "reviewer": "codex",
+      "method": "visual-review",
+      "note": "Visual review and offline OCR of all 51 frames, with GIF metadata inspection."
+    },
+    {
       "path": "assets/product/polaris-tasks/weekly-schedule.gif",
       "sha256": "b1bb4332926ab145d5fedc38041e9b004ed5f5dc975a75f2de517020e6bf59d0",
       "reviewer": "codex",

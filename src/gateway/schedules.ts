@@ -11,16 +11,27 @@ import { redactSecrets } from "../runtime/secret-redaction.js";
 import { GatewayReceipts } from "./receipts.js";
 import type { GatewayChannel } from "./channel.js";
 import type { GatewayServiceOptions } from "./service.js";
+import { SCHEDULE_REPLY_CAPABILITY } from "../client-protocol/schedule-briefs.js";
+
+/** Live hint only. Older hosts reject unknown socket methods. Never replay
+ * a notification from the durable outbox after a restart or a disconnect. */
+export async function notifyScheduledReply(
+  hub: Pick<GatewayChannel["transport"], "capabilities" | "requestLive">, jobId: string, messageId: string,
+) {
+  if (hub.capabilities.includes(SCHEDULE_REPLY_CAPABILITY))
+    await hub.requestLive("schedule.reply", { jobId, messageId }, AbortSignal.timeout(3_000));
+}
 
 function recentRuns(job: CronJobRecord): ScheduleRun[] {
-  const runs = job.runHistory.map<ScheduleRun>(({ ranAt, success, outcome }) => ({
+  const runs = job.runHistory.map<ScheduleRun>(({ ranAt, success, outcome, resultMessageId, scheduled }) => ({
     ranAt, outcome: outcome ?? (success ? "completed" : "failed"),
+    ...(success && !outcome && resultMessageId && { resultMessageId, ...(scheduled && { scheduled }) }),
   })).reverse();
   // Admission disables a one-shot before it has an outcome. A recovered
   // unknown claim already has a history row, including on older stores.
   const claim = job.runOnceExecution;
   if (job.runOnce && claim?.status === "started") runs.unshift({ ranAt: claim.startedAt, outcome: "started" });
-  if (claim?.status === "unknown" && runs[0]?.ranAt === claim.startedAt) runs[0].outcome = "unconfirmed";
+  if (claim?.status === "unknown" && runs[0]?.ranAt === claim.startedAt) runs[0] = { ranAt: claim.startedAt, outcome: "unconfirmed" };
   return runs.slice(0, 10);
 }
 
@@ -35,7 +46,8 @@ export function gatewaySchedules(options: GatewayServiceOptions, channel: Gatewa
       z.object({}).strict().parse(raw);
       const now = new Date();
       const snapshot = createCronSnapshotter(now);
-      const jobs: ScheduledTask[] = (await runtime.store.list()).filter(job => job.channel === "lark" && job.larkChatId?.startsWith("gw_")).map(job => ({
+      const visible = (await runtime.store.list()).filter(job => job.channel === "lark" && job.larkChatId?.startsWith("gw_"));
+      const jobs: ScheduledTask[] = visible.map(job => ({
         id: job.id, conversationId: job.larkChatId!, title: job.description || job.prompt.slice(0, 80), prompt: job.prompt,
         timezone: job.timezone ?? "UTC", timing: job.runOnce ? { kind: "once", at: job.targetAt ?? "" } : { kind: "cron", expression: job.cronExpr },
         ...(job.runOnce && !job.targetAt ? { validationError: "missing_run_time" as const } : {}),
@@ -45,7 +57,11 @@ export function gatewaySchedules(options: GatewayServiceOptions, channel: Gatewa
         nextRunAt: snapshot(job).nextRunAt, lastRunAt: job.lastRunAt ?? null, lastError: job.lastError ? redactSecrets(job.lastError) : null,
         recentRuns: recentRuns(job),
       }));
-      return { jobs, schedulerAvailable: true };
+      const eligible = visible.filter(job => !job.runOnce && !job.mute && job.enabled && job.deliveryMode === "agent"
+        && job.chatType === "private" && /^[a-f0-9]{8}$/.test(job.id));
+      return { jobs, schedulerAvailable: true, ...(eligible.length && {
+        briefRevisions: Object.fromEntries(eligible.map(job => [job.id, job.scheduleUpdatedAt ?? job.createdAt])),
+      }) };
     }
     const { userId, locale, mutation } = z.object({ userId: idSchema, locale: LocaleSchema, mutation: scheduleMutationSchema }).strict().parse(raw);
     // Even replays check the Bot's current membership before accessing receipts.

@@ -28,6 +28,7 @@ export type CronExecutionOutcome =
 
 export interface CronExecutionResult {
   outcome?: CronExecutionOutcome;
+  resultMessageId?: string;
 }
 
 export interface CronExecutionLifecycle {
@@ -54,6 +55,8 @@ export interface CronSchedulerOptions {
   logger?: Pick<Console, "error" | "warn">;
   timeoutMsPerMinute?: number;
   onJobFailure?: CronFailureHandler;
+  /** Best-effort wake-up after the timer's successful history entry is durable. */
+  onScheduledReply?: (jobId: string, messageId: string) => Promise<unknown>;
 }
 
 interface RunningJob {
@@ -84,6 +87,7 @@ export class CronScheduler {
   private readonly logger: Pick<Console, "error" | "warn">;
   private readonly timeoutMsPerMinute: number;
   private readonly onJobFailure?: CronFailureHandler;
+  private readonly onScheduledReply?: CronSchedulerOptions["onScheduledReply"];
   private stopped = false;
   private admissionPaused = false;
   private refreshRevision = 0;
@@ -97,6 +101,7 @@ export class CronScheduler {
     this.logger = options.logger ?? console;
     this.timeoutMsPerMinute = options.timeoutMsPerMinute ?? 60_000;
     this.onJobFailure = options.onJobFailure;
+    this.onScheduledReply = options.onScheduledReply;
   }
 
   /** Load all jobs from the store and schedule the enabled ones. */
@@ -340,10 +345,17 @@ export class CronScheduler {
               : executionOutcome === "reminder_sent"
                 ? "reminder sent (Bot did not run)"
                 : executionOutcome === "submitted" ? "group input posted" : "Bot turn completed";
-          await this.recordRunBestEffort(tracked.job(), executionOutcome === "budget_exhausted"
+          const recorded = await this.recordRunBestEffort(tracked.job(), executionOutcome === "budget_exhausted"
             ? { success: false, ranAt, outcome: executionOutcome, error: hostT(job.locale, "预算已用尽，本次未执行。") }
-            : { success: true, ranAt, outcome: executionOutcome === "submitted" ? "submitted"
+            : { success: true, ranAt, trigger, resultMessageId: executionOutcome === "completed" ? executionResult?.resultMessageId : undefined,
+              outcome: executionOutcome === "submitted" ? "submitted"
               : job.mute || executionOutcome === "reminder_muted" ? "muted" : undefined });
+          const reply = recorded?.runHistory.at(-1);
+          if (this.onScheduledReply && recorded?.enabled && !recorded.runOnce && reply?.scheduled && reply.resultMessageId) {
+            // A delivery fault cannot fail or repeat a successful Bot run.
+            try { await this.onScheduledReply(id, reply.resultMessageId); }
+            catch { this.logger.warn("cron: schedule reply notification unconfirmed"); }
+          }
           await appendTimelineEventBestEffort(this.stateDir, {
             type: "cron.completed",
             instanceName: this.instanceName,

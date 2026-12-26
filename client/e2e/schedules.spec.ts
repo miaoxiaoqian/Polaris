@@ -178,9 +178,10 @@ test("a paired phone watches a real timer start and finish, then opens the singl
   try {
     const chat = await hub.store.createConversation("owner", ["alpha"], "示例简报", "schedule_results");
     await pair(phone, hub);
-    const writes: string[] = [];
+    const writes: string[] = [], resultReads: string[] = [];
     phone.on("request", request => {
       if (request.url().includes("/bots/alpha/schedules") && request.method() !== "GET") writes.push(request.method());
+      if (request.url().includes("/result?messageId=")) resultReads.push(request.url());
     });
     // Arm the actual timer only after the phone shows the pending schedule.
     const targetAt = new Date(Date.now() + 2_000).toISOString();
@@ -197,10 +198,29 @@ test("a paired phone watches a real timer start and finish, then opens the singl
     await expect(card.getByRole("button", { name: "启用任务" })).toBeDisabled();
     release();
     await expect(card.locator(".schedule-last")).toContainText("调度完成", { timeout: 16_000 });
+    expect(resultReads).toHaveLength(0);
+    await card.getByRole("button", { name: /查看结果/ }).click();
+    await expect(card.locator(".schedule-answer-text")).toHaveText(reply);
+    const record = (await store.get(job.id))!.runHistory[0]!;
+    expect(resultReads).toHaveLength(1);
+    expect(resultReads[0]).toContain("/schedules/" + job.id + "/result?messageId=" + record.resultMessageId);
+    await card.getByRole("button", { name: /收起结果/ }).click();
+    await expect(card.locator(".schedule-answer-text")).toHaveCount(0);
     await card.locator(".schedule-details summary").click();
     await expect(card.locator(".schedule-history li")).toHaveCount(1);
+    await card.locator(".schedule-history").getByRole("button", { name: /查看结果/ }).click();
+    await expect(card.locator(".schedule-history .schedule-answer-text")).toHaveText(reply);
+    expect(resultReads).toHaveLength(2);
     await card.getByRole("button", { name: /^结果对话/ }).click();
     await expect(phone.locator("[data-message-id]").getByText(reply, { exact: true })).toBeVisible();
+    await openWorkspacePage(phone, "定时任务");
+    await card.getByRole("button", { name: /查看结果/ }).click();
+    await expect(card.locator(".schedule-answer-text")).toHaveText(reply);
+    await hub.store.deleteMessages("owner", chat.id, { messageIds: [record.resultMessageId!] });
+    await expect(card.locator(".schedule-answer-text")).toHaveCount(0);
+    await expect(card.getByRole("button", { name: "复制结果" })).toHaveCount(0);
+    await expect(card.getByRole("alert")).toContainText("无法查看这次结果");
+    expect(resultReads).toHaveLength(3);
     expect((await store.get(job.id))?.runHistory).toEqual([expect.objectContaining({ success: true })]);
     expect(runs).toBe(1);
     expect(writes).toEqual([]);

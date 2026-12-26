@@ -6,13 +6,20 @@ import type { ScheduledTask } from "../../src/client-protocol/schedules.js";
 const delays = [1500, 10_000, 30_000];
 type Check = { revision: string; target: number; next: number; attempts: number };
 
-export function useScheduleRefresh(jobs: ScheduledTask[], active: boolean, refresh: () => void) {
+export function useScheduleRefresh(jobs: ScheduledTask[], active: boolean, refresh: () => void, pendingBrief?: string) {
   const checks = useRef(new Map<string, Check>());
   const read = useEffectEvent(() => { if (active) refresh(); });
   useEffect(() => {
     if (!jobs.length) checks.current.clear();
     if (!jobs.length || !active) return;
     const pending = new Map<string, Check>();
+    // A Feishu handshake or send receipt can land after the timer result.
+    // Share the list read and finite retry budget, with no background loop.
+    if (pendingBrief) {
+      const previous = checks.current.get("brief");
+      pending.set("brief", previous?.revision === pendingBrief ? previous
+        : { revision: pendingBrief, target: 0, next: Date.now() + delays[0]!, attempts: 0 });
+    }
     for (const job of jobs) {
       const started = job.recentRuns?.[0]?.outcome === "started";
       const target = started ? 0 : job.enabled && job.nextRunAt ? Date.parse(job.nextRunAt) : NaN;
@@ -47,5 +54,5 @@ export function useScheduleRefresh(jobs: ScheduledTask[], active: boolean, refre
     wake();
     document.addEventListener("visibilitychange", wake);
     return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", wake); };
-  }, [jobs, active]);
+  }, [jobs, active, pendingBrief]);
 }

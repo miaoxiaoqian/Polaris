@@ -1,5 +1,4 @@
-// Real HubConnection.screenStatus/screenOpen/screenStop -> screenRequest ->
-// httpRequest code path; only the network transport (hubFetch) is replaced.
+// Real HubConnection short request deadlines. Only hubFetch is replaced.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const network = vi.hoisted(() => ({ calls: [] as { route: string; init: RequestInit }[], mode: "stall" as "stall" | "ok" | "ignore-abort" | "stall-body" | "stall-error-body",
@@ -42,6 +41,26 @@ const open = { desktopId: "desktop_1", displayId: "display", displayRevision: 1,
 
 beforeEach(() => { vi.useFakeTimers(); network.calls.length = 0; network.late.length = 0; network.body.length = 0; network.mode = "stall"; });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+describe("schedule reads and brief consent have a bounded wait without replay", () => {
+  for (const [route, method] of [
+    ["/api/bots/alpha/schedules", "GET"],
+    ["/api/bots/alpha/schedules/ab123456/result?messageId=msg_1", "GET"],
+    ["/api/schedule-briefs", "POST"],
+  ]) it(`settles a stalled ${method} ${route} body after 20 seconds`, async () => {
+    network.mode = "stall-body";
+    const { value, internal } = connection();
+    const outcome = value.http(route!, { method }).catch(error => error);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(network.calls).toHaveLength(1);
+    expect(network.calls[0]?.init.signal?.aborted).toBe(true);
+    expect(await outcome).toMatchObject({ status: 408, code: "schedule_request_timeout" });
+    expect(internal.httpMutations).toBe(0);
+    network.body[0]?.({ stale: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(network.calls).toHaveLength(1);
+  });
+});
 
 describe("remote-screen HTTP calls have their own short bound", () => {
   it("is 15 s, far below the general 5-minute HTTP bound", () => { expect(SCREEN_REQUEST_TIMEOUT_MS).toBe(15_000); });

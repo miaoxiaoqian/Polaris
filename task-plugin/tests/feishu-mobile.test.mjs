@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { feishuMobile } from "../../src/hub/task-panel/feishu-mobile.ts";
+import { feishuMobile, prepareFeishuBrief } from "../../src/hub/task-panel/feishu-mobile.ts";
 
 const signal = new AbortController().signal;
 const user = "ou_fixture";
@@ -46,8 +46,36 @@ function fake(...replies) {
       transport,
       ...options,
     });
-  return { calls, poll };
+  return { calls, poll, transport };
 }
+
+test("a scheduled brief verifies p2p again and requires a matching Feishu message receipt", async () => {
+  const ctx = { user, chatId, token: "offline", signal };
+  const key = "a".repeat(64);
+  const first = fake(p2p, sent);
+  const send = await prepareFeishuBrief({ ...ctx, transport: first.transport });
+  assert.equal(first.calls.length, 1);
+  await assert.rejects(send(" ".repeat(2), key), /invalid_text/);
+  await assert.rejects(send("x".repeat(4001), key), /invalid_text/);
+  await send("Buy 2 tomatoes", key);
+  assert.deepEqual(JSON.parse(first.calls[1].body), {
+    receive_id: user, msg_type: "text", content: JSON.stringify({ text: "Buy 2 tomatoes" }), uuid: key.slice(0, 32),
+  });
+  assert.equal(first.calls[1].url.searchParams.get("receive_id_type"), "open_id");
+  assert.equal(first.calls[1].redirect, "error");
+  for (const data of [{}, { message_id: "om_1", chat_id: "oc_other" }]) {
+    const bad = fake(p2p, () => ok(data));
+    const deliver = await prepareFeishuBrief({ ...ctx, transport: bad.transport });
+    await assert.rejects(deliver("brief", key), /unconfirmed/);
+    assert.equal(bad.calls.length, 2);
+  }
+  const cancelled = new AbortController();
+  const late = fake(p2p, sent);
+  const deliver = await prepareFeishuBrief({ ...ctx, transport: late.transport, signal: cancelled.signal });
+  cancelled.abort();
+  await assert.rejects(deliver("brief", key));
+  assert.equal(late.calls.length, 1);
+});
 
 test("only fresh, direct text or voice from the bound user and chat can trigger verification", async () => {
   const { calls, poll } = fake();

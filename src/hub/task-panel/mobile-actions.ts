@@ -238,7 +238,8 @@ export class MobileActions {
         link + "请在已配对手机上打开 Polaris 的任务页，点「语音对话」再开始说话。也可以直接在这里发语音消息。"
       );
     }
-    if (/^(帮助|怎么用|\/help)$/iu.test(command)) return help;
+    if (/^(帮助|怎么用|\/help)$/iu.test(command)) return ctx.source === "web" ? help
+      : help + "\n在 Polaris 的定时任务中开启手机简报后，发「简报」查看当天结果，发「关闭简报」停用。";
     if (/^(新对话|重新开始|\/new)$/iu.test(command)) {
       if (!this.acceptNumberTime(ctx.sentAt)) return "已忽略较早的新对话请求。";
       this.clearNumbers();

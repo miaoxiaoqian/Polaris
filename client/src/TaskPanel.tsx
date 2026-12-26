@@ -277,6 +277,7 @@ function Channels({
           <p>
             先接入本人和机器人的单聊，再在主机上开启回信。可选择只管待办、让中枢选助手，或直接找指定 Agent。
           </p>
+          <p>在定时任务详情中单独开启手机简报后，发「简报」即可查当天结果。飞书也可以在计划完成时自动发送。</p>
           <code>node task-plugin/setup.mjs mobile-weixin</code>
           <code>node task-plugin/setup.mjs mobile-feishu</code>
           <p>

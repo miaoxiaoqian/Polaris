@@ -1,15 +1,16 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { conversationSchema, idSchema } from "../client-protocol/index.js";
+import { briefChangeSchema, briefSettingsSchema, hostSchedulesSchema } from "../client-protocol/schedule-briefs.js";
 import {
-  scheduleDestination, scheduledTasksSchema, scheduleMutationSchema, scheduleResultSchema, scheduleSettingsSchema,
+  scheduleAnswerSchema, scheduleDestination, scheduleMutationSchema, scheduleResultSchema, scheduleSettingsSchema,
 } from "../client-protocol/schedules.js";
 import { previewScheduleTime } from "../runtime/cron-timing.js";
 import { readInput } from "./read-input.js";
 
 type Options = {
-  bot?: string; conversation?: string; from?: string; revision?: string; yes?: boolean;
-  "request-id"?: string; "confirm-group"?: string;
+  bot?: string; conversation?: string; from?: string; revision?: string; yes?: boolean; message?: string;
+  "request-id"?: string; "confirm-group"?: string; mode?: string; channel?: string;
 };
 type Connection = { request(route: string, method?: string, body?: unknown): Promise<unknown> };
 
@@ -18,6 +19,8 @@ export function scheduleFlags(command?: string) {
   switch (command) {
     case "preview": return ["from"];
     case "list": return ["bot"];
+    case "result": return ["bot", "message"];
+    case "brief": return ["bot", "channel", "mode", "revision", "yes"];
     case "create": return [...change, "from", "confirm-group"];
     case "update": return [...change, "revision", "from", "confirm-group"];
     case "resume": return [...change, "revision", "confirm-group"];
@@ -25,6 +28,40 @@ export function scheduleFlags(command?: string) {
     case "remove": return [...change, "revision", "yes"];
     default: return [];
   }
+}
+
+async function mobileBrief(client: Connection, id: string | undefined, options: Options) {
+  const { channel, mode, bot, revision, yes } = options;
+  const route = "/api/schedule-briefs";
+  if ([id, channel, mode, bot, revision, yes].every(v => v === undefined))
+    return briefSettingsSchema.parse(await client.request(route));
+  if (channel !== "feishu" && channel !== "weixin") throw Error("请使用 --channel feishu 或 --channel weixin。");
+  if (mode !== "query" && mode !== "off" && !(mode === "push" && channel === "feishu"))
+    throw Error("请选择 --mode query 或 off。飞书还支持 push。");
+  if (!!yes !== (revision !== undefined)) throw Error("请在预览后同时提供 --revision 和 --yes。");
+  if (mode === "off" ? id !== undefined || bot !== undefined : !id || !/^[a-f0-9]{8}$/.test(id) || !idSchema.safeParse(bot).success)
+    throw Error("开启简报时请指定任务 ID 和 --bot。关闭时只选渠道。");
+
+  const list = mode !== "off" ? hostSchedulesSchema.parse(await client.request(`/api/bots/${bot}/schedules`)) : undefined;
+  const settings = list ? list.briefs : briefSettingsSchema.parse(await client.request(route));
+  const previous = settings?.find(s => s.channel === channel);
+  if (!previous) throw Error("此渠道尚未开启本人单聊回信。");
+  const job = list?.jobs.find(j => j.id === id);
+  if (mode !== "off" && (!job || !list?.schedulerAvailable || !list.briefRevisions?.[job.id]))
+    throw Error("请先启用一条由 Bot 向本人私聊发送结果的重复计划。");
+  const change = briefChangeSchema.parse({ mode, channel, version: previous.version,
+    ...(job && { botId: bot, jobId: id, conversationId: job.conversationId, expectedUpdatedAt: job.updatedAt }) });
+  const expected = createHash("sha256").update(JSON.stringify(change)).digest("hex").slice(0, 24);
+  if (!yes) return {
+    preview: true, channel, mode, revision: expected, ...(job && { botId: bot, jobId: id, title: job.title, conversationId: job.conversationId }),
+    ...(previous.mode !== "off" && { replaces: { botId: previous.botId, jobId: previous.jobId, mode: previous.mode } }),
+    notice: mode === "off" ? "关闭此渠道的手机简报。" : mode === "push"
+      ? "在绑定的飞书单聊发送「简报」确认后，自动发送新定时结果的正文。"
+      : "允许绑定的本人单聊用「简报」查询新定时结果的正文。",
+    confirm: `--revision ${expected} --yes`,
+  };
+  if (revision !== expected) throw Error("计划或手机简报设置已变化，请重新预览后再确认。");
+  return briefSettingsSchema.parse(await client.request(route, "POST", change));
 }
 
 async function readPlan(file?: string, replay = false) {
@@ -55,18 +92,27 @@ export async function runScheduleCommand(
   announce: (requestId: string) => void,
 ) {
   if (!scheduleFlags(command).length || command === "preview") throw new Error("请执行 schedules --help 查看可用操作。");
+  if (command === "brief") return mobileBrief(client, id, options);
   const botId = idSchema.safeParse(options.bot);
   if (!botId.success) throw new Error("请用 --bot 指定有效的 Bot ID。");
   const route = `/api/bots/${botId.data}/schedules`;
+  if (command === "result") {
+    if (!id || !/^[a-f0-9]{8}$/.test(id)) throw new Error("请用 schedules list 核对任务 ID。");
+    if (options.message !== undefined && !idSchema.safeParse(options.message).success) throw new Error("请核对结果消息 ID。");
+    const query = options.message ? `?messageId=${options.message}` : "";
+    const answer = scheduleAnswerSchema.parse(await client.request(`${route}/${id}/result${query}`));
+    if (answer.jobId !== id || options.message && answer.messageId !== options.message) throw new Error("结果与所选记录不一致，请重新查看。");
+    return answer;
+  }
   if (command === "list") {
-    const { jobs, schedulerAvailable } = scheduledTasksSchema.parse(await client.request(route));
+    const { jobs, schedulerAvailable, briefs } = hostSchedulesSchema.parse(await client.request(route));
     if (id !== undefined) {
       const job = jobs.find(item => item.id === id);
       if (!job) throw new Error("找不到此任务，请核对 Bot 和任务编号。");
       return job;
     }
     // Keep the plan and detailed failure messages out of ordinary list output.
-    return { schedulerAvailable, jobs: jobs.map(({ prompt, lastError, recentRuns, ...job }) => ({
+    return { schedulerAvailable, ...(briefs?.length && { briefs }), jobs: jobs.map(({ prompt, lastError, recentRuns, ...job }) => ({
       ...job, failed: !!lastError, ...(recentRuns?.[0] && { latestRun: recentRuns[0] }),
     })) };
   }

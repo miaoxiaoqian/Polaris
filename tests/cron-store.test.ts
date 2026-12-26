@@ -190,6 +190,32 @@ describe("CronStore", () => {
     });
   });
 
+  it("links only a complete, revision-matched private Bot reply and distinguishes timers from manual runs", async () => {
+    await withStateDir(async (_dir, store) => {
+      const input = { channel: "lark" as const, larkChatId: "gw_private", chatId: 100, userId: 200,
+        cronExpr: "0 9 * * *", prompt: "summary", deliveryMode: "agent" as const };
+      const result = { success: true, ranAt: new Date().toISOString(), resultMessageId: "msg_1", trigger: "scheduled" as const };
+      const job = await store.add(input);
+      const first = await store.recordRun(job.id, result, job.updatedAt);
+      expect(first?.runHistory[0]).toMatchObject({ resultMessageId: "msg_1", scheduled: true });
+      const manual = await store.recordRun(job.id, { ...result, trigger: "manual" }, first!.updatedAt);
+      expect(manual?.runHistory[1]).toEqual({ ranAt: result.ranAt, success: true, resultMessageId: "msg_1" });
+      await store.recordRun(job.id, result, first!.updatedAt);
+      expect((await store.get(job.id))?.runHistory[2]).toEqual({ ranAt: result.ranAt, success: true });
+      for (const patch of [{ mute: true }, { chatType: "group" }, { deliveryMode: "notify" as const }, { larkChatId: "other" }]) {
+        const other = await store.add({ ...input, ...patch });
+        const saved = await store.recordRun(other.id, result, other.updatedAt);
+        expect(saved?.runHistory[0]).toEqual({ ranAt: result.ranAt, success: true });
+      }
+      for (const patch of [{ resultMessageId: "bad/id" }, { success: false }, { outcome: "submitted" as const }]) {
+        const current = await store.get(job.id);
+        const saved = await store.recordRun(job.id, { ...result, ...patch }, current!.updatedAt);
+        expect(saved?.runHistory.at(-1)).not.toHaveProperty("resultMessageId");
+        expect(saved?.runHistory.at(-1)).not.toHaveProperty("scheduled");
+      }
+    });
+  });
+
   it("recordRun success clears lastError and sets lastSuccessAt", async () => {
     await withStateDir(async (_dir, store) => {
       const a = await store.add({ chatId: 1, userId: 10, cronExpr: "* * * * *", prompt: "a" });

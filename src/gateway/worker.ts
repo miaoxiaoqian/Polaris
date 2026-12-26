@@ -10,6 +10,7 @@ import { CronStore } from "../state/cron-store.js";
 import { CronScheduler } from "../runtime/cron-scheduler.js";
 import { acquireInstanceLock } from "../state/instance-lock.js";
 import { loadInstanceConfig, type InstanceEngine } from "../state/instance-config.js";
+import { notifyScheduledReply } from "./schedules.js";
 import { attachGateway } from "./service.js";
 import { readGatewaySecret } from "./transport.js";
 import { loadGatewayEnvironment, GATEWAY_LEGACY_IDENTITY_KEYS } from "./environment.js";
@@ -294,6 +295,7 @@ export async function runGatewayWorker(argv: string[]): Promise<void> {
         const store = new CronStore(stateDir, { defaultTimezone: config.timezone });
         scheduler = new CronScheduler({ store, stateDir, instanceName: botId, executorManagesAdmission: true,
           executor: (job, signal, lifecycle) => channel!.runCron!(job, signal, lifecycle),
+          onScheduledReply: (jobId, messageId) => notifyScheduledReply(channel!.transport, jobId, messageId),
           onJobFailure: (job, detail) => notifyScheduleFailure(channel!, botId, job, detail) });
         if (admissionPaused()) pauseAdmission();
         await scheduler.start(); runtime.cronRuntime = { store, scheduler };

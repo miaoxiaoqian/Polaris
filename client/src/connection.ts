@@ -2128,7 +2128,13 @@ export class HubConnection {
     if (init.method?.toUpperCase() === "POST" && ["/api/devices/approve", "/api/devices/revoke"].includes(route)) return this.duringMutation(() => this.deviceAction<T>(route, init));
     const epoch = this.httpEpoch, generation = this.generation;
     const wireRoute = dispatchWireRoute(route, this.state.crossHostDispatchAvailable);
-    const value = await this.httpRequest<T>(wireRoute, init);
+    // List/result reads and brief preferences only wait for a short Bot RPC.
+    // Bound the response body too, even on transports that ignore abort.
+    const shortSchedule = route === "/api/schedule-briefs" ||
+      (init.method ?? "GET").toUpperCase() === "GET" &&
+      /^\/api\/bots\/[\w-]+\/schedules(?:\/[a-f0-9]{8}\/result)?(?:\?|$)/.test(route);
+    const value = await this.httpRequest<T>(wireRoute, init,
+      shortSchedule ? { ms: 20_000, code: "schedule_request_timeout" } : undefined);
     if (route === "/api/host-profile" && ["GET", "PATCH"].includes(init.method?.toUpperCase() ?? "GET")) {
       this.acceptHostProfile(hostProfileSchema.parse(value), epoch, generation);
     }

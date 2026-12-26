@@ -75,6 +75,8 @@ import { HubGroupDiscussions } from "./group-discussions.js";
 import { HubCrossHostGroups, MAX_GROUP_MAIL_REQUEST_BYTES } from "./group-cross-host.js";
 import { HubGroupHandoffs } from "./group-handoffs.js";
 import { HubGroupSchedules } from "./group-schedules.js";
+import { scheduleAnswerInTransaction } from "./schedule-answer.js";
+import { briefChangeSchema, scheduledReplySchema, SCHEDULE_REPLY_CAPABILITY } from "../client-protocol/schedule-briefs.js";
 import { GROUP_SCHEDULES_CAPABILITY } from "../client-protocol/group-schedules.js";
 import { HubGroupAssign, type GroupAssignCore } from "./group-assign.js";
 import { GROUP_ASSIGN_ROUTE, GROUP_MAIL_ASSIGN_ROUTE } from "../client-protocol/group-assign.js";
@@ -1087,7 +1089,11 @@ export class HubServer {
         canPauseExecution: () => false,
       });
       hub.taskPanel = new TaskPanelPlugin(new TaskBoard(store, hub.superAgent), options.stateDir, fetch,
-        conversation => taskHost.broadcastConversation(conversation, c => c.session?.userId === conversation.ownerId, () => ({}), true));
+        conversation => taskHost.broadcastConversation(conversation, c => c.session?.userId === conversation.ownerId, () => ({}), true),
+        undefined, async botId => {
+          if (!(await activeStore.bots("owner")).some(bot => bot.id === botId)) throw new HubError("bot_forbidden", 403);
+          return taskHost.callBot(botId, "schedules.list", {}, 8_000);
+        });
       await hub.taskPanel.start();
       await hub.superAgent.start();
       await hub.agentBuses.reconcile();
@@ -2546,7 +2552,7 @@ export class HubServer {
           const ownsConnection = () => active() && this.bots.get(botId!) === connection;
           if (!await new HubPromptQueue(this.store).registerWorker(botId, queueCapable, ownsConnection, frame) || !ownsConnection()) return;
           connection.ready = true;
-          this.send(ws, { v: 1, type: "instance.ready", ...(connection.engineQuotaAccountMatch ? { quotaProofKey: this.quotaProofKey.toString("hex") } : {}), capabilities: [CONVERSATION_HISTORY_CAPABILITY, PI_SESSION_CAPABILITY, WORKBENCH_CAPABILITY, WORKBENCH_MARKDOWN_CAPABILITY, WORKBENCH_DESIGN_CAPABILITY, WORKBENCH_DESIGN_OPEN_CAPABILITY, WORKBENCH_DESIGN_COMMENTS_CAPABILITY, WORKBENCH_DESIGN_HISTORY_CAPABILITY, WORKBENCH_SLIDES_CAPABILITY, NATIVE_INPUT_CAPABILITY, NATIVE_REVIEW_INPUT_CAPABILITY, STEERING_OUTCOME_CAPABILITY, STEERING_WORKBENCH_CAPABILITY, FRAGMENT_CAPABILITY, RUN_CAPABILITY, RUN_RECOVERY_CAPABILITY, RUN_SCOPES_CAPABILITY, RUN_CHANGES_CAPABILITY, BACKGROUND_TASK_GROUP_CAPABILITY, PROMPT_QUEUE_CAPABILITY, PROMPT_QUEUE_PULL_CAPABILITY, DEFERRED_DELIVERY_CAPABILITY, SWARM_TASKS_CAPABILITY, ENGINE_TASK_DETAILS_CAPABILITY, CANVAS_AGENT_HOST_CAPABILITY, PLUGIN_AGENT_HOST_CAPABILITY, CODEX_PICKER_CATALOG_CAPABILITY, GROUP_SCHEDULES_CAPABILITY, GROUP_DISCUSSION_PEER_ADMISSION_CAPABILITY, GROUP_DISCUSSION_LATE_REPLY_CAPABILITY] });
+          this.send(ws, { v: 1, type: "instance.ready", ...(connection.engineQuotaAccountMatch ? { quotaProofKey: this.quotaProofKey.toString("hex") } : {}), capabilities: [CONVERSATION_HISTORY_CAPABILITY, PI_SESSION_CAPABILITY, WORKBENCH_CAPABILITY, WORKBENCH_MARKDOWN_CAPABILITY, WORKBENCH_DESIGN_CAPABILITY, WORKBENCH_DESIGN_OPEN_CAPABILITY, WORKBENCH_DESIGN_COMMENTS_CAPABILITY, WORKBENCH_DESIGN_HISTORY_CAPABILITY, WORKBENCH_SLIDES_CAPABILITY, NATIVE_INPUT_CAPABILITY, NATIVE_REVIEW_INPUT_CAPABILITY, STEERING_OUTCOME_CAPABILITY, STEERING_WORKBENCH_CAPABILITY, FRAGMENT_CAPABILITY, RUN_CAPABILITY, RUN_RECOVERY_CAPABILITY, RUN_SCOPES_CAPABILITY, RUN_CHANGES_CAPABILITY, BACKGROUND_TASK_GROUP_CAPABILITY, PROMPT_QUEUE_CAPABILITY, PROMPT_QUEUE_PULL_CAPABILITY, DEFERRED_DELIVERY_CAPABILITY, SWARM_TASKS_CAPABILITY, ENGINE_TASK_DETAILS_CAPABILITY, CANVAS_AGENT_HOST_CAPABILITY, PLUGIN_AGENT_HOST_CAPABILITY, CODEX_PICKER_CATALOG_CAPABILITY, GROUP_SCHEDULES_CAPABILITY, SCHEDULE_REPLY_CAPABILITY, GROUP_DISCUSSION_PEER_ADMISSION_CAPABILITY, GROUP_DISCUSSION_LATE_REPLY_CAPABILITY] });
           // Never await RPC results in this socket's frame chain: its result
           // frames are handled by that same chain after hello completes.
           if (connection.history) this.trackTask(this.conversationHistory.recoverBot(botId).catch(() => this.options.onWarning?.("history_recovery_failed")));
@@ -2965,6 +2971,12 @@ export class HubServer {
     }
     if (method === "delivery.fail") { const p = z.object({ messageId: idSchema, reason: z.enum(["interrupted", "failed"]) }).parse(params); await this.store.failDelivery(botId, p.messageId, p.reason); this.bots.get(botId)?.deferredDeliveries?.delete(p.messageId); await new HubPromptQueue(this.store).settled(botId, p.messageId); await this.agentBuses.settleDelivery(botId, p.messageId); await this.settleDiscussion(() => this.groupDiscussions.settleInput(botId, p.messageId, p.reason)); this.trackTask(this.crossHostGroups.onBotTurnSettled(botId, p.messageId).catch(() => this.options.onWarning?.("cross_host_reply_forward_failed"))); this.trackTask(this.groupHandoffs.localTurnFailed(botId, p.messageId, p.reason).catch(() => this.options.onWarning?.("group_handoff_failed"))); this.scheduleDispatch(botId); return null; }
     if (method === "agentBus.event") { await this.agentBuses.event(botId, params); return null; }
+    if (method === "schedule.reply") {
+      const { jobId, messageId } = scheduledReplySchema.parse(params);
+      if (this.taskPanel) this.trackTask(this.taskPanel.briefs.push(botId, jobId, messageId)
+        .catch(() => this.options.onWarning?.("schedule_brief_unconfirmed")));
+      return null;
+    }
     if (method === "groupSchedule.fire") return new HubGroupSchedules(this.store).fire(botId, params);
     if (method === "groupDiscussion.report") { if (!await this.groupDiscussionPeer.report(botId, params)) await this.groupDiscussions.report(botId, params); return null; }
     if (method === "groupDiscussion.lateReply") { if (!await this.groupDiscussionPeer.lateReply(botId, params)) await this.groupDiscussions.lateReply(botId, params); return null; }
@@ -4615,8 +4627,20 @@ export class HubServer {
         finally { res.off("close", cancel); }
         return;
       }
-      const schedules = route.match(/^\/api\/bots\/([A-Za-z0-9_-]+)\/schedules$/);
-      if (schedules && (req.method === "GET" || req.method === "POST")) {
+      if (route === "/api/schedule-briefs" && (req.method === "GET" || req.method === "POST")) {
+        await requireOwner();
+        const briefs = this.taskPanel?.briefs;
+        if (!briefs) throw new HubError("scheduler_unavailable", 503);
+        if (req.method === "POST") {
+          const input = briefChangeSchema.parse(await this.jsonBody(req, 4096));
+          await briefs.change(input, validateInQueue);
+          await this.store.audit("bot.schedule_brief_updated", session.deviceId, { channel: input.channel, mode: input.mode });
+        }
+        await reply(200, await serial(() => briefs.settingsInTransaction()));
+        return;
+      }
+      const schedules = route.match(/^\/api\/bots\/([A-Za-z0-9_-]+)\/schedules(?:\/([a-f0-9]{8})\/result)?$/);
+      if (schedules && (req.method === "GET" || (!schedules[2] && req.method === "POST"))) {
         await requireOwner();
         const botId = schedules[1]!;
         if (!(await this.store.bots(userId)).some(bot => bot.id === botId)) throw new HubError("bot_forbidden", 403);
@@ -4625,7 +4649,20 @@ export class HubServer {
           const result = scheduledTasksSchema.safeParse(raw);
           if (!result.success) throw new HubError("scheduler_unavailable", 503);
           const allowed = new Set((await this.store.conversations(userId)).filter(c => c.botIds.includes(botId)).map(c => c.id));
-          await reply(200, { ...result.data, jobs: result.data.jobs.filter(job => allowed.has(job.conversationId)) });
+          const jobs = result.data.jobs.filter(job => allowed.has(job.conversationId));
+          if (schedules[2]) {
+            const job = jobs.find(item => item.id === schedules[2]);
+            if (!job) throw new HubError("schedule_not_found", 404);
+            const messageId = idSchema.optional().parse(url.searchParams.get("messageId") ?? undefined);
+            await reply(200, await serial(() => scheduleAnswerInTransaction(this.store, userId, botId, job, messageId)));
+          } else {
+            const { schedulerAvailable, briefRevisions } = result.data;
+            const visible = new Set(jobs.map(job => job.id));
+            const entries = Object.entries(briefRevisions ?? {}).filter(([id]) => visible.has(id));
+            const briefs = this.taskPanel && await serial(() => this.taskPanel!.briefs.settingsInTransaction(botId, jobs, briefRevisions));
+            await reply(200, { jobs, schedulerAvailable, ...(entries.length && { briefRevisions: Object.fromEntries(entries) }),
+              ...(briefs?.length && { briefs }) });
+          }
         } else {
           const input = z.object({ mutation: scheduleMutationSchema, locale: LocaleSchema }).strict().parse(await this.jsonBody(req));
           const conversations = await this.store.conversations(userId);

@@ -21,7 +21,7 @@ The third recording and [schedule screenshot](daily-schedule.png) show the
 [daily brief form in f636782](https://github.com/miaoxiaoqian/Polaris/blob/f63678224fdd2b20b79ec7ed1ed7b79495b2d7aa/client/src/ScheduleForm.tsx).
 Pointer and tap indicators show the interactions. The form in the
 [setup guide](../../../docs/polaris/11-user-guide.md#每日训练和采购清单) was left
-unsaved. None of the recordings dispatched a task, invoked a model or
+unsaved. None of these three recordings dispatched a task, invoked a model or
 contacted an external messenger.
 
 ## Weekly schedules
@@ -38,6 +38,17 @@ These are Chromium captures at twice the 390 CSS pixel width. An isolated
 host saved the sample with timers disabled. Its three history entries are
 synthetic. The captures used no personal plan or external channel.
 See the [weekly setup guide](../../../docs/polaris/11-user-guide.md#每周选几天).
+
+## Mobile briefs
+
+The [phone recording](mobile-brief.gif) runs for 14.09 seconds at 585 × 798.
+Open a workout and grocery list from a specific run, choose **Send when done**
+for Feishu and confirm the selection. The last two states show the change
+after a simulated private message confirms the chat.
+
+An isolated host ran the schedule manually with a fixed reply. The mock
+channel used a fictional account. The recording shows [how to opt in](../../../docs/polaris/14-mobile-messaging.md#手机简报).
+It did not send that manual run to a phone, call a model or use an external service.
 
 ## Static walkthrough
 

@@ -1,5 +1,26 @@
 # Security Boundaries
 
+## Private schedule briefs
+
+The owner can choose one recurring private schedule for each configured
+personal chat. Inbox access or ordinary replies alone do not enable sharing.
+The Hub checks the binding, plan revision and original private membership.
+The worker notification supplies IDs only. The Hub resolves the final answer
+from the selected run. No client can set an arbitrary destination or payload.
+Group messages, attachments and tool transcripts are outside this path.
+The answer itself may contain sensitive data. Only select a plan whose output
+can be shared with that provider. Deleting the original cannot recall a copy
+already sent or copied.
+
+Both channels support an explicit same-day query. WeChat uses the incoming
+message's reply context. Automatic sends require a separate Feishu opt-in
+and a subsequent `简报` from the bound sender in the verified private chat.
+The Hub rechecks the destination and reads the latest eligible result before
+it sends. Duplicate notifications and unconfirmed attempts are not retried.
+Changing the plan or binding requires a new selection. See
+[owner controls](polaris/14-mobile-messaging.md#手机简报) and
+[persistence](state-model.md#cron-jobsjson).
+
 ## Optional concurrency-pool files
 
 The default turn-pool directory may be beneath Linux's shared temporary

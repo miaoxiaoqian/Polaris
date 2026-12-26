@@ -30,9 +30,17 @@ export const scheduleMutationSchema = z.discriminatedUnion("action", [
 // Newest first, with no raw error strings, engine output or process/claim IDs.
 const scheduleRunSchema = z.object({
   ranAt: z.string().datetime(),
+  resultMessageId: idSchema.optional(),
+  scheduled: z.literal(true).optional(),
   outcome: z.enum(["started", "completed", "failed", "missed", "budget_exhausted", "unconfirmed", "muted", "submitted"]),
 });
 export type ScheduleRun = z.infer<typeof scheduleRunSchema>;
+// The text is read separately, after verifying the original message still exists.
+export const scheduleAnswerSchema = z.object({
+  jobId: z.string().regex(/^[a-f0-9]{8}$/), conversationId: idSchema, messageId: idSchema,
+  ranAt: z.string().datetime(), text: z.string().trim().min(1).max(32768),
+});
+export type ScheduleAnswer = z.infer<typeof scheduleAnswerSchema>;
 export const scheduledTaskSchema = scheduleSettingsSchema.extend({
   // Legacy stores allow one-shot jobs without targetAt. Keep those visible for
   // repair/removal; the mutation schema above still requires a nonempty time.
@@ -44,7 +52,12 @@ export const scheduledTaskSchema = scheduleSettingsSchema.extend({
   resumeRequiresNewTime: z.literal(true).optional(),
   deliveryMode: z.enum(["agent", "notify"]),
 });
-export const scheduledTasksSchema = z.object({ jobs: z.array(scheduledTaskSchema), schedulerAvailable: z.boolean() });
+export const scheduledTasksSchema = z.object({
+  jobs: z.array(scheduledTaskSchema), schedulerAvailable: z.boolean(),
+  // Older Hubs and clients strictly validate each job, but ignore new list
+  // fields. Keep the consent revision stable across normal executions.
+  briefRevisions: z.record(z.string().regex(/^[a-f0-9]{8}$/), z.string().datetime()).optional(),
+});
 export const scheduleResultSchema = z.discriminatedUnion("ok", [
   /** `id` is the created job, when the Bot reports it. */
   z.object({ ok: z.literal(true), id: z.string().regex(/^[a-f0-9]{8}$/).optional(), enabled: z.boolean().optional() }),

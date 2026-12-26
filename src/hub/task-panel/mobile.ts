@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { HubError } from "../errors.js";
 import type { TaskBoard } from "./board.js";
+import type { ScheduleBriefs } from "./briefs.js";
 import type { MobileConfig } from "./channels.js";
 import { childAttentionSQL, needsAcceptanceSQL } from "./list.js";
 import { MobileActions, type ActionContext } from "./mobile-actions.js";
-import { MobileChat, concise, digest, type AnnounceConversation } from "./mobile-chat.js";
+import { MobileChat, claimMobileInTransaction, concise, digest, type AnnounceConversation } from "./mobile-chat.js";
 import { MobileSpeech, type SpeechConfig } from "./mobile-speech.js";
 import { recentMessage, type MobileMessage } from "./mobile-types.js";
 
@@ -65,6 +66,7 @@ export class MobileBridge {
     private board: TaskBoard,
     private speech: MobileSpeech,
     announce?: AnnounceConversation,
+    private briefs?: ScheduleBriefs,
   ) {
     this.chat = new MobileChat(board, announce);
   }
@@ -85,13 +87,7 @@ export class MobileBridge {
     const db = this.board.store.db;
     return db.transaction(async () => {
       await validate();
-      const now = Date.now();
-      await db.run("DELETE FROM task_plugin_mobile_seen WHERE seen_at<?", [now - 86400000]);
-      const result = await db.run(
-        "INSERT OR IGNORE INTO task_plugin_mobile_seen(digest,seen_at) VALUES(?,?)",
-        [key, now],
-      );
-      return !!result.changes;
+      return claimMobileInTransaction(this.board.store, key);
     });
   }
 
@@ -143,6 +139,7 @@ export class MobileBridge {
           }
         : undefined,
     };
+    let replySignal = signal;
     let answer: string,
       voiceOk = true;
     try {
@@ -154,7 +151,18 @@ export class MobileBridge {
       }
       if (!text) throw Error("invalid_audio");
       signal.throwIfAborted();
-      answer = concise(await peer.actions.run(ctx, text));
+      if (/^(?:关闭|今日|今天的?)?简报[。！？!?]?$/u.test(text.trim())) {
+        // This is a read-only command, even in Agent mode. A brief never
+        // enters a model turn, task inference or speech synthesis.
+        voiceOk = false;
+        if (text.trim().startsWith("关闭")) {
+          answer = await this.briefs?.disable(source, scope, sentAt, signal) ?? "此渠道没有开启手机简报。";
+        } else {
+          const result = await this.briefs?.query(source, scope, sentAt, signal);
+          answer = result?.text ?? "请先在 Polaris 的定时任务中开启手机简报。";
+          replySignal = result?.signal ?? signal;
+        }
+      } else answer = concise(await peer.actions.run(ctx, text));
     } catch (e) {
       signal.throwIfAborted();
       voiceOk = false;
@@ -162,7 +170,8 @@ export class MobileBridge {
     }
     try {
       signal.throwIfAborted();
-      await message.reply(answer, signal);
+      replySignal.throwIfAborted();
+      await message.reply(answer, replySignal);
       signal.throwIfAborted();
       delete this.status[source];
       if (config.voice && voiceOk) {

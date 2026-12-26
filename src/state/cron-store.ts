@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
+import { idSchema } from "../client-protocol/id.js";
 
 import { JsonStore } from "./json-store.js";
 import { withFileMutex } from "./file-mutex.js";
@@ -78,6 +79,8 @@ export interface CronJobUpdate {
 
 export interface CronRunResult {
   success: boolean;
+  resultMessageId?: string;
+  trigger?: "scheduled" | "manual";
   error?: string;
   ranAt: string;
   claimId?: string;
@@ -334,6 +337,13 @@ export class CronStore {
         !existing.enabled || existing.runOnceExecution || result.success)) return null;
       const historyEntry = {
         ranAt: result.ranAt, success: result.success,
+        ...(currentRun && expectedUpdatedAt && result.success && !result.outcome && existing.deliveryMode === "agent" &&
+          !existing.mute && existing.chatType === "private" && existing.channel === "lark" &&
+          existing.larkChatId?.startsWith("gw_") && result.resultMessageId &&
+          idSchema.safeParse(result.resultMessageId).success && {
+            resultMessageId: result.resultMessageId,
+            ...(result.trigger === "scheduled" && { scheduled: true as const }),
+          }),
         ...(result.outcome && { outcome: result.outcome }),
         ...(!result.success && { error: result.error ?? "unknown error" }),
       };

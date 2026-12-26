@@ -370,7 +370,12 @@ export function buildCoreCronExecutor(input: {
           if (requiresVisibleDeliveryPhase) {
             await runCard?.finish(runCardAnswerText);
           }
-          return { outcome: "completed" };
+          // A result shortcut must point to the one complete answer. File and
+          // overflow deliveries, groups and fallback sends stay in the chat.
+          const resultMessageId = answerShownInCard && !requiresVisibleDeliveryPhase && result.text.trim()
+            && bridgeChatType === "private" && isGatewayChannel(input.channel)
+            ? runCard?.finalMessageId?.() : undefined;
+          return { outcome: "completed", ...(resultMessageId && { resultMessageId }) };
         } catch (error) {
           await runCard?.failDelivery(
             finalText,

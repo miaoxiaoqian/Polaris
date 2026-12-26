@@ -6,6 +6,7 @@ import { MobileBridge } from "./mobile.js";
 import { MobileSpeech } from "./mobile-speech.js";
 import type { AnnounceConversation } from "./mobile-chat.js";
 import { readChannelConfig } from "./channel-config.js";
+import { ScheduleBriefs, type ReadSchedules } from "./briefs.js";
 
 function channelStatus(error: unknown, willRevalidate: boolean) {
   switch (error instanceof Error && error.message) {
@@ -28,6 +29,7 @@ export class TaskPanelPlugin {
   private channels = { feishu: "未配置", tasklist: "未配置", weixin: "未配置" };
   private error = false;
   private readonly bridge: MobileBridge;
+  readonly briefs: ScheduleBriefs;
   private modes: Partial<
     Record<"weixin" | "feishu", { mode: "tasks" | "hub" | "agent"; voice: boolean; notify: boolean }>
   > = {};
@@ -40,8 +42,10 @@ export class TaskPanelPlugin {
     private transport: typeof fetch = fetch,
     announce?: AnnounceConversation,
     speech = new MobileSpeech(dir, transport),
+    readSchedules?: ReadSchedules,
   ) {
-    this.bridge = new MobileBridge(board, speech, announce);
+    this.briefs = new ScheduleBriefs(board.store, dir, readSchedules);
+    this.bridge = new MobileBridge(board, speech, announce, this.briefs);
   }
   async start() {
     await this.board.init();
@@ -100,9 +104,14 @@ export class TaskPanelPlugin {
         },
       );
     }
-    if (config?.feishu) this.connect(new Feishu(config.feishu, this.transport));
+    const feishu = config?.feishu && new Feishu(config.feishu, this.transport);
+    const weixin = config?.weixin && new Weixin(config.weixin, this.transport);
+    const signal = AbortSignal.any([this.root.signal, this.subscriptions.signal]);
+    await this.briefs.configure(state.revision, signal, feishu, weixin);
+    if (signal.aborted) return;
+    if (feishu) this.connect(feishu);
     if (config?.tasklist) this.connect(new Feishu(config.tasklist, this.transport));
-    if (config?.weixin) this.connect(new Weixin(config.weixin, this.transport));
+    if (weixin) this.connect(weixin);
   }
 
   private connect(channel: Feishu | Weixin) {

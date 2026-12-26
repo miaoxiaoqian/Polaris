@@ -34,7 +34,8 @@ node bin/polaris.mjs schedules preview --from docs/polaris/examples/weekly-sched
 node --import tsx task-plugin/tests/schedule-calendar.mjs
 node_modules/.bin/vitest run --maxWorkers=2 --testTimeout=15000 \
   tests/cron*.test.ts tests/core-cron.test.ts \
-  tests/gateway-group-schedules.test.ts tests/gateway-schedules.test.ts tests/gateway-service.test.ts \
+  tests/gateway-group-schedules.test.ts tests/gateway-schedules.test.ts tests/gateway-briefs.test.ts tests/gateway-service.test.ts \
+  tests/client-screen-request-timeout.test.ts \
   tests/group-schedule-registrations.test.ts tests/shared-cron-commands.test.ts \
   tests/client-schedule*.test.ts tests/shared-tool-executor.test.ts tests/bot-dashboard.test.ts \
   tests/host-cli-schedules.test.ts tests/host-cli-agent-bus.test.ts tests/host-cli-entry.test.ts
@@ -58,6 +59,21 @@ node task-plugin/tests/phone.mjs
 - 批量复测可用四个调度器实例，各自打开同一临时目录下的 `CronStore`，只接入计数用的执行器和通知函数。先创建 48 条过期 90 分钟的单次任务并保留初始快照，等分为保持原样、改到未来、暂停和删除四组。每个实例将原始快照交给 `scheduleJob` 三轮。等全部记录写入完成，再按任务 ID 对照状态和通知次数。不可对真实任务目录做这项测试。
 - [主机协议](../../tests/gateway-schedules.test.ts)先占用单次任务，再模拟结果无法确认、改期和再次启用前的读取。最近十条记录不带历史错误原文或进程身份。使用[命令行测试](../../tests/host-cli-schedules.test.ts)区分摘要和完整内容。让已到期的列表保持原版本，首次查看后最多重读三次。核对提前收到结果会停止重读，发起删除确认时不会调用刷新。
 - 在 390 像素宽的手机视口模拟自动读取先收到 503、再收到 408。第三次应显示最新记录并撤下旧记录提示。认证失败或拒绝访问时检查 401、403 各自对应的说明和隐藏的旧列表。限流时检查 429 对应的稍后重试提示。三种情况下把浏览器时钟再向前推进一小时，应无追加请求。手动刷新且恢复权限后重新显示列表。核对全程没有写请求。
+
+### 查看结果与手机简报
+
+- [主机与渠道测试](../../tests/gateway-briefs.test.ts)使用隔离数据库、一个私聊 Bot 和两种模拟渠道。先确认非所有者、不可见计划、错误版本、指定收件人或附加正文均不能开启简报。仅授权飞书还不能自动发送，必须有一次来自该单聊的确认。检查修改计划、更换账号、手动执行、跨日和重复通知。
+- [命令行测试](../../tests/host-cli-schedules.test.ts)核对预览与最终请求的一致性。在预览和确认之间切换计划版本，确认没有写入。[手机消息测试](../../task-plugin/tests/feishu-mobile.test.mjs)核对会话类型、收件人与未确认回执。
+- [表单与结果](../../client/e2e/schedule-form.spec.ts)在打开记录前不请求正文。切换、收起、失效或删除后，旧响应不得重新显示。核对复制文字、私聊设置、替换提示和首次确认状态。[配对页面](../../client/e2e/schedules.spec.ts)测试删除原消息后已展开的结果消失。另用[请求超时测试](../../tests/client-screen-request-timeout.test.ts)模拟响应正文阻塞。
+- 做新旧版本交叉检查时，用上一版的任务列表解析器读取新 Bot 和主机的响应。每条任务仍须通过严格校验。新主机遇到旧 Bot 时保留原列表，无版本依据的计划不能开启简报。
+
+以下命令需先在仓库根目录完成 `npm run build`。它在临时目录中启用回环主机和真实计时器，启动构建后的 CLI，使用固定回复与模拟平台接口。无需配置账号。每分钟执行一轮，可在 3 到 60 之间指定次数，默认 6 次。
+
+```bash
+BRIEF_TICKS=12 node task-plugin/tests/brief-soak.mjs
+```
+
+[定时简报复测](../../task-plugin/tests/brief-soak.mjs)在第二次自动发送时返回 503。核对该次状态为未确认，后续执行可正常发送。每轮追加五次重复通知、一次微信转写文本查询，分别按最新记录和指定消息 ID 核对同一条结果。跑满 12 轮后，预期自动发送确认 11 次、未确认 1 次、主动查询 12 次、额外发送 0 次。执行历史保留最近 10 条，最早一条已移出的记录不可按消息 ID 取回。结束时关闭两个渠道并移除临时环境。
 
 ## 本机更新与回退
 

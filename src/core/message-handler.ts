@@ -3406,6 +3406,8 @@ export interface CoreRunFinishResult {
 
 export interface CoreRunCardController {
   apply(event: EngineStreamEvent): Promise<void>;
+  /** A repair or a continuation can replace the original card. Read only after finish. */
+  finalMessageId?(): string | undefined;
   /** The original controller, never a newer conversation run, owns this fence. */
   isFinished?(): boolean;
   setPhase?(phase: "waiting_approval" | "waiting_answer" | "working"): void;
@@ -4572,6 +4574,7 @@ export async function createCoreRunCardController(input: {
   } : undefined;
   return {
     isFinished: () => terminal,
+    finalMessageId: () => terminal && sent.messageId && !sent.fallback ? sent.messageId : undefined,
     ...(markSteer ? { markSteer } : {}),
     setPhase: (phase) => { if (!terminal && state.nativeRun && state.nativeRun.phase !== "stopping") { state.nativeRun.phase = phase; state.nativeRun.revision++; state.nativeRun.updatedAt = Date.now(); scheduleUpdate(true); } },
     ...(splitContinuation ? {

@@ -4,6 +4,7 @@ import { ScheduledTasks } from "../../src/ScheduledTasks.js";
 import type { Bot, HubConnection } from "../../src/connection.js";
 import type { Conversation } from "../../../src/client-protocol/index.js";
 import type { ScheduleMutation, ScheduledTask } from "../../../src/client-protocol/schedules.js";
+import type { BriefChange, BriefSetting } from "../../../src/client-protocol/schedule-briefs.js";
 import { HubHttpError } from "../../src/http-error.js";
 import "../../src/styles.css";
 import "../../src/brand-theme.css";
@@ -29,7 +30,16 @@ const groupJob: ScheduledTask = {
   enabled: false, updatedAt: "2030-01-01T00:00:00.000Z", lastRunAt: null, lastError: null, nextRunAt: null, deliveryMode: "agent",
 };
 const jobs = params.has("group") ? [groupJob] : [];
+const briefChanges: BriefChange[] = [];
+let briefs: BriefSetting[] | undefined;
+if (params.has("brief")) {
+  jobs[0] = { ...groupJob, title: "每天训练和买菜", enabled: true, conversationId: "result" };
+  briefs = [{ channel: "feishu", mode: "off", version: "a".repeat(64) },
+    { channel: "weixin", mode: "query", version: "b".repeat(64), state: "ready", botId: "beta", jobId: "fff10000" }];
+}
 let resolveHeld: ((value: unknown) => void) | undefined, hold = params.has("hold");
+const list = () => ({ jobs, schedulerAvailable: true, briefs,
+  briefRevisions: briefs && { [groupJob.id]: groupJob.updatedAt } });
 let failure: HubHttpError | undefined;
 const connection = {
   state: { status: "online", user: { id: "owner", role: "owner" } },
@@ -39,10 +49,19 @@ const connection = {
   },
   http: async (path: string, options?: RequestInit) => {
     requests.push(path);
-    if (options?.method === "POST") posts.push(JSON.parse(String(options.body)).mutation);
+    const brief = path === "/api/schedule-briefs" && options?.method === "POST" ? JSON.parse(String(options.body)) as BriefChange : undefined;
+    if (brief) briefChanges.push(brief);
+    else if (options?.method === "POST") posts.push(JSON.parse(String(options.body)).mutation);
     if (failure) { const error = failure; failure = undefined; throw error; }
     if (hold) { hold = false; return new Promise(resolve => { resolveHeld = resolve; }); }
-    return options?.method === "POST" ? { ok: true } : { jobs, schedulerAvailable: true };
+    if (brief) {
+      const version = briefChanges.length.toString(16).padStart(64, "0");
+      briefs = briefs?.map(s => s.channel !== brief.channel ? s : brief.mode === "off"
+        ? { channel: s.channel, mode: "off", version }
+        : { channel: s.channel, mode: brief.mode, botId: brief.botId, jobId: brief.jobId, version, state: brief.mode === "push" ? "waiting" : "ready" });
+      return briefs;
+    }
+    return options?.method === "POST" ? { ok: true } : list();
   },
 } as unknown as HubConnection;
 const chats = [
@@ -53,7 +72,10 @@ function Fixture() {
   const [bots, setBots] = useState(initial), [open, setOpen] = useState(true);
   const [conversations, setConversations] = useState(chats);
   Object.assign(window, { scheduleFixture: {
-    requests, posts, created,
+    requests, posts, created, briefChanges,
+    receipt: (state: "checking" | "sent") => {
+      briefs = briefs?.map(s => s.mode === "push" ? { ...s, state } : s);
+    },
     archive: (id: string) => setConversations(old => old.map(c => c.id === id ? { ...c, archived: true } : c)),
     fail: (status: number, code: string) => { failure = new HubHttpError(status, code); },
     revise: () => { jobs[0] = { ...groupJob, title: "另一设备的标题", updatedAt: "2030-01-02T00:00:00.000Z" }; },
@@ -61,7 +83,7 @@ function Fixture() {
     removeBot: (id: string) => setBots(old => old.filter(bot => bot.id !== id)),
     keepFirst: (count: number) => setBots(old => old.slice(0, count)),
     hold: () => { hold = true; },
-    release: () => resolveHeld?.({ jobs, schedulerAvailable: true }),
+    release: (response?: unknown) => resolveHeld?.(response ?? list()),
   } });
   return <><h1>工作台</h1>{open && <ScheduledTasks connection={connection} bots={bots} conversations={conversations} initialBot="alpha" close={() => setOpen(false)} openConversation={() => {}} newBot={() => {}}/>}</>;
 }

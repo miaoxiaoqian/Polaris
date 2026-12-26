@@ -5,7 +5,7 @@ import { ChannelRetry, feishuFailure } from "./channel-retry.js";
 import { feishuPage, weixinPage, parsePacket } from "./inbox.js";
 
 import { weixinMobile, weixinBaseInfo, weixinHeaders } from "./weixin-mobile.js";
-import { feishuMobile } from "./feishu-mobile.js";
+import { feishuMobile, prepareFeishuBrief } from "./feishu-mobile.js";
 import { speechConfig } from "./mobile-speech.js";
 import type { MobileMessage } from "./mobile-types.js";
 
@@ -155,6 +155,10 @@ export class Feishu {
   get mobile() {
     return "chatId" in this.conf ? this.conf.mobile : undefined;
   }
+  get briefBinding() {
+    const c = this.conf;
+    return "chatId" in c && c.mobile ? key(this.kind, this.scope, c.users[0]!, String(c.mobile.sinceMs)) : undefined;
+  }
   private token = "";
   private until = 0;
   constructor(
@@ -181,11 +185,10 @@ export class Feishu {
       }
     }
   }
-  private async readPage(pos: string | undefined, signal: AbortSignal, infer: boolean, now: number) {
-    const base = feishuBase;
+  private async authenticate(signal: AbortSignal, now: number) {
     const c = this.conf;
     if (now >= this.until) {
-      const auth = await call(this.transport, signal, base + "auth/v3/tenant_access_token/internal", {
+      const auth = await call(this.transport, signal, feishuBase + "auth/v3/tenant_access_token/internal", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ app_id: c.appId, app_secret: c.secret }),
@@ -194,6 +197,17 @@ export class Feishu {
       this.token = auth.tenant_access_token;
       this.until = Date.now() + Math.max(0, Number(auth.expire ?? 7200) - 300) * 1000;
     }
+  }
+  async prepareBrief(signal: AbortSignal) {
+    const c = this.conf;
+    if (!("chatId" in c) || !c.mobile || c.users.length !== 1) throw Error("permissions");
+    await this.authenticate(signal, Date.now());
+    return prepareFeishuBrief({ transport: this.transport, token: this.token, signal, user: c.users[0]!, chatId: c.chatId });
+  }
+  private async readPage(pos: string | undefined, signal: AbortSignal, infer: boolean, now: number) {
+    const base = feishuBase;
+    const c = this.conf;
+    await this.authenticate(signal, now);
     if ("listId" in c) {
       const params = new URLSearchParams({ completed: "false", page_size: "50" });
       if (pos) params.set("page_token", pos);
@@ -276,6 +290,9 @@ export class Weixin {
   readonly kind = "weixin";
   get mobile() {
     return this.conf.mobile;
+  }
+  get briefBinding() {
+    return this.mobile && key(this.kind, this.scope, this.conf.base, String(this.mobile.sinceMs));
   }
   readonly scope: string;
   constructor(

@@ -183,6 +183,13 @@ export class TaskBoard {
       await this.db.run(
         "CREATE INDEX IF NOT EXISTS task_plugin_seen_age ON task_plugin_mobile_seen(seen_at)",
       );
+      // A disabled row retains only a version so a stale enable cannot win
+      // after a later revocation. Recipients stay in the local channel file.
+      await this.db.run(
+        `CREATE TABLE IF NOT EXISTS task_plugin_briefs(
+          source TEXT PRIMARY KEY, revision TEXT NOT NULL, binding TEXT, mode TEXT,
+          bot_id TEXT, job_id TEXT, plan TEXT, since_ms INTEGER, verified_ms INTEGER, state TEXT, attempt TEXT)`,
+      );
     });
   }
   async capture(owner: string) {

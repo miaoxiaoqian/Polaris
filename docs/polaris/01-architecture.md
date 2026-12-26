@@ -21,6 +21,8 @@
 | 项目记忆和跨机复核 | [上下文](../../client/src/PolarisContext.tsx) | 只插入用户选定的材料，复核摘要发送前再核对目标 |
 | 定时任务与每日简报 | [清单入口](../../client/src/TaskScheduleEntry.tsx) · [表单](../../client/src/ScheduleForm.tsx) · [计划时间](../../src/runtime/cron-timing.ts) | 沿用清单所在主机，核对执行者、时区和接收位置，保存前预览 |
 | 定时任务执行 | [写入与回执](../../src/gateway/schedules.ts) · [调度器](../../src/runtime/cron-scheduler.ts) · [执行上下文](../../src/core/cron.ts) | 校验并发修改，按任务时区选择执行时间，排队后重新检查目标 |
+| 查看单次结果 | [结果核对](../../src/hub/schedule-answer.ts) · [展开与复制](../../client/src/ScheduleActivity.tsx) | 记录只保存消息引用。读取时核对任务、私聊成员、消息作者和完成状态 |
+| 手机简报 | [授权界面](../../client/src/ScheduleBriefs.tsx) · [设置与发送](../../src/hub/task-panel/briefs.ts) · [单聊指令](../../src/hub/task-panel/mobile.ts) | 每个渠道独立授权一条重复计划。飞书主动发送先确认单聊，微信只在用户查询时回信 |
 | 星期多选与状态 | [周期识别](../../client/src/schedule-cadence.ts) · [编辑还原](../../client/src/schedule-draft.ts) · [状态与历史](../../client/src/ScheduleActivity.tsx) · [到点刷新](../../client/src/use-schedule-refresh.ts) | 表单和列表共用周期识别规则。按任务时区显示，计划到点后有限次重读，展开时才格式化历史 |
 | 单次任务错过时间 | [主机存储](../../src/state/cron-store.ts) · [字段定义](../../src/state/cron-store-schema.ts) | 在同一写入中核对版本、保存错过记录和停用任务。旧回调不向新版本补写错误 |
 | 终端管理 | [清单](../../src/host-cli/superagent.ts) · [定时任务](../../src/host-cli/schedules.ts) | 本地预览无需连接主机，实际操作使用相同的已认证 HTTP 接口 |

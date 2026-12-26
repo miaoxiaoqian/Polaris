@@ -233,6 +233,11 @@ export const HOST_CLI_HELP = `Polaris · 桌面与命令行共用同一台任务
     拒绝、未采纳或结果未确认时退出码为 1，原回执仍输出为 JSON；Bot 常规协作补充请用 messages send。
   schedules preview --from PLAN.json           本地预览下次执行时间，不创建任务
   schedules list [ID] --bot BOT               查看定时任务和最近状态，指定 ID 查看内容及最近 10 条记录
+  schedules result ID --bot BOT [--message MSG] 查看最近一次的私聊结果，或指定记录的 resultMessageId
+  schedules brief                             查看已绑定渠道的手机简报设置
+  schedules brief ID --bot BOT --channel feishu|weixin --mode query|push
+  schedules brief --channel feishu|weixin --mode off
+    每个渠道只能选一条私聊计划。仅飞书支持 push。先预览，核对后在原命令加 --revision REV --yes。
   schedules create --bot BOT --conversation ID --from PLAN.json
   schedules update ID --bot BOT --conversation ID --revision UPDATED_AT --from PLAN.json
   schedules pause|resume|remove ID --bot BOT --conversation ID --revision UPDATED_AT
@@ -437,7 +442,7 @@ export async function runHostCli(argv: string[]): Promise<void> {
     member: { type: "string" }, history: { type: "string" }, "new-session": { type: "boolean" }, "needs-you": { type: "boolean" },
     criteria: { type: "string" }, notes: { type: "string" }, due: { type: "string" }, "expected-version": { type: "string" },
     source: { type: "string" }, category: { type: "string" }, page: { type: "string" },
-    "confirm-group": { type: "string" },
+    "confirm-group": { type: "string" }, channel: { type: "string" },
     "project-id": {type:"string"}, decompose: {type:"boolean"}, "independent-review": {type:"boolean"},
     state: { type: "string" }, scope: { type: "string" }, auto: { type: "boolean" }, "confirm-side-effect": { type: "boolean" },
   } });

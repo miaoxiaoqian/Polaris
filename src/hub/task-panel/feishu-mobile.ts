@@ -76,6 +76,14 @@ export async function feishuMobile(
     messages.push(message);
   }
   if (!messages.length) return [];
+  const request = await privateChat({ transport, token, signal, chatId, user });
+  return replies(messages, request, user, chatId, sinceMs);
+}
+
+type PrivateChat = Omit<MobilePoll, "sinceMs"> & { chatId: string; user: string };
+
+async function privateChat({ transport, token, signal, chatId, user }: PrivateChat) {
+  if (!/^oc_[\w-]{1,252}$/.test(chatId) || !/^ou_[\w-]{1,252}$/.test(user)) throw Error("permissions");
   if (!/^[!-~]{1,8192}$/.test(token)) throw Error("expired");
 
   // Never expose fetch errors, response snippets, credential headers or full
@@ -164,7 +172,27 @@ export async function feishuMobile(
   const { data: chat } = await request("chats/" + chatId, signal);
   if (chat?.chat_mode !== "p2p" || (chat.chat_id !== undefined && chat.chat_id !== chatId))
     throw Error("permissions");
+  return request;
+}
 
+/** Only for a separately approved schedule after an inbound p2p handshake.
+ * Resolve the recipient before the Hub reads the answer and claims delivery. */
+export async function prepareFeishuBrief(context: PrivateChat) {
+  const request = await privateChat(context);
+  return async (text: string, key: string) => {
+    if (!text.trim() || text.length > 4000) throw Error("invalid_text");
+    const { data } = await request("messages?receive_id_type=open_id", context.signal, JSON.stringify({
+      receive_id: context.user, msg_type: "text", content: JSON.stringify({ text }), uuid: key.slice(0, 32),
+    }));
+    if (typeof data?.message_id !== "string" || !identifier.test(data.message_id) ||
+      data.chat_id !== undefined && data.chat_id !== context.chatId) throw Error("unconfirmed");
+  };
+}
+
+function replies(
+  messages: NonNullable<ReturnType<typeof incoming>>[],
+  request: Awaited<ReturnType<typeof privateChat>>, user: string, chatId: string, sinceMs: number,
+) {
   return messages.map(({ id, sentAt, text, fileKey }): MobileMessage => {
     function current() {
       if (!recentMessage(id, sentAt, sinceMs)) throw Error("message_expired");

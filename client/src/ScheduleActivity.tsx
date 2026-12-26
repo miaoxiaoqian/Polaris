@@ -1,6 +1,8 @@
-import { useState } from "react";
-import { ChevronRight } from "lucide-react";
-import type { ScheduleRun, ScheduledTask } from "../../src/client-protocol/schedules.js";
+import { useEffect, useState, type ReactNode } from "react";
+import { ChevronRight, Copy } from "lucide-react";
+import { scheduleAnswerSchema, type ScheduleRun, type ScheduledTask } from "../../src/client-protocol/schedules.js";
+import { writeClipboardText } from "./clipboard-write.js";
+import type { HubConnection } from "./connection.js";
 import { localeIntlTag, t, type Locale } from "./i18n.js";
 
 // Share formatters across tasks, and format history only on disclosure.
@@ -31,14 +33,66 @@ function runLabel(outcome: ScheduleRun["outcome"]) {
   }
 }
 
-type Props = { job: ScheduledTask; date: ReturnType<typeof scheduleDates> };
+type Props = { job: ScheduledTask; date: ReturnType<typeof scheduleDates>; reader?: HubConnection; botId: string };
 
 function RunLabel({ outcome }: { outcome: ScheduleRun["outcome"] }) {
   const warning = ["failed", "missed", "budget_exhausted", "unconfirmed"].includes(outcome);
   return <span className={warning ? "error-text" : undefined}>{runLabel(outcome)}</span>;
 }
 
-export function ScheduleActivity({ job, date }: Props) {
+function AnswerText({ reader, botId, job, run }: Props & { reader: HubConnection; run: ScheduleRun }) {
+  const [text, setText] = useState<string | null>();
+  const [copy, setCopy] = useState<"copied" | "failed">();
+  const { id, conversationId } = job;
+  const { resultMessageId, ranAt } = run;
+  useEffect(() => {
+    if (!resultMessageId) return;
+    const controller = new AbortController();
+    // A paired device can delete the source while the result is open or
+    // still loading. A tombstone must also win over a late HTTP response.
+    const checkDeletion = () => {
+      if (controller.signal.aborted) return;
+      void reader.cache.isMessageDeleted(resultMessageId).then(deleted => {
+        if (!deleted || controller.signal.aborted) return;
+        controller.abort();
+        setText(null);
+      }).catch(() => {});
+    };
+    const unsubscribe = reader.subscribeConversationHistory?.(conversationId, checkDeletion);
+    const path = `/api/bots/${botId}/schedules/${id}/result?messageId=${resultMessageId}`;
+    void reader.http(path, { signal: controller.signal }).then(raw => {
+      if (controller.signal.aborted) return;
+      const answer = scheduleAnswerSchema.parse(raw);
+      setText(answer.jobId === id && answer.conversationId === conversationId &&
+        answer.messageId === resultMessageId && answer.ranAt === ranAt ? answer.text : null);
+    }).catch(() => { if (!controller.signal.aborted) setText(null); });
+    return () => { controller.abort(); unsubscribe?.(); };
+  }, [reader, botId, id, conversationId, ranAt, resultMessageId]);
+  if (text === undefined) return <p role="status">{t("正在读取…")}</p>;
+  if (text === null) return <p role="alert" className="error-text">{t("无法查看这次结果，请核对原对话或稍后重试。")}</p>;
+  return <div className="schedule-answer">
+    <p className="schedule-answer-text" dir="auto">{text}</p>
+    <button type="button" aria-label={copy === "copied" ? t("已复制") : t("复制结果")} onClick={async () => {
+      try { await writeClipboardText(text); setCopy("copied"); } catch { setCopy("failed"); }
+    }}><Copy size={14} aria-hidden="true"/><span aria-live="polite">{copy === "copied" ? t("已复制") : t("复制结果")}</span></button>
+    {copy === "failed" && <p role="alert">{t("复制失败，请选择文字后复制。")}</p>}
+  </div>;
+}
+
+function ResultRow({ run, reader, ...props }: Props & { run: ScheduleRun; reader: HubConnection }) {
+  const [open, setOpen] = useState(false);
+  const when = props.date(run.ranAt, props.job.timezone);
+  return <div className="schedule-result-row">
+    <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <span><RunLabel outcome={run.outcome}/><time dateTime={run.ranAt}>{when}</time></span>
+      <strong>{open ? t("收起结果") : t("查看结果")}<ChevronRight size={14} aria-hidden="true"/></strong>
+    </button>
+    {open && <AnswerText {...props} reader={reader} run={run}/>}
+  </div>;
+}
+
+export function ScheduleActivity(props: Props) {
+  const { job, date, reader } = props;
   const latest = job.recentRuns?.[0];
   const time = latest?.ranAt ?? job.lastRunAt;
   const started = latest?.outcome === "started";
@@ -49,14 +103,17 @@ export function ScheduleActivity({ job, date }: Props) {
         : !job.enabled ? t("已停用") : job.nextRunAt
           ? <time dateTime={job.nextRunAt}>{date(job.nextRunAt, job.timezone)}</time> : t("等待下次计划")}</strong>
     </div>}
-    {time && <div className="schedule-last">
+    {reader && latest?.outcome === "completed" && latest.resultMessageId
+      ? <div className="schedule-last has-result"><ResultRow key={latest.ranAt + latest.resultMessageId} {...props} reader={reader} run={latest}/></div>
+      : time && <div className="schedule-last">
       <span>{t("最近记录")}</span>
       <div>{latest && <RunLabel outcome={latest.outcome}/>}<time dateTime={time}>{date(time, job.timezone)}</time></div>
     </div>}
   </div>;
 }
 
-export function ScheduleDetails({ job, date }: Props) {
+export function ScheduleDetails(props: Props & { children?: ReactNode }) {
+  const { job, date, reader } = props;
   const [open, setOpen] = useState(false);
   return <details className="schedule-details" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary data-disclosure-icon><ChevronRight size={14} aria-hidden="true"/>{t("任务详情")}</summary>
@@ -69,12 +126,15 @@ export function ScheduleDetails({ job, date }: Props) {
           : job.timing.at ? date(job.timing.at, job.timezone) : t("需要修复")}</dd></div>
       </dl>
       {job.lastError && <p className="error-text">{job.lastError}</p>}
+      {props.children}
       {job.recentRuns?.length ? <>
         <h4 className="schedule-history-heading">{t("调度记录")} · {job.timezone}</h4>
         <ol className="schedule-history">{job.recentRuns.map((run, index) =>
-          <li key={index}><time dateTime={run.ranAt}>{date(run.ranAt, job.timezone)}</time><RunLabel outcome={run.outcome}/></li>)}
+          <li key={run.resultMessageId ? run.ranAt + run.resultMessageId : index}>{reader && run.outcome === "completed" && run.resultMessageId
+            ? <ResultRow {...props} reader={reader} run={run}/>
+            : <><time dateTime={run.ranAt}>{date(run.ranAt, job.timezone)}</time><RunLabel outcome={run.outcome}/></>}</li>)}
         </ol>
-        <small>{t("这里只记录调度状态。请到结果对话查看回复。")}</small>
+        <small>{t("完整对话和附件请在结果对话中查看。")}</small>
       </> : !job.lastRunAt && <p>{t("尚无执行记录")}</p>}
     </div>}
   </details>;

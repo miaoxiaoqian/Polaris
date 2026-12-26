@@ -132,6 +132,27 @@ it("App schedule HTTP operations are authorized, durable, replay-safe and fire t
     await expect.poll(async()=>blocksText((await hub.store.snapshot("owner",conversation.id)).messages.flatMap(m=>m.blocks)),{timeout:12000}).toContain("SCHEDULE_RESULT_OK");
     expect(seen).toHaveLength(1);
     await expect.poll(async()=>(await store.list()).find(j=>j.description==="One time")?.enabled).toBe(false);
+    await expect.poll(async () => (await store.list()).find(j => j.description === "One time")?.runHistory.length).toBe(1);
+    const done = (await new CronStore(stateDir).list()).find(j => j.description === "One time")!;
+    const linked = done.runHistory[0]!;
+    expect(linked.resultMessageId).toMatch(/^msg_/);
+    const result = async (id: string, messageId?: string, auth = phone) =>
+      fetch(endpoint + "/" + id + "/result" + (messageId ? "?messageId=" + messageId : ""), { headers: { Authorization: "Bearer " + auth } });
+    const expected = { jobId: done.id, conversationId: conversation.id, messageId: linked.resultMessageId, ranAt: linked.ranAt, text: "SCHEDULE_RESULT_OK" };
+    expect(await (await result(done.id)).json()).toEqual(expected);
+    expect(await (await result(done.id, linked.resultMessageId)).json()).toEqual(expected);
+    expect((await result(done.id, linked.resultMessageId, guest)).status).toBe(403);
+    expect((await result(job.id, linked.resultMessageId)).status).toBe(404);
+    expect((await result(done.id, "other_message")).status).toBe(404);
+    expect(JSON.stringify((await (await get()).json()).jobs)).not.toContain("SCHEDULE_RESULT_OK");
+    expect(await readFile(path.join(stateDir, "cron-jobs.json"), "utf8")).not.toContain("SCHEDULE_RESULT_OK");
+    await store.recordRun(done.id, { ranAt: new Date().toISOString(), success: false, error: "fixture" });
+    // Never pass off the previous successful answer as the latest failure.
+    expect((await result(done.id)).status).toBe(404);
+    expect(await (await result(done.id, linked.resultMessageId)).json()).toEqual(expected);
+    await hub.store.db.run("INSERT INTO message_deletions(message_id,user_id,deleted_at) VALUES(?,?,?)", [linked.resultMessageId!, "owner", Date.now()]);
+    expect((await result(done.id, linked.resultMessageId)).status).toBe(404);
+    expect(seen).toHaveLength(1);
     // A replay after the one-time date has passed still returns the persisted receipt.
     expect((await post({...create,requestId:"once",settings:{...settings,title:"One time",timing:{kind:"once",at:runAt}}})).status).toBe(200);
     expect(await store.list()).toHaveLength(2);

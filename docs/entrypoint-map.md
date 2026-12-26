@@ -973,6 +973,11 @@ The host owns the inbox, personal fields and read model under
 `src/hub/superagent/`. CLI operations enter through
 `src/host-cli/superagent.ts` and use the same authenticated routes.
 
+The [mobile brief](polaris/14-mobile-messaging.md#手机简报) is independent
+of task intake and progress notices. The private channel bridge in
+`src/hub/task-panel/mobile.ts` recognizes the brief commands before
+dispatch to an agent. See [scheduled task management](#app-scheduled-task-management).
+
 Task categories are optional personal metadata on the same task ID.
 `board.ts` migrates the field and `list.ts` applies category and status
 filters before pagination. Cover both empty and omitted values with
@@ -4858,6 +4863,19 @@ host/CLI network suites. [Behavior and acceptance boundaries](client/local-conne
   `schedules list` retains the latest record and returns history by ID.
   Cover late timers, duplicate wake-ups and rescheduling with `cron-scheduler`,
   `gateway-schedules`, `host-cli-schedules` and browser `schedule-form`.
+- `src/hub/schedule-answer.ts` resolves a private final answer by run
+  reference on owner GET `/api/bots/:id/schedules/:jobId/result`.
+  `ScheduleActivity.tsx` and CLI `schedules result` use the same endpoint.
+  Keep prior runs bound to their own message IDs. Cover deletion in
+  `client/e2e/schedules.spec.ts` and transport deadlines in
+  `tests/client-screen-request-timeout.test.ts`.
+- `client/src/ScheduleBriefs.tsx` and CLI `schedules brief` use the owner
+  settings on `/api/schedule-briefs`. `src/hub/task-panel/briefs.ts` checks
+  the selected plan, private binding, time window and send claim.
+  `scheduleReply.v1` enables a live-only `schedule.reply` notification for
+  a recorded timer reply. The worker never supplies the recipient or text.
+  Verify with `tests/gateway-briefs.test.ts`,
+  `task-plugin/tests/feishu-mobile.test.mjs` and browser `schedule-form`.
 - Regressions include `host-cli-schedules`, `client-schedule-draft`,
   `gateway-schedules`, `gateway-group-schedules`, `cron-store`, `cron-concurrency`,
   `cron-scheduler`, browser `schedule-form`, `schedules` and `creation`.
