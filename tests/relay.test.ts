@@ -1053,16 +1053,22 @@ test.skipIf(process.platform === "win32")("a fresh terminal install reads the VP
     let exitCode: number | undefined;
     term.onData(chunk => { output += chunk; });
     term.onExit(event => { exitCode = event.exitCode; });
+    // Each run starts a new CLI and probes the fake SSH service. A cold
+    // process can exceed the default polling window on a busy worker.
+    const terminalTimeout = 5_000;
     try {
       let cursor = 0;
       for (const [prompt, answer] of answers) {
-        await expect.poll(() => output.indexOf(prompt, cursor)).toBeGreaterThanOrEqual(0);
+        await expect.poll(() => output.includes(prompt, cursor) || exitCode !== undefined, {
+          timeout: terminalTimeout, message: `Waiting for the next CLI prompt "${prompt}"`,
+        }).toBe(true);
+        expect(exitCode, "CLI exited before reading the next answer").toBeUndefined();
         cursor = output.indexOf(prompt, cursor) + prompt.length;
         await noSsh();
         expect(await readFile(sshProbe, "utf8")).toBe("checked");
         term.write(answer);
       }
-      await expect.poll(() => exitCode).toBeDefined();
+      await expect.poll(() => exitCode, { timeout: terminalTimeout, message: "Waiting for the CLI to exit" }).toBeDefined();
       if (!answers.length) expect(output).not.toContain("Choose screen transport before applying");
       return { exitCode, output };
     } finally {

@@ -16,6 +16,10 @@ node task-plugin/start.mjs --smoke
 
 [实例网关用例](../../task-plugin/tests/gateway.test.mjs)由 `npm run test:node:task-plugin` 自动执行。测试在临时目录启动主机和一个模拟 Agent，通过本机 WebSocket 传递任务与回执，不调用真实模型。使用缺失的工作目录模拟执行受阻，核对审批、恢复、两次交付、原会话复用和个人备注、分类隔离。另一用例从配对页连续提问三次，再从微信和飞书的已验证私聊入口各发一次合成消息。五次回复分别回到三个会话，清单保持为空。
 
+### 命令行交互的等待条件
+
+构建主机后运行 `npx --no-install vitest run tests/relay.test.ts -t "a fresh terminal install"`，再运行整个 [中继测试文件](../../tests/relay.test.ts)。该交互用例要求非 Windows 环境和可用的 `node-pty`，否则记录为跳过。它在临时目录使用模拟 SSH 程序和回环地址，验证读取、选择、取消、退出和写入顺序。每一轮等待下一条提示才发送输入，进程提前退出时立即失败。不要把模拟结果记作真实部署。
+
 ### 加入正在保存的共享演示
 
 运行 `npx --no-install vitest run tests/hub-workbench-design-sharing-join-race.test.ts`。[用例](../../tests/hub-workbench-design-sharing-join-race.test.ts)暂扣访客第一次读取的文件，再让作者保存 A。等访客实际处理了这次文件变更通知，才放行旧回复。访客接着请求 A 时，作者再保存 B。两次交错都要发生，加入时读到的文件内容必须是 B。
