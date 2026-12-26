@@ -70,6 +70,100 @@ describe("SuperAgent 主机引擎集成测试（真实 Hub SQLite 持久化与�
     await rm(root, { recursive: true, force: true });
   });
 
+  it("withdraws only the unclaimed input and leaves other messages in the same conversation alone", async () => {
+    const { task } = await engine.createTask(OWNER, {
+      requestId: "withdraw-one", prompt: "核对本周计划", autoStart: true, targetBotId: "bot_a",
+    });
+    const { message } = await store.sendMessage(OWNER, {
+      conversationId: task.conversationId!, clientMsgId: "other", text: "另一个问题", attachments: [],
+    });
+    const before = await store.pendingForBot("bot_a");
+    expect(before.map(m => m.id)).toEqual([task.messageId, message.id]);
+    const events = vi.spyOn(store, "emitQueueEvents");
+    const result = await engine.cancelTask(OWNER, task.id, undefined, task.version);
+    expect((await store.pendingForBot("bot_a")).map(m => m.id)).toEqual([message.id]);
+    expect(result).toMatchObject({ queueCancelled: 1, stopConfirmed: false });
+    expect(stopCalls).toEqual([]);
+    expect(events).toHaveBeenCalledWith([expect.objectContaining({ kind: "turn.state" })]);
+    await engine.cancelTask(OWNER, task.id);
+    expect(events).toHaveBeenCalledTimes(1);
+  });
+
+  it("targets the exact running input and never falls back to a whole-conversation stop", async () => {
+    const { task } = await engine.createTask(OWNER, {
+      requestId: "stop-one", prompt: "核对周报", autoStart: true, targetBotId: "bot_a",
+    });
+    const running = await finishToRunning(task.id);
+    const stop = vi.fn().mockRejectedValue(new Error("unsupported"));
+    engine["hooks"].stopBot = stop;
+    const result = await engine.cancelTask(OWNER, task.id, undefined, running.version);
+    expect(stop).toHaveBeenCalledExactlyOnceWith("bot_a", {
+      conversationId: task.conversationId, userId: OWNER, messageId: task.messageId,
+    });
+    expect(result).toMatchObject({ task: { state: "cancelled" }, stopConfirmed: false });
+  });
+
+  it("ignores a late stop confirmation after a cancelled task was explicitly retried", async () => {
+    const { task } = await engine.createTask(OWNER, {
+      requestId: "retry-during-stop", prompt: "核对记录", autoStart: true, targetBotId: "bot_a",
+    });
+    const running = await finishToRunning(task.id);
+    let retryId: string | null | undefined;
+    const stop = vi.fn().mockImplementationOnce(async () => {
+      const current = await engine.getTask(OWNER, task.id);
+      if (current.state === "cancelled") {
+        const retry = await engine.retryTask(OWNER, task.id, { expectedVersion: current.version });
+        retryId = retry.task.messageId;
+      }
+      return { stopped: true };
+    });
+    engine["hooks"].stopBot = stop;
+    await engine.cancelTask(OWNER, task.id, undefined, running.version);
+    expect(retryId).toBeTruthy();
+    expect(retryId).not.toBe(task.messageId);
+    const detail = await engine.taskDetail(OWNER, task.id);
+    expect(detail.task).toMatchObject({ state: "accepted", messageId: retryId });
+    expect(detail.events.filter(e => e.evidence.stopConfirmed === true)).toHaveLength(0);
+    expect(detail.attempts).toHaveLength(2);
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it("handles mixed plan cancellation and never stops an unrelated bot turn", async () => {
+    const plan: TaskPlan = { goal: "检查", maxParallel: 2, maxRetriesPerNode: 0, replanCount: 0, subtasks:
+      ["bot_a", "bot_b"].map(id => ({ key: id, title: id, prompt: "检查要点", role: "developer", dependsOn: [], recommendedBotId: id })) };
+    const { task } = await engine.createTask(OWNER, { requestId: "stop-plan", prompt: plan.goal, autoStart: true, plan });
+    const children = (await engine.taskDetail(OWNER, task.id)).children;
+    const claimed = children.find(t => t.targetBotId === "bot_a")!;
+    const queued = children.find(t => t.targetBotId === "bot_b")!;
+    expect(queued.state).toBe("accepted");
+    await finishToRunning(claimed.id);
+    const stop = vi.fn().mockResolvedValue({ stopped: true });
+    engine["hooks"].stopBot = stop;
+    const result = await engine.cancelTask(OWNER, task.id);
+    expect(result).toMatchObject({ queueCancelled: 1, stopConfirmed: true });
+    expect(stop).toHaveBeenCalledExactlyOnceWith("bot_a", {
+      conversationId: claimed.conversationId, userId: OWNER, messageId: claimed.messageId,
+    });
+    expect(await store.pendingForBot("bot_b")).toHaveLength(0);
+    const after = (await engine.taskDetail(OWNER, task.id)).children;
+    expect(after.map(t => t.state)).toEqual(["cancelled", "cancelled"]);
+    await engine.cancelTask(OWNER, task.id);
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it("queue rollback preserves the task and does not notify clients or stop the agent", async () => {
+    const { task } = await engine.createTask(OWNER, {
+      requestId: "stop-rollback", prompt: "核对日期", autoStart: true, targetBotId: "bot_a",
+    });
+    const events = vi.spyOn(store, "emitQueueEvents");
+    vi.spyOn(store, "queueEventInTransaction").mockRejectedValueOnce(new Error("write failed"));
+    await expect(engine.cancelTask(OWNER, task.id)).rejects.toThrow("write failed");
+    expect(events).not.toHaveBeenCalled();
+    expect(await store.pendingForBot("bot_a")).toHaveLength(1);
+    expect(await engine.getTask(OWNER, task.id)).toEqual(task);
+    expect(stopCalls).toEqual([]);
+  });
+
   it("does not spend the queue budget on pinned offline agents or send their tasks elsewhere", async () => {
     await store.db.run("UPDATE bots SET online=0 WHERE id='bot_a'");
     for (let i = 0; i < 20; i++) {
@@ -690,9 +784,10 @@ describe("SuperAgent 主机引擎集成测试（真实 Hub SQLite 持久化与�
       requestId: "revoked_stop", prompt: "整理记录", autoStart: true, targetBotId: "bot_a",
     });
     const validate = vi.fn().mockRejectedValue(new HubError("session_revoked", 403));
-    await expect(engine.cancelTask(OWNER, task.id, validate, task.version)).rejects.toThrow("session_revoked");
+    const running = await finishToRunning(task.id);
+    await expect(engine.cancelTask(OWNER, task.id, validate, running.version)).rejects.toThrow("session_revoked");
     expect(stopCalls).toHaveLength(0);
-    expect(await engine.getTask(OWNER, task.id)).toEqual(task);
+    expect(await engine.getTask(OWNER, task.id)).toEqual(running);
   });
 
   it("does not cancel a newer revision while waiting for the database", async () => {

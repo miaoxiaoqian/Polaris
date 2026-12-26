@@ -49,7 +49,7 @@ npm run build --prefix client
 node --import tsx --test task-plugin/tests/board.test.mjs task-plugin/tests/mobile-actions.test.mjs task-plugin/tests/mobile-chat.test.mjs
 npx --no-install vitest run tests/superagent-cli.test.ts client/tests/polaris-tasks.test.ts
 npm run build --prefix client
-(cd client && npm run test:e2e -- e2e/task-review.spec.ts e2e/task-assignee.spec.ts --workers=1)
+(cd client && npm run test:e2e -- e2e/task-review.spec.ts e2e/task-assignee.spec.ts e2e/task-cancel.spec.ts --workers=1)
 ```
 
 1. [主机](../../task-plugin/tests/board.test.mjs)先插入跨页数据。核对首页未显示的主任务也能计入待确认。合并子任务后每个主任务只出现一次。手机投影保持精简。
@@ -65,6 +65,8 @@ npm run build --prefix client
 - [命令行测试](../../tests/superagent-cli.test.ts)使用配对的主机，拿旧版本依次请求审批、派发、暂停、恢复、取消和重试。六次都要被拒绝。用已核对的新版本审批并派发，重复请求不能产生第二条执行消息。
 - [浏览器测试](../../client/e2e/task-review.spec.ts)分别模拟点确认前和点确认后的另一端编辑。前者取消旧确认，后者显示版本变化提示和最新内容。两种情况均不增加审批记录和执行消息。
 - 取消计划前，暂停一步，同时让另一步在相同毫秒结束。只有暂停的步骤新增取消记录，并写入真实前态和新版本。另让取消前的扫描、旧回执和返工消息延迟到达，检查取消状态、执行次数和消息编号。
+- [配对浏览器取消](../../client/e2e/task-cancel.spec.ts)在 390 和 1360 像素宽度分别核对三种结果。未领取的消息只撤出队列。执行端确认和未确认的提示必须不同。模拟事务写入失败时，任务和队列都应还原。
+- 在根目录执行 `node --import tsx --test --test-name-pattern="paired cancellation" task-plugin/tests/gateway.test.mjs`。[本机网关测试](../../task-plugin/tests/gateway.test.mjs)在同一会话放入两个模拟执行，配对用户取消其中一条。只有目标的停止信号生效。放行迟到回复后，任务仍为已取消。
 - 对复核任务分别模拟缺失、改派给原执行者、旧主机留下的自审结论和上一轮的迟到报告。不得自动通过。配对客户端再用当前版本提交有效的外部报告并重放一次。应只接受首次提交，仍需本人验收。
 
 ## 定时任务

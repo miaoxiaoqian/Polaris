@@ -47,6 +47,8 @@ type Detail = { task: Task; events: TaskTransitionRecord[]; children: Task[] };
 type Action = "approve" | "dispatch" | "cancel" | "pause" | "resume" | "retry" | "accept" | "revise";
 type Reply = {
   stopConfirmed?: boolean;
+  stopRequested?: boolean;
+  queueCancelled?: number;
   task?: Task;
   reason?: string;
   message?: string;
@@ -59,6 +61,13 @@ export type InboxGoal = TaskFocus & { text: string; criteria?: string; source: s
 const riskNames = { LOW: "低风险", MEDIUM: "中风险", HIGH: "高风险", CRITICAL: "极高风险" };
 const explain = (err: unknown) => (err instanceof Error ? err.message : "请求失败，请检查主机连接");
 const updatedTask = () => t("任务已更新，请核对后重新操作。");
+function cancellationNotice(task: Task, result: Reply) {
+  if (result.stopConfirmed) return t("已取消任务，执行端已确认停止。");
+  if (result.stopRequested ?? !!task.conversationId)
+    return t("已取消任务，执行端尚未确认停止。请检查原会话。");
+  if (result.queueCancelled) return t("已取消任务，未领取的消息已从队列移除。");
+  return t("已取消任务。");
+}
 
 // Host IDs are client-local. A profile returned by a remote API must be mapped
 // to the connection that provided it, never to a similarly named host.
@@ -223,8 +232,8 @@ export function TaskDetail({
             ? "已验收"
             : action === "revise"
               ? "已保存修改意见，请核对后派发。"
-              : action === "cancel" && task.conversationId && !result.stopConfirmed
-                ? "已取消任务，执行端尚未确认停止。请检查原会话。"
+              : action === "cancel"
+                ? cancellationNotice(task, result)
                 : (result.dispatchError === "task_version_conflict" ? updatedTask() : result.dispatchError) ||
                   result.dispatch?.reason ||
                   result.reason ||

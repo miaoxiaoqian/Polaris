@@ -29,7 +29,7 @@ export type SuperAgentHooks = {
   hostId: string;
   hostName?: string | (() => string);
   announce?: (conversation: Conversation, ownerId: string) => Promise<void> | void;
-  stopBot?: (botId: string, params: { conversationId: string; userId: string }) => Promise<unknown>;
+  stopBot?: (botId: string, params: { conversationId: string; userId: string; messageId: string }) => Promise<unknown>;
   resolveBotWorkspace?: (botId: string) => Promise<string | undefined>;
   checkWorkspaceDirectory?: (path: string) => Promise<boolean>;
   isBotConnected?: (botId: string) => boolean;
@@ -1709,55 +1709,93 @@ export class SuperAgentEngine {
     if (expectedVersion !== undefined && before.version !== expectedVersion) throw new HubError("task_version_conflict",409);
     if (before.state === "completed") throw new HubError("task_already_completed", 409);
 
-    const checkCurrent = async () => {
+    // Withdraw inputs in the same transaction that closes the task. Once an
+    // input has been claimed, only its exact message may be stopped.
+    const queueEvents: HubEvent[] = [];
+    const stops: Array<{ taskId: string; botId: string; conversationId: string; messageId: string }> = [];
+    const task = await this.tx(ownerId, async () => {
       if (Number((await this.getRowInTx(taskId)).version) !== before.version)
         throw new HubError("task_version_conflict", 409);
-    };
-    let stopConfirmed = false;
-    let stopError: string | null = null;
-    if (before.targetBotId && before.conversationId && ["accepted", "running", "waiting_input"].includes(before.state)) {
-      if (this.hooks.stopBot) {
-        // A stop is external. Authorize it before calling the agent, then
-        // recheck the revision when persisting the outcome after the wait.
-        await this.tx(ownerId, checkCurrent, validate);
-        try {
-          const res = await this.hooks.stopBot(before.targetBotId, { conversationId: before.conversationId, userId: ownerId });
-          const stopped = res && typeof res === "object" && "stopped" in (res as Record<string, unknown>) ? (res as { stopped: unknown }).stopped === true : false;
-          stopConfirmed = stopped;
-        } catch (err) { stopError = err instanceof Error ? err.message : "stop_failed"; }
-      } else stopError = "stop_channel_unavailable";
-    }
-
-    const task = await this.tx(ownerId, async () => {
-      await checkCurrent();
       const now = Date.now();
-      const cancelAttempts = (id: string) => this.db.run(
-        "UPDATE sa_execution_attempts SET status='cancelled', finished_at=? WHERE task_id=? AND status IN ('prepared','accepted','running')",
-        [now, id],
-      );
-      await cancelAttempts(taskId);
+      const cancelAttempts = async (id: string) => {
+        const attempts = await this.db.all<{ bot_id: string; conversation_id: string | null; message_id: string | null }>(
+          `UPDATE sa_execution_attempts SET status='cancelled', finished_at=?
+           WHERE task_id=? AND status IN ('prepared','accepted','running')
+           RETURNING bot_id,conversation_id,message_id`, [now, id],
+        );
+        const previous = stops.length;
+        let queueCancelled = 0;
+        for (const { bot_id: botId, conversation_id: conversationId, message_id: messageId } of attempts) {
+          if (!conversationId || !messageId) continue;
+          const removed = await this.store.db.run(
+            "UPDATE deliveries SET status='cancelled' WHERE message_id=? AND bot_id=? AND status='pending' AND dispatched=0",
+            [messageId, botId],
+          );
+          if (removed.changes) {
+            queueEvents.push(await this.store.queueEventInTransaction(conversationId, botId));
+            queueCancelled++;
+          } else {
+            stops.push({ taskId: id, botId, conversationId, messageId });
+          }
+        }
+        return { queueCancelled, stopRequested: stops.length > previous, stopConfirmed: false };
+      };
+      const own = await cancelAttempts(taskId);
       const updated = await this.advanceToInTx(taskId, "cancelled", {
-        reason: stopConfirmed ? "用户取消任务，且主机已确认中止当前执行回合" : "用户取消任务（执行端停止指令未确认或尚未开始执行，不会自动重启）",
+        reason: own.queueCancelled ? "用户取消任务，已从投递队列移除未领取的消息" : "用户取消任务，已停止调度",
         actor: { kind: "user", id: ownerId },
-        evidence: { stopRequested: Boolean(before.targetBotId && before.conversationId), stopConfirmed, stopError },
+        evidence: own,
       }, { error: null, next_attempt_at: null });
       const children = await this.db.all<{ id: string }>(
         "SELECT id FROM sa_tasks WHERE owner_id=? AND parent_id=? AND state NOT IN ('completed','failed','cancelled')",
         [ownerId, taskId],
       );
       for (const child of children) {
-        await cancelAttempts(child.id);
+        const childStop = await cancelAttempts(child.id);
         await this.advanceToInTx(child.id, "cancelled", {
-          reason: "父任务取消，已取消子任务调度，执行端停止状态未确认",
+          reason: childStop.queueCancelled ? "父任务取消，已从投递队列移除未领取的子任务消息" : "父任务取消，已停止子任务调度",
           actor: { kind: "system", id: "superagent-engine" },
-          evidence: { parentId: taskId, stopConfirmed: false },
+          evidence: { parentId: taskId, ...childStop },
         }, { next_attempt_at: null });
         await this.db.run("UPDATE sa_subtasks SET status='cancelled', updated_at=? WHERE task_id=? AND child_task_id=?", [now, taskId, child.id]);
       }
-      await this.resources.auditRaw(ownerId, "task.cancelled", ownerId, taskId, { stopConfirmed, stopError });
+      await this.resources.auditRaw(ownerId, "task.cancelled", ownerId, taskId, {
+        queueCancelled: queueEvents.length, stopRequests: stops.length,
+      });
       return updated;
     }, validate);
-    return { task, stopConfirmed, ...(stopError ? { stopError } : {}) };
+    if (queueEvents.length) this.store.emitQueueEvents(queueEvents);
+
+    // No network I/O inside the writer lock. A late reply can record evidence
+    // for the cancelled input, but cannot affect a later retry.
+    const results = await Promise.all(stops.map(async target => {
+      const { botId, conversationId, messageId } = target;
+      if (!this.hooks.stopBot) return "stop_channel_unavailable";
+      try {
+        const result = await this.hooks.stopBot(botId, { conversationId, messageId, userId: ownerId });
+        return result && typeof result === "object" && "stopped" in result && result.stopped === true
+          ? null : "stop_unconfirmed";
+      } catch { return "stop_failed"; }
+    }));
+    if (stops.length) {
+      await this.db.transaction(async () => {
+        for (const [i, target] of stops.entries()) {
+          const confirmed = results[i] === null;
+          await this.db.run(
+            `INSERT INTO sa_task_events(task_id,from_state,to_state,reason,actor_type,actor_id,evidence_json,created_at)
+             SELECT id,'cancelled','cancelled',?,'system','superagent-engine',?,? FROM sa_tasks
+             WHERE id=? AND owner_id=? AND state='cancelled' AND message_id=?`,
+            [confirmed ? "执行端已确认停止本次执行" : "执行端尚未确认停止，请核对原会话",
+              JSON.stringify({ stopConfirmed: confirmed, messageId: target.messageId }), Date.now(), target.taskId, ownerId, target.messageId],
+          );
+        }
+      });
+    }
+    const stopError = results.find(Boolean);
+    return {
+      task, queueCancelled: queueEvents.length, stopRequested: !!stops.length,
+      stopConfirmed: !!stops.length && !stopError, ...(stopError ? { stopError } : {}),
+    };
   }
 
   // A completion receipt and a user's sign-off are two distinct events.

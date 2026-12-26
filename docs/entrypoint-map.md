@@ -1014,6 +1014,12 @@ one transaction. For independent reviews check the actual recipient, parent
 and review round. See `src/hub/superagent/routes.ts` for optional version
 checks on direct task edits and incoming reports.
 
+Remove unclaimed deliveries inside that transaction and emit queue events
+after commit. For claimed inputs, use the message-specific stop path in
+`src/gateway/service.ts`. Never retry with a conversation-wide stop. Exercise
+the paired API in `task-plugin/tests/gateway.test.mjs` and the queue, confirmed
+and unconfirmed results in `client/e2e/task-cancel.spec.ts`.
+
 Task categories are optional personal metadata on the same task ID.
 `board.ts` migrates the field and `list.ts` applies category and status
 filters before pagination. Cover both empty and omitted values with

@@ -9,6 +9,7 @@
 | 个人备注中的检查项 | [解析与定位](../../src/task-checklist.ts) · [编辑与勾选](../../client/src/TaskChecklist.tsx) · [按修订号保存](../../src/hub/task-panel/board.ts) | 列表按页给出完成数。桌面、手机和 CLI 按同一版备注的序号勾选，不改主任务状态 |
 | 审批、恢复与重试 | [操作面板](../../client/src/PolarisTasks.tsx) · [CLI](../../src/host-cli/superagent.ts) · [执行引擎](../../src/hub/superagent/engine.ts) | 比较用户看到的任务版本。后续派发复用刚保存的版本，再验证当前会话 |
 | 取消、回执和复核 | [任务接口](../../src/hub/superagent/routes.ts) · [执行引擎](../../src/hub/superagent/engine.ts) | 取消前校验会话，在同一事务内更新未结束子任务、执行记录和状态日志。回执核对消息与任务版本。独立复核另核对执行者和当前轮次 |
+| 停止指定消息 | [执行引擎](../../src/hub/superagent/engine.ts) · [网关](../../src/gateway/service.ts) | 取消事务内撤出未领取的消息，提交后通知队列。已领取的消息按 Agent、会话和消息编号请求停止。仅向仍匹配该消息的已取消任务写入停止回信 |
 | 手机选择助手 | [识别点名](../../src/hub/task-panel/mobile-assistants.ts) · [名单有效期](../../src/hub/task-panel/mobile-actions.ts) · [投递检查](../../src/hub/task-panel/mobile-chat.ts) | 名单按当前对话授权生成。按编号联系前核对同一份有序名单，再走已有风险检查。待办编号和助手编号分别解析 |
 | 飞书收件检查 | [收件设置](../../client/src/TaskChannels.tsx) · [只读结果](../../src/client-protocol/feishu-check.ts) · [终端入口](../../task-plugin/setup.mjs) | 从当前主机检查鉴权、收件和会话类型。只在用户操作时发起，不派发任务或发送测试消息 |
 | 配色或明暗模式不一致 | [外观选项](../../client/src/palettes.ts) · [主题色](../../client/src/porcelain-details.css) · [设置](../../client/src/PreferencesPanel.tsx) | 读取已有选择，为初次使用提供北极星蓝。主题预览与工作区使用同一组颜色 |

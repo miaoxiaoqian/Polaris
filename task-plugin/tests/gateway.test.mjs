@@ -22,7 +22,7 @@ async function until(read, matches) {
   assert.fail("Unexpected final state: " + JSON.stringify(value)?.slice(0, 300));
 }
 
-async function pairedGateway(t) {
+async function pairedGateway(t, onTurn) {
   const { hub, request, session, stateDir, close } = await host();
   const botId = "agent_wire",
     secret = randomBytes(32).toString("base64url");
@@ -45,16 +45,18 @@ async function pairedGateway(t) {
     ]),
   );
   const received = [];
+  const runtime = createCoreServiceRuntime();
   gateway = await attachGateway({
     stateDir: botDir,
     botId,
     secret,
     engine: "custom-acp",
     url: hub.instanceUrl.replace("http", "ws") + "/instance",
-    runtime: createCoreServiceRuntime(),
+    runtime,
     bridge: {
       async handleAuthorizedMessage(turn) {
         received.push(turn.text);
+        if (onTurn) return onTurn(turn, runtime);
         return { text: "第" + received.length + "次模拟回复" };
       },
     },
@@ -67,6 +69,54 @@ async function pairedGateway(t) {
   await until(board, (data) => data.bots.some((b) => b.id === botId && b.online));
   return { hub, botId, botDir, board, session, received };
 }
+
+test("paired cancellation stops only the matching message through the Gateway", { timeout: 30000 }, async t => {
+  const active = new AbortController(), other = new AbortController();
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  const { hub, botId, botDir, session, received } = await pairedGateway(t, async (turn, runtime) => {
+    const key = turn.conversationKey;
+    // Hold this transport turn while another run occupies the conversation.
+    runtime.activeRuns.set(key, { abortController: other, sourceMessageId: "other-input" });
+    runtime.concurrentRuns.set(key, new Set([{ abortController: active, sourceMessageId: turn.taskInputMessageId }]));
+    started.resolve(turn.taskInputMessageId);
+    try {
+      await release.promise;
+      return { text: "模拟执行已结束" };
+    } finally {
+      runtime.activeRuns.delete(key);
+      runtime.concurrentRuns.delete(key);
+    }
+  });
+  try {
+    await mkdir(join(botDir, "workspace"));
+    const engine = hub.superAgentEngine;
+    const { task } = await engine.createTask("owner", {
+      requestId: "stop-exact", prompt: "整理清单", targetBotId: botId, autoStart: true,
+    });
+    assert.ok(task.messageId);
+    assert.equal(await started.promise, task.messageId);
+    await engine.reconcile("owner");
+    const current = await engine.getTask("owner", task.id);
+    const res = await fetch(hub.url + "/api/superagent/tasks/" + task.id + "/cancel", {
+      method: "POST",
+      headers: { authorization: "Bearer " + session.token, "content-type": "application/json" },
+      body: JSON.stringify({ expectedVersion: current.version }),
+    });
+    assert.equal(res.status, 200);
+    const result = await res.json();
+    assert.equal(result.task.state, "cancelled");
+    assert.equal(result.stopConfirmed, true);
+    assert.equal(active.signal.aborted, true);
+    assert.equal(other.signal.aborted, false);
+    assert.equal(received.length, 1);
+    release.resolve();
+    await until(() => hub.store.pendingForBot(botId), list => !list.length);
+    await engine.reconcile("owner");
+    assert.equal((await engine.getTask("owner", task.id)).state, "cancelled");
+  } finally {
+    release.resolve();
+  }
+});
 
 test(
   "paired task approval, delivery, revision and acceptance use one real Gateway conversation",
