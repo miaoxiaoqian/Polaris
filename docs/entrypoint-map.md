@@ -966,6 +966,12 @@ instant. The CLI exposes `superagent inbox --state overdue`. A personal
 check or reopen that changes the row returns `checkChange` with the saved
 revision. The UI uses that revision for undo. See `task-drafts.test.ts`,
 `task-edit-conflict.test.tsx` and the paired scenarios under `task-plugin/tests/`.
+Hosts that advertise `reviewFilter` support `filter=review` on the same
+root tasks before paging. The CLI uses `superagent inbox --state review`.
+The private chat command `待确认` uses the mobile projection. The owner
+panel pairs `bot_id` with the local host directory to distinguish identical
+names. The CLI keeps using full IDs. Exercise `client/e2e/task-review.spec.ts`
+and `client/e2e/task-assignee.spec.ts` for these paths.
 SuperAgent delegates through
 `client/src/SuperAgentWorkspace.tsx` and follows the same host record.
 The host owns the inbox, personal fields and read model under

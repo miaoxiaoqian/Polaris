@@ -21,6 +21,8 @@ type ListEntry = {
   revision?: number;
   state: string;
   task_state: string | null;
+  needs_acceptance?: number;
+  child_attention?: number;
 };
 const status: Record<string, string> = {
   queued: "待办",
@@ -29,9 +31,18 @@ const status: Record<string, string> = {
   failed: "未完成",
   done: "已完成",
 };
+function reviewReason(item: ListEntry) {
+  if (item.needs_acceptance) return "待验收";
+  if (item.child_attention) return "子任务待处理";
+  if (item.task_state === "awaiting_approval") return "待审批";
+  if (item.task_state === "waiting_input") return "等待补充";
+  if (item.task_state === "needs_attention") return "待核实";
+  return "核对回执";
+}
 const labels = (item: ListEntry) =>
   [
     item.task_state === "cancelled" ? "已取消" : status[item.state],
+    item.state === "review" && reviewReason(item),
     item.category && "「" + item.category + "」",
     item.deadline && displayDeadline(item.deadline, Date.now()),
   ]
@@ -45,7 +56,20 @@ const multipleNumbers =
 // Quoting preserves a literal category called “未分类”, just like the picker.
 const categoryName = (name: string) => (name === "未分类" ? "" : (/^「(.+)」$/u.exec(name)?.[1] ?? name));
 const taskHelp =
-  "发「待办」查清单，「今天」查今天到期的任务，「逾期」查已过期的未完成任务。\n发「记一下 明天下午三点前交周报」或「任务：【工作】明天 15:00 交周报」添加。\n查清单后可发「完成 1」「改期 1 明天」「分类 1 工作」。";
+  "发「待办」查清单，「今天」查今天到期的任务，「逾期」查已过期的未完成任务，「待确认」查等你处理的任务。\n发「记一下 明天下午三点前交周报」或「任务：【工作】明天 15:00 交周报」添加。\n查清单后可发「完成 1」「改期 1 明天」「分类 1 工作」。";
+const reviewHelp = "请在 Polaris 的「任务 → 待确认」核对详情并操作。";
+const listLifetime = 10 * 60_000;
+const decision = /^(?:批准|同意|通过|确认|审批(?:并派发|通过)?|派发|验收(?:通过)?|要求修改|重试|拒绝|取消(?:任务)?)/u;
+const decisionTarget = /^(?:第|#)?\s*[0-9一二三四五六七八九十]+(?:\s*[个条项])?(?:\s*(?:任务|待办))?\s*(?:[吧吗]?$|[，,、和与及至到/~–—-])/u;
+function isDecision(command: string, reviewing: boolean) {
+  const text = command.normalize("NFKC").replace(/^(?:请你?|麻烦你?)?(?:帮我)?[,\s]*/u, "");
+  const reverse = /^(?:把)?(?:第|#)?\s*[0-9一二三四五六七八九十]+(?:\s*[个条项])?(?:\s*(?:任务|待办))?[,\s]*/u.exec(text);
+  if (reverse) return decision.test(text.slice(reverse[0].length));
+  const verb = decision.exec(reviewing ? text.replace(/^(?:全部|都)\s*/u, "") : text);
+  if (!verb) return false;
+  const target = verb.input.slice(verb[0].length).replace(/^[,:\s]+/u, "");
+  return (reviewing && /^(?:全部|所有|都)?(?:任务|待办)?[吧吗]?$/u.test(target)) || decisionTarget.test(target);
+}
 const chatHelp = "直接说话，或发「有哪些助手」「找 项目助理 讨论周报」「新对话」。";
 
 // Keep numbers local to a single verified conversation. Never resolve a
@@ -122,11 +146,15 @@ export class MobileActions {
     const headings: Record<string, string> = {
       today: "今天到期",
       overdue: "已逾期",
+      review: "待确认",
       active: "进行中",
       closed: "已结束",
     };
     const heading = headings[filter] ?? "待办";
-    if (!items.length) return filter === "overdue" ? "没有逾期任务。" : "没有符合条件的任务。";
+    if (!items.length) {
+      if (filter === "review") return "没有待确认的任务。";
+      return filter === "overdue" ? "没有逾期任务。" : "没有符合条件的任务。";
+    }
     const lines = items.map(
       (item, i) => i + 1 + ". " + concise(item.text.replace(/\s+/g, " "), 64) + "\n   " + labels(item),
     );
@@ -138,12 +166,13 @@ export class MobileActions {
       filter === "todo" && "完成 1",
       filter === "overdue" && "改期 1 明天",
     ].filter(Boolean);
-    return heading + suffix + "\n" + lines.join("\n") + "\n可发「" + hints.join("」「") + "」。";
+    const help = filter === "review" ? "\n" + reviewHelp : "";
+    return heading + suffix + "\n" + lines.join("\n") + "\n可发「" + hints.join("」「") + "」。" + help;
   }
 
   private fresh(sentAt: number) {
     const list = this.list;
-    return this.acceptNumberTime(sentAt) && list && Date.now() - list.at <= 10 * 60_000 ? list : undefined;
+    return this.acceptNumberTime(sentAt) && list && Date.now() - list.at <= listLifetime ? list : undefined;
   }
 
   private async change(ctx: ActionContext, action: string, index: number, arg: string) {
@@ -210,11 +239,11 @@ export class MobileActions {
       .replace(/[。！？!?]+$/u, "")
       .trim()
       .replace(
-        /^(?:请(?:你)?|麻烦(?:你)?)?(?:帮我)?[，,\s]*(?=把|完成|改期|分类|查|看看|看一下|列出|今天|逾期|进度|待办)/u,
+        /^(?:请(?:你)?|麻烦(?:你)?)?(?:帮我)?[，,\s]*(?=把|完成|改期|分类|查|看看|看一下|列出|今天|逾期|进度|待办|待确认)/u,
         "",
       )
       .replace(/^我(?=今天)/u, "")
-      .replace(/^看一下(?=待办|任务|今天|逾期|我的)/u, "查看")
+      .replace(/^看一下(?=待办|任务|今天|逾期|待确认|我的)/u, "查看")
       // Normalize the task number only. A full-width digit in a category
       // is user data, while a malformed number must never reach an Agent.
       .replace(
@@ -272,11 +301,19 @@ export class MobileActions {
       return this.show(ctx, "overdue");
     if (/^(进行中|任务进度|进度|执行中)$/u.test(command)) return this.show(ctx, "active");
     if (/^(已完成|已结束|已完成的任务)$/u.test(command)) return this.show(ctx, "closed");
-    const byCategory = /^(?:查看分类|查分类|分类待办|待办)\s+(.+)$/u.exec(command);
+    if (
+      /^(?:查(?:看|一下)?|列出|看看)?(?:我的|我?有哪些)?待确认(?:的)?(?:待办|任务)?(?:有哪些)?$/u.test(command) ||
+      /^(?:我?有)?哪些(?:待办|任务)(?:需要|等)我确认$/u.test(command)
+    ) return this.show(ctx, "review");
+    // A list number is only a temporary reference. Never let a numbered
+    // decision fall through to task capture or an assistant conversation.
+    const reviewing = this.list?.filter === "review" && Date.now() - this.list.at <= listLifetime;
+    if (isDecision(command, reviewing)) return reviewHelp;
+    const byCategory = /^(查看分类|查分类|分类待办|待办|待确认)\s+(.+)$/u.exec(command);
     if (byCategory) {
-      const category = categoryName(byCategory[1]).trim();
+      const category = categoryName(byCategory[2]).trim();
       if (category.length > 32) return "请提供不超过 32 个字符的分类。";
-      return this.show(ctx, "todo", category);
+      return this.show(ctx, byCategory[1] === "待确认" ? "review" : "todo", category);
     }
     const change =
       /^(进度|查看|完成|改期|分类)\s*第?\s*([1-8一二三四五六七八])(?![0-9一二三四五六七八九十])(?:个|条|项)?\s*[，,]?\s*(.*)$/u.exec(

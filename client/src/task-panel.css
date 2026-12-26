@@ -190,7 +190,14 @@
 .tb-task .tt-tabs button:hover { color:var(--text); }
 .tb-task .tt-tabs button[aria-pressed=true] { color:var(--accent); border-color:currentColor; font-weight:600; }
 .tb-task .tt-tabs small { font-size:12px; font-variant-numeric:tabular-nums; color:var(--muted); }
-/* Only put search beside the tabs when all six counts and both pickers fit. */
+/* A seventh filter only appears when a task is waiting for its owner. */
+.tb-task .tt-review small {
+  color:light-dark(#815005,#ffd089); background:color-mix(in srgb,currentColor 10%,transparent);
+  padding-inline:5px; border-radius:5px;
+}
+.tb-task .tt-tabs[data-review=true] { gap:12px; }
+.tb-task .tt-tabs[data-review=true] button { min-width:32px; }
+/* Only put search beside the tabs when the counters and both pickers fit. */
 @container inbox (min-width: 864px) {
   .tb-task .tt-filters {
     display:flex; flex-direction:row-reverse; reading-flow:flex-visual; align-items:end; justify-content:space-between;
@@ -200,6 +207,7 @@
   .tb-task .tt-tools label:not(:focus-within):has(input:placeholder-shown) kbd { display:inline; }
   .tb-task .tt-tabs { border:0; min-height:46px; gap:15px; }
   .tb-task .tt-tabs button { padding:8px 0 16px; gap:4px; }
+  .tb-task .tt-tabs[data-review=true] { gap:8px; }
 }
 .tb-task .tt-rows { overflow:auto; overscroll-behavior:contain; padding:6px 8px 0; margin-inline:-8px; min-height:0; }
 .tb-task .tt-compose { flex:none; }
@@ -401,6 +409,7 @@
 .tb-task .tt-delegate header h4 { margin:0; }
 .tb-task .tt-delegate header .tt-link { color:var(--accent); margin:0 -6px 0 0; }
 .tb-task .tt-assigned { color:var(--muted); font-size:13px; flex-wrap:wrap; }
+.tb-task .tt-assigned span { overflow-wrap:anywhere; }
 .tb-task .tt-pick select { flex:1; }
 .tb-task .tt-detail .tt-result { background:color-mix(in srgb,var(--muted) 6%,transparent); border-radius:10px; padding:10px 14px; margin-top:16px; }
 .tb-task .tt-detail pre { font:inherit; white-space:pre-wrap; overflow:auto; max-height:24rem; overflow-wrap:anywhere; }
@@ -477,6 +486,15 @@
   .tb-task .tt-tabs { gap:0; }
   .tb-task .tt-tabs button { flex:1; }
   .tb-task .tt-tabs small { display:none; }
+}
+@container inbox (max-width: 590px) {
+  .tb-task .tt-tabs[data-review=true] { gap:0; justify-content:space-between; }
+  .tb-task .tt-tabs[data-review=true] button { flex:1 0 auto; }
+  .tb-task .tt-tabs[data-review=true] small { display:none; }
+  .tb-task .tt-tabs[data-review=true] .tt-review small { display:inline; }
+}
+@container inbox (max-width: 340px) {
+  .tb-task .tt-tabs[data-review=true] .tt-review small { display:none; }
 }
 @container inbox (max-width: 402px) {
   .tb-task .tt-tools { gap:6px; margin:14px 0 10px; }

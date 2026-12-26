@@ -16,6 +16,18 @@ export function botLabels(bots: readonly NamedBot[]): ReadonlyMap<string, string
     return [bot.id, duplicate ? `${name} · ${collision ? bot.id : suffix}` : name];
   }));
 }
+/** Keep the name on an existing task even if the bot has since been renamed.
+ * The label is local to this host and must never replace the routing ID. */
+export function taskBotLabel(bots: readonly NamedBot[]) {
+  const labels = botLabels(bots);
+  const names = new Map(bots.map(b => [b.id, b.name]));
+  const current = new Set(names.values());
+  return (id?: string | null, recorded?: string | null) => {
+    if (!id) return recorded || "";
+    if (!recorded || names.get(id) === recorded) return labels.get(id) ?? "";
+    return current.has(recorded) ? `${recorded} · ${id}` : recorded;
+  };
+}
 /** Opaque managed IDs are references, ordinary words such as a legacy 'alpha'
  * instance name are not. Never rewrite an ID embedded in a path or identifier. */
 export function referenceParts(text: string, labels: ReadonlyMap<string, string>): { text: string; botId?: string; label?: string }[] {

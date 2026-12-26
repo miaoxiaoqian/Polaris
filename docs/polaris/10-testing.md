@@ -39,6 +39,20 @@ npm run build --prefix client
 - [配对浏览器](../../client/e2e/task-checklist.spec.ts)在 390 和 1360 像素宽度验证选区、撤销转换、输入法、长度限制、65 项滚动位置、延迟回执、长备注搜索及旧主机。检查 409 后重新读取，不能把操作套到新插入的行。
 - [定时回复](../../client/e2e/schedules.spec.ts)使用临时主机和模拟 Agent，分别返回普通文字和带方框的采购清单。手机先保存、逐项勾选、改名，再查看原消息。每种情形只执行一次、保存一条待办。该结果只覆盖模拟回复和浏览器，不代表真实模型必然按示例排版。
 
+### 待确认与同名 Agent
+
+```bash
+node --import tsx --test task-plugin/tests/board.test.mjs task-plugin/tests/mobile-actions.test.mjs task-plugin/tests/mobile-chat.test.mjs
+npx --no-install vitest run tests/superagent-cli.test.ts client/tests/polaris-tasks.test.ts
+npm run build --prefix client
+(cd client && npm run test:e2e -- e2e/task-review.spec.ts e2e/task-assignee.spec.ts --workers=1)
+```
+
+1. [主机](../../task-plugin/tests/board.test.mjs)先插入跨页数据。核对首页未显示的主任务也能计入待确认。合并子任务后每个主任务只出现一次。手机投影保持精简。
+2. [任务页](../../client/e2e/task-review.spec.ts)分别验证本地筛选与主机分页。组合分类、来源和备注搜索。验收后清除筛选，确认详情没有重新盖住手机清单。另一端更新版本后，原先的审批确认按钮必须失效。
+3. [指派](../../client/e2e/task-assignee.spec.ts)在临时主机插入同名、同尾号和独名的模拟 Agent。在配对手机上核对对话对象，在桌面上核对中枢预览。切换所选 Agent 的在线状态，再检查审批前后各执行者的待收消息数量。
+4. [消息入口](../../task-plugin/tests/mobile-actions.test.mjs)使用合成文字，覆盖翻页、编号、口语和全角数字。检查待确认查询不含备注或交付正文。编号审批和验收不写入、不转给 Agent。普通提问仍能按原授权对话。
+
 ## 定时任务
 
 在仓库根目录完成构建。先运行只读预览。随后在临时主机和浏览器测试夹具上验证。Playwright 需可用的 Chromium。

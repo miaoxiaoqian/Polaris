@@ -48,6 +48,80 @@ async function setup(t) {
   return { hub, session, act, create, read, run, asks, watched };
 }
 
+test("review lists show the reason without leaking note text or accepting numbered decisions in chat", async (t) => {
+  const { hub, run, create, act, asks, watched } = await setup(t);
+  const engine = hub.superAgentEngine;
+  await create("普通待办");
+  const seed = async (prompt, state, category = "工作", decompose = false) => {
+    const { task } = await engine.createTask("owner", {
+      requestId: randomUUID(), prompt, autoStart: false, decompose, acceptanceCriteria: "仅用于验收",
+    });
+    await hub.store.db.run("UPDATE sa_tasks SET state=?,result='内部交付正文' WHERE id=?", [state, task.id]);
+    await act({ op: "update", id: task.id, revision: "0", category, deadline: "", notes: "- [ ] 私人备忘" });
+    return task.id;
+  };
+  await seed("准备提案", "waiting_input");
+  await seed("整理月报", "completed");
+  await seed("核对文档", "needs_attention");
+  await seed("提交申请", "awaiting_approval");
+  const parent = await seed("准备会议", "running", "工作", true);
+  await hub.store.db.run("UPDATE sa_tasks SET state='waiting_input' WHERE parent_id=?", [parent]);
+  await seed("训练计划", "waiting_input", "生活");
+  await seed("正在执行", "running");
+  for (const [i, query] of ["待确认", "我有哪些待确认的任务？", "帮我看一下待确认任务", "哪些任务需要我确认？"].entries()) {
+    const reply = await run(query, { source: i % 2 ? "weixin" : "feishu", infer: true });
+    assert.match(reply, /^待确认/u);
+    for (const name of ["等待补充", "待验收", "待核实", "待审批", "子任务待处理", "训练计划", "Polaris"])
+      assert.ok(reply.includes(name), query + " missing " + name);
+    assert.doesNotMatch(reply, /内部交付正文|私人备忘|仅用于验收|普通待办|正在执行|完成 1/);
+    assert.equal(reply.match(/^\d+\./gm).length, 6);
+  }
+  assert.match(await run("待确认 生活", { authorized: [] }), /1\. 训练计划.*等待补充/su);
+  assert.match(await run("进度 1"), /训练计划.*等待补充/su);
+  for (const command of ["完成 1", "批准 1", "通过第一个", "验收通过 １", "审批并派发 1", "同意", "验收 1", "重试 1",
+    "派发 1", "请帮我批准第 1 条", "验收 1、2", "取消任务 1", "审批通过 1", "同意第一个任务",
+    "同意 #1", "通过第1条吧", "第一个验收通过", "把第 1 项任务取消", "全部通过", "帮我都批准",
+    "确认 1 和 2", "验收1/2", "拒绝第1个，信息不足", "同意第 1 个，继续吧"])
+    assert.match(await run(command, { infer: true }), /Polaris/u, command);
+  assert.match(await run("待确认 「工作」"), /准备会议/u);
+  assert.doesNotMatch(await run("待确认 工作"), /训练计划/u);
+  assert.match(await run("待确认 未分类"), /没有待确认的任务/u);
+  assert.match(await run("待确认 " + "长".repeat(33)), /32/);
+  assert.equal(asks.length, 0);
+  assert.equal(watched.length, 0);
+  assert.equal((await hub.store.db.get("SELECT COUNT(*) n FROM sa_execution_attempts")).n, 0);
+  assert.equal((await hub.store.db.get("SELECT COUNT(*) n FROM sa_tasks WHERE user_accepted_at IS NOT NULL")).n, 0);
+  assert.equal((await hub.store.db.get("SELECT COUNT(*) n FROM task_plugin_items")).n, 1);
+  await run("记一下 待确认材料");
+  assert.equal(watched.length, 1);
+  assert.equal(await run("解释待确认和已确认的区别"), "模拟答复");
+  assert.equal(await run("确认 1 月的安排了吗？"), "模拟答复");
+  assert.equal(await run("通过 1 个例子解释收支的区别"), "模拟答复");
+  assert.equal(asks.length, 3);
+});
+
+test("review pages invalidate old numbers after a decision on another device", async (t) => {
+  const { hub, run, create, asks } = await setup(t);
+  const ids = [];
+  for (let i = 1; i <= 10; i++) {
+    const { task } = await hub.superAgentEngine.createTask("owner", {
+      requestId: randomUUID(), prompt: "核对资料 " + i, autoStart: false,
+    });
+    ids.push(task.id);
+    await hub.store.db.run("UPDATE sa_tasks SET state='waiting_input', updated_at=? WHERE id=?", [i, task.id]);
+  }
+  await create("个人待办");
+  const first = await run("待确认");
+  assert.match(first, /待确认（前 8 条）.*核对资料 10.*核对资料 3.*下一页/su);
+  const second = await run("下一页");
+  assert.match(second, /待确认（第 2 页）.*核对资料 2.*核对资料 1.*上一页/su);
+  await hub.store.db.run("UPDATE sa_tasks SET state='running' WHERE id=?", [ids[9]]);
+  const refreshed = await run("上一页");
+  assert.match(refreshed, /已刷新第一页.*待确认.*核对资料 9/su);
+  assert.doesNotMatch(refreshed, /个人待办|核对资料 10/u);
+  assert.equal(asks.length, 0);
+});
+
 test("overdue messages filter by the sending day and instant before numbering, without reaching an agent", async (t) => {
   const { create, run, asks } = await setup(t);
   const sentAt = new Date(2028, 1, 29, 10, 0).getTime();

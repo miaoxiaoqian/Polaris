@@ -47,6 +47,8 @@ Write one grocery item per line in the notes, select **Make checklist** and save
 
 **清除截止时间** removes the deadline immediately. With session storage available, choose **继续编辑草稿** below the list to resume a new task after refreshing the same tab. Save before closing the window.
 
+When a task needs your input, open **待确认** to review approvals, requests for information and completed work. Agents with the same name on a host have distinct ID labels. [Review a task](docs/polaris/11-user-guide.md#集中处理待确认的任务).
+
 Choose **逾期** to see open tasks past their deadline. If you set only a date, the task becomes overdue when the next day begins in your time zone. If you complete or reopen a personal task by mistake, choose **撤销** within 10 seconds.
 
 Right-click or long-press a completed text message and choose **加入待办** to add it to your list. A deadline never starts an agent.

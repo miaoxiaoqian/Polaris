@@ -5,6 +5,7 @@ import { messageDeadline, localDay, deadlineParts, dueAt, displayDeadline } from
 import { pollVisible } from "./visible-poll.js";
 import { keywordSearch } from "./keyword-search.js";
 import { resolveAgentEmblem } from "./agent-emblems.js";
+import { taskBotLabel } from "./bot-references.js";
 import {
   memo,
   useMemo,
@@ -63,6 +64,7 @@ export type TaskData = {
   unified?: boolean;
   dateOnly?: boolean;
   overdueFilter?: boolean;
+  reviewFilter?: boolean;
   categories?: string[];
   createdId?: string;
   focusOnly?: string;
@@ -148,6 +150,7 @@ const tabs = {
   all: "全部",
   today: "今天",
   overdue: "逾期",
+  review: "待确认",
   todo: "待处理",
   active: "进行中",
   closed: "已结束",
@@ -181,12 +184,14 @@ function useAssignee(taskId: string, bots?: TaskData["bots"]) {
 
 function Assignee({
   bots,
+  botLabel,
   id,
   choose,
   disabled,
   send,
 }: {
   bots: TaskData["bots"];
+  botLabel: ReturnType<typeof taskBotLabel>;
   id: string;
   choose: (id: string) => void;
   disabled: boolean;
@@ -198,17 +203,18 @@ function Assignee({
     <div className="tt-pick">
       <select
         value={agent?.id ?? ""}
-        aria-label="执行智能体"
+        title={agent && botLabel(agent.id)}
+        aria-label={t("执行智能体")}
         disabled={disabled}
         onChange={(event) => choose(event.target.value)}
       >
         <option value="" disabled>
-          {!available ? "暂无在线 Agent" : id && !agent ? "请重新选择执行者" : "选择执行者"}
+          {!available ? t("暂无在线 Agent") : id && !agent ? t("请重新选择执行者") : t("选择执行者")}
         </option>
         {bots.map((bot) => (
           <option disabled={!bot.online} key={bot.id} value={bot.id}>
-            {bot.name}
-            {bot.online ? "" : " · 离线"}
+            {botLabel(bot.id)}
+            {bot.online ? "" : " · " + t("离线")}
           </option>
         ))}
       </select>
@@ -218,7 +224,7 @@ function Assignee({
         onClick={() => agent?.online && send(agent.id)}
       >
         <Send size={14} />
-        确认派发
+        {t("确认派发")}
       </button>
     </div>
   );
@@ -413,7 +419,9 @@ function Board({
     setSearch(value);
   };
   const [requestedFilter, setFilter] = useState("all");
-  const filter = requestedFilter === "overdue" && !data?.overdueFilter ? "all" : requestedFilter;
+  const unsupported = (requestedFilter === "overdue" && !data?.overdueFilter) ||
+    (requestedFilter === "review" && !data?.reviewFilter);
+  const filter = unsupported ? "all" : requestedFilter;
   const [source, setSource] = useState("all");
   const [category, setCategory] = useState<string>();
   // Missing means all categories. An empty string is a real filter.
@@ -430,6 +438,7 @@ function Board({
   };
   const [selected, select] = useState(focus?.taskId ?? "");
   const assignee = useAssignee(selected, data?.bots);
+  const botLabel = useMemo(() => taskBotLabel(data?.bots ?? []), [data?.bots]);
   const [scheduling, schedule] = useState<Item>();
   const [settings, setSettings] = useState(false);
   const [talk, setTalk] = useState(false);
@@ -974,6 +983,7 @@ function Board({
       if (!remote && !matchesTask(task.text, task.result, task.bot_name, task.notes ?? "", task.criteria))
         continue;
       const keys = ["all", ended(task) ? "closed" : task.state === "active" ? "active" : "todo"];
+      if (!ended(task) && task.state === "review") keys.push("review");
       if (!ended(task) && task.deadline) {
         if (deadlineParts(task.deadline).day === today) keys.push("today");
         if (dueAt(task.deadline) < now) keys.push("overdue");
@@ -997,6 +1007,8 @@ function Board({
     return [...edits].filter(([id, edit]) => hasEdits(edit) && !known.has(id));
   }, [edits, data, items, result, online, error, stale, querying, queryError]);
   const more = result?.more ?? (!remoteQuery && data?.more);
+  // Keep a selected view stable while the last decision is being resolved.
+  const showReview = data?.reviewFilter && (filter === "review" || !!counts.review);
   const emptyList = !!data && !items.length && !querying && !queryError;
   const switchPage = (next: number) => {
     select("");
@@ -1011,6 +1023,12 @@ function Board({
     category === undefined
       ? items.find((i) => i.id === selected)
       : visible.find((i) => i.id === selected);
+  // After a decision, the task can leave this view. Returning to the full
+  // list must not bring its detail pane back over the phone's task list.
+  useLayoutEffect(() => {
+    if (filter === "review" && selected && !selectedItem && data && !querying && !queryError && !error && !stale)
+      select("");
+  }, [filter, selected, selectedItem, data, querying, queryError, error, stale]);
   const scheduledItem =
     scheduling &&
     (selectedItem?.id === scheduling.id ? selectedItem : visible.find((i) => i.id === scheduling.id));
@@ -1213,7 +1231,7 @@ function Board({
         <MobileTalk
           host={host.name}
           speech={data.mobile?.speech}
-          agents={data.bots.filter((bot) => bot.online)}
+          agents={data.bots.filter((bot) => bot.online).map(({ id }) => ({ id, name: botLabel(id) }))}
           turn={(input, signal) => connection.taskTalk(input, signal)}
           onClose={() => {
             setTalk(false);
@@ -1388,10 +1406,15 @@ function Board({
                 ))}
               </select>
             </div>
-            <div className="tt-tabs" role="group" aria-label="任务状态">
+            <div className="tt-tabs" role="group" aria-label="任务状态" data-review={showReview}>
               {Object.entries(tabs).map(([k, v]) =>
-                k === "overdue" && !data?.overdueFilter ? null : (
-                  <button key={k} aria-pressed={filter === k} onClick={() => change(k)}>
+                (k === "overdue" && !data?.overdueFilter) || (k === "review" && !showReview) ? null : (
+                  <button
+                    key={k}
+                    className={k === "review" ? "tt-review" : undefined}
+                    aria-pressed={filter === k}
+                    onClick={() => change(k)}
+                  >
                     {v}
                     {!!counts[k] && (
                       <small title={String(counts[k])}>{counts[k] > 999 ? "999+" : counts[k]}</small>
@@ -1409,6 +1432,7 @@ function Board({
               <TaskRow
                 key={i.id}
                 item={i}
+                agent={botLabel(i.bot_id, i.bot_name)}
                 now={now}
                 selected={item?.id === i.id && !newTask && !settings}
                 pick={pickRow}
@@ -1435,13 +1459,16 @@ function Board({
                         ? "今天没有到期的任务"
                         : filter === "overdue" && !search && source === "all" && category === undefined
                           ? "没有逾期任务"
-                          : "没有匹配的任务"}
+                          : filter === "review" && !search && source === "all" && category === undefined
+                            ? t("没有待确认的任务")
+                            : "没有匹配的任务"}
                 </span>
                 {items.length ? (
                   <button
                     type="button"
                     className="tt-link"
                     onClick={() => {
+                      select("");
                       query("");
                       from("all");
                       filterCategory();
@@ -1756,6 +1783,7 @@ function Board({
             ) : item?.task_state ? (
               <TaskDetail
                 host={host}
+                botLabel={botLabel}
                 others={others}
                 rootId={item.id}
                 version={item.version!}
@@ -1836,6 +1864,7 @@ function Board({
                       </header>
                       <Assignee
                         {...assignee}
+                        botLabel={botLabel}
                         bots={data?.bots ?? []}
                         disabled={working || !!edits?.has(item.id)}
                         send={(botId) =>
@@ -1861,7 +1890,7 @@ function Board({
                   <>
                     <div className="tt-run">
                       {item.bot_name && <TaskAgentBadge name={item.bot_name} />}
-                      <strong>{item.bot_name}</strong>
+                      <strong>{botLabel(item.bot_id, item.bot_name)}</strong>
                       <Elapsed item={item} live={active && !blocked} />
                       <span>{item.started_at && stamp(item.started_at)} 开始</span>
                       {item.finished_at && <span>{stamp(item.finished_at)} 回填</span>}
@@ -1939,6 +1968,7 @@ function Board({
 }
 const TaskRow = memo(function TaskRow({
   item,
+  agent,
   now,
   selected,
   pick,
@@ -1948,6 +1978,7 @@ const TaskRow = memo(function TaskRow({
   disabled,
 }: {
   item: Item;
+  agent: string;
   now: number;
   selected: boolean;
   pick: (id: string, keyboard: boolean) => void;
@@ -2017,10 +2048,10 @@ const TaskRow = memo(function TaskRow({
             </span>
           )}
           {item.source !== "manual" && <span className="tt-source">{sources[item.source]}</span>}
-          {item.bot_name && (
-            <span className="tt-owner">
-              <TaskAgentBadge name={item.bot_name} />
-              <span>{item.bot_name}</span>
+          {agent && (
+            <span className="tt-owner" title={agent}>
+              <TaskAgentBadge name={item.bot_name ?? agent} />
+              <span>{agent}</span>
             </span>
           )}
           {!checkable && (

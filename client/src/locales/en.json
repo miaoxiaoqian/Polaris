@@ -9235,5 +9235,12 @@
   "仅将确认要买的食材写成清单，每行以「- [ ] 」开头，写明名称和数量。训练和待确认事项用普通文字。": "For confirmed purchases only, start each line with “- [ ] ” followed by the ingredient and quantity. Write training and open questions as plain text.",
   "撤销转换": "Undo conversion",
   "请选择清单和代码块以外的文字。": "Select text outside a checklist or code block.",
-  "清单已完成 {0} 项，共 {1} 项": "{0} of {1} checklist items complete"
+  "清单已完成 {0} 项，共 {1} 项": "{0} of {1} checklist items complete",
+  "没有待确认的任务": "No tasks need your review",
+  "执行智能体": "Assigned agent",
+  "暂无在线 Agent": "No agents online",
+  "请重新选择执行者": "Choose another agent",
+  "选择执行者": "Choose an agent",
+  "确认派发": "Assign",
+  "原执行者不可用": "Original agent unavailable"
 }

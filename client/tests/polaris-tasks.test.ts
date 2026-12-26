@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { taskBotLabel } from "../src/bot-references.js";
 import type { AgentCapabilityProfile } from "../../src/superagent/types.js";
 import {
   analyzeSuperAgentTask,
@@ -8,6 +9,19 @@ import {
   type SuperAgentSnapshot,
   type SuperAgentHostSource,
 } from "../src/superagent-store.js";
+
+it("keeps recorded names on handoffs and only disambiguates within one host", () => {
+  const one = { id: "local_101010", name: "编辑" };
+  const two = { id: "local_202020", name: "编辑" };
+  const label = taskBotLabel([one, two, { id: "renamed", name: "计划助手" }]);
+  expect(label(one.id)).toBe("编辑 · 101010");
+  expect(label(two.id, two.name)).toBe("编辑 · 202020");
+  expect(label(undefined, "编辑")).toBe("编辑");
+  expect(label("renamed", "旧名字")).toBe("旧名字");
+  expect(label("renamed", "编辑")).toBe("编辑 · renamed");
+  expect(label("missing")).toBe("");
+  expect(taskBotLabel([one])(one.id)).toBe("编辑");
+});
 
 const profile = (botId: string, options: Partial<AgentCapabilityProfile> = {}) =>
   ({

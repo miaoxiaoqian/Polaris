@@ -27,6 +27,7 @@ type Row = {
   text: string;
   state: "queued" | "active" | "review" | "done" | "failed";
   task_state: TaskState | null;
+  bot_id?: string | null;
   result?: string;
   needs_acceptance?: number;
   child_attention?: number;
@@ -41,6 +42,7 @@ type Row = {
 const filters = {
   all: "1",
   todo: "NOT closed AND state!='active'",
+  review: "NOT closed AND state='review'",
   active: "state='active'",
   closed: "closed",
   today: "NOT closed AND due_today",
@@ -307,7 +309,8 @@ export async function readBoard(db: HubDatabase, owner: string, view?: PanelView
         `SELECT t.id,COALESCE(i.source,CASE WHEN t.handoff_json IS NULL THEN 'superagent' ELSE 'handoff' END) AS source,
       ${view ? "t.title" : "i.text"} AS text,t.state AS task_state,t.version,i.inferred,
       COALESCE(i.received_at,t.created_at) AS received_at,t.updated_at,t.started_at,t.finished_at,
-      COALESCE(t.bot_name,b.name) AS bot_name ${origin} ${view ? metadata : ",t.result,t.target_bot_id AS bot_id,t.conversation_id"}
+      COALESCE(t.bot_name,b.name) AS bot_name ${origin} ${view?.mobile ? "" : ",t.target_bot_id AS bot_id"}
+      ${view ? metadata : ",t.result,t.conversation_id"}
      FROM sa_tasks t LEFT JOIN task_plugin_items i ON i.id=t.id AND i.owner_id=t.owner_id AND i.state='managed'
      LEFT JOIN bots b ON b.id=t.target_bot_id
      LEFT JOIN task_plugin_details d ON d.owner_id=t.owner_id AND d.task_id=t.id
@@ -362,6 +365,7 @@ export async function readBoard(db: HubDatabase, owner: string, view?: PanelView
     unified: true,
     dateOnly: true,
     overdueFilter: true,
+    reviewFilter: true,
     categories: names.map((row) => row.category),
     more,
     page,

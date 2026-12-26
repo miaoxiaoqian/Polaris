@@ -166,8 +166,8 @@ export async function runSuperAgentCommand(
       const q = new URLSearchParams({ view: "unified", ...dayBounds() });
       if (options.match) q.set("q", options.match);
       if (options.state) {
-        if (!["all", "today", "overdue", "todo", "active", "closed"].includes(options.state))
-          throw new Error("--state 仅支持 all、today、overdue、todo、active 或 closed。");
+        if (!["all", "today", "overdue", "review", "todo", "active", "closed"].includes(options.state))
+          throw new Error("--state 仅支持 all、today、overdue、review、todo、active 或 closed。");
         q.set("filter", options.state);
       }
       if (options.source) {
@@ -184,12 +184,14 @@ export async function runSuperAgentCommand(
         if (!/^[1-9]\d{0,5}$/.test(options.page)) throw new Error("--page 从 1 开始。");
         q.set("page", String(Number(options.page) - 1));
       }
-      const result = await client.request<{ categories?: unknown; overdueFilter?: boolean }>(
+      const result = await client.request<{ categories?: unknown; overdueFilter?: boolean; reviewFilter?: boolean }>(
         "/api/task-panel?" + q,
       );
       // Older hosts ignore unknown query parameters and return the unfiltered page.
       if (options.state === "overdue" && !result.overdueFilter)
         throw new Error("当前主机不支持逾期筛选，请升级主机后重试。");
+      if (options.state === "review" && result.reviewFilter !== true)
+        throw new Error("当前主机不支持待确认筛选，请升级主机后重试。");
       if (
         category !== undefined &&
         (!Array.isArray(result?.categories) || !result.categories.every((name) => typeof name === "string"))

@@ -133,6 +133,17 @@ it("keeps a paired owner's CLI, todo list and agent workflow on the same record"
     expect((await cli("item", listId)).notes).toEqual(note.replace("[ ]", "[x]"));
     expect(await mark("--item", "1", "--done", "no", "--revision", "2")).toMatchObject({ checked: 1 });
     expect((await cli("item", listId)).notes).toBe(note);
+    const review = await cli("inbox", "--state", "review");
+    expect(review).toMatchObject({ reviewFilter: true, items: [] });
+    expect(review.counts.review).toBe(0);
+    await hub.store.db.run("INSERT INTO bots(id,name,secret_hash,engine,online) VALUES('studio_445566','项目助手','unused','custom-acp',1)");
+    const plan = (await cli("todo", "--text", "删除临时文件", "--category", "存档")).createdId;
+    const before = await cli("item", plan);
+    await cli("assign", plan, "--bot", "studio_445566", "--revision", String(before.revision), "--yes");
+    const pending = await cli("inbox", "--state", "review", "--category", "存档", "--source", "manual");
+    expect(pending.counts.review).toBe(1);
+    expect(pending.items).toMatchObject([{ id: plan, task_state: "awaiting_approval", bot_id: "studio_445566" }]);
+    expect(await hub.store.pendingForBot("studio_445566")).toHaveLength(0);
   } finally {
     log.mockRestore();
     err.mockRestore();
@@ -160,6 +171,18 @@ it("rejects category filters ignored by older hosts while keeping unfiltered req
   expect(request.mock.calls.at(-1)![0]).toContain("category=");
   request.mockResolvedValueOnce({ ...legacy, categories: [null] });
   await expect(inbox("设计")).rejects.toThrow(/升级主机/);
+});
+
+it("requires an explicit review capability so an old host cannot return all tasks as decisions", async () => {
+  const { request, client } = mockHost({ items: [{ state: "queued" }] });
+  const inbox = () => runSuperAgentCommand(client, "inbox", undefined, { state: "review", category: "工作", page: "2" });
+  await expect(inbox()).rejects.toThrow(/升级主机/);
+  request.mockResolvedValueOnce({ items: [], categories: ["工作"], reviewFilter: true });
+  await expect(inbox()).resolves.toMatchObject({ items: [] });
+  const query = new URL(request.mock.calls[1][0], "http://localhost").searchParams;
+  expect(query.get("filter")).toBe("review");
+  expect(query.get("category")).toBe("工作");
+  expect(query.get("page")).toBe("1");
 });
 
 it("asks for overdue tasks in the caller's timezone and rejects hosts that ignored the filter", async () => {

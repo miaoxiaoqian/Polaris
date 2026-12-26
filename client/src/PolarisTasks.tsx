@@ -108,6 +108,7 @@ export function useProfiles(hosts: Host[], active: boolean) {
 // TaskPanel owns the only task list. This component follows one root or a
 // selected child; switching rows unmounts it and aborts its previous read.
 export function TaskDetail({
+  botLabel,
   host,
   others,
   rootId,
@@ -122,6 +123,7 @@ export function TaskDetail({
   copyResult,
   notes,
 }: {
+  botLabel: (id?: string | null, recorded?: string | null) => string;
   host: TaskHost;
   others: TaskHost[];
   rootId: string;
@@ -238,7 +240,7 @@ export function TaskDetail({
   const card = (row: Summary) => (
     <button type="button" className="pol-card" key={row.id} onClick={() => select(row.id)}>
       <small>
-        {states[row.state]} · {row.botName || row.targetBotId || row.role}
+        {states[row.state]} · {botLabel(row.targetBotId, row.botName) || row.targetBotId || row.role}
       </small>
       <strong>{row.title}</strong>
     </button>
@@ -286,7 +288,7 @@ export function TaskDetail({
           )}
           <div className="tt-assigned">
             <span>
-              {task.botName ||
+              {botLabel(task.targetBotId, task.botName) ||
                 connection.state.bots.find((b) => b.id === task.targetBotId)?.name ||
                 task.targetBotId ||
                 "按能力分配"}

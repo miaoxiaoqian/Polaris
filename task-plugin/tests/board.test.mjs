@@ -194,10 +194,14 @@ test("one inbox identity, one approval, one execution and a searchable receipt a
   assert.equal(row.id, id);
   assert.equal(row.source, "feishu");
   assert.equal(row.state, "review");
+  assert.equal(row.bot_id, "agent_test");
+  assert.equal(Object.hasOwn((await list({ mobile: true }))[0], "bot_id"), false);
   assert.equal(row.task_state, "awaiting_approval");
+  assert.deepEqual((await list({ filter: "review" })).map((r) => r.id), [id]);
   assert.equal((await store.pendingForBot("agent_test")).length, 0);
   await assert.rejects(act({ op: "dispatch", id, botId: "agent_test" }), /task_not_queued/);
   await engine.approveTask("owner", id, { expectedVersion: row.version });
+  assert.deepEqual(await list({ filter: "review" }), []);
   const pending = await store.pendingForBot("agent_test");
   assert.equal(pending.length, 1);
   const [m] = pending;
@@ -213,9 +217,11 @@ test("one inbox identity, one approval, one execution and a searchable receipt a
   assert.equal(completed.length, 1);
   assert.equal(completed[0].state, "review");
   assert.equal(completed[0].needs_acceptance, 1);
+  assert.deepEqual((await list({ filter: "review", source: "feishu", search: "abc" })).map((r) => r.id), [id]);
   await assert.rejects(engine.decideDelivery("owner", id, "accept", row.version), /version_conflict/);
   const accepted = await engine.decideDelivery("owner", id, "accept", completed[0].version);
   assert.ok(accepted.userAcceptedAt);
+  assert.deepEqual(await list({ filter: "review" }), []);
   assert.equal((await list())[0].state, "done");
   await assert.rejects(engine.decideDelivery("owner", id, "accept", accepted.version), /not_awaiting/);
   await assert.rejects(engine.retryTask("owner", id), /use_delivery_decision/);
@@ -223,6 +229,51 @@ test("one inbox identity, one approval, one execution and a searchable receipt a
   assert.equal((await engine.taskDetail("owner", id)).task.result, "这是模拟回执 ABC");
   assert.equal((await read()).items[0].result, "这是模拟回执 ABC");
   assert.equal((await list({ search: "%" })).length, 0);
+});
+
+test("review is a filtered view of the same roots, including blocked children, even beyond page one", async (t) => {
+  const { board, engine, store, act } = await env(t);
+  const filter = (extra = {}) => board.read("owner", { filter: "review", ...extra });
+  const create = async (title, state, decompose = false) => {
+    const { task } = await engine.createTask("owner", {
+      prompt: title, targetBotId: "agent_test", requestId: crypto.randomUUID(), autoStart: false, decompose,
+    });
+    await store.db.run("UPDATE sa_tasks SET state=? WHERE id=?", [state, task.id]);
+    return task.id;
+  };
+  const parent = await create("整理季度报告", "running", true);
+  const children = (await engine.taskDetail("owner", parent)).children;
+  assert.equal(children.length, 2);
+  const input = await create("等待补充资料", "waiting_input");
+  const uncertain = await create("核对上一次结果", "needs_attention");
+  for (const [i, { id }] of children.entries())
+    await store.db.run("UPDATE sa_tasks SET state=? WHERE id=?", [i ? "waiting_input" : "awaiting_approval", id]);
+  await act({ op: "update", id: parent, revision: "0", category: "工作", deadline: "", notes: "个人记录".repeat(36) + "重点" });
+  for (const state of ["pending", "running", "reviewing", "failed", "paused", "cancelled"])
+    await create("其他任务 " + state, state);
+  await store.db.run(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<300)
+    INSERT INTO task_plugin_items(id,owner_id,source,scope,external_id,text,received_at)
+    SELECT 'everyday_'||i,'owner','manual','sample',i,'个人待办',i FROM seq`);
+  await store.db.run(`INSERT INTO task_plugin_details(owner_id,task_id,notes,deadline,revision)
+    SELECT owner_id,id,'','2028-05-01',1 FROM task_plugin_items WHERE scope='sample'`);
+  const first = await board.read("owner", {});
+  assert.equal(first.reviewFilter, true);
+  assert.equal(first.counts.review, 3);
+  assert.equal(first.items.some((row) => row.state === "review"), false);
+  const view = await filter();
+  assert.deepEqual(view.counts, first.counts);
+  assert.deepEqual(view.items.map((r) => r.id).sort(), [parent, input, uncertain].sort());
+  assert.equal(view.items.find((r) => r.id === parent).child_attention, 1);
+  assert.equal((await filter({ source: "manual" })).items.length, 0);
+  const match = await filter({ source: "superagent", search: "重点", category: "工作" });
+  assert.deepEqual(match.items.map((row) => row.id), [parent]);
+  assert.equal(match.counts.review, 1);
+  assert.deepEqual((await filter({ category: "工作", page: 1 })).items, []);
+  assert.equal((await filter({ category: "" })).counts.review, 2);
+  await store.db.run("UPDATE sa_tasks SET state='running' WHERE parent_id=?", [parent]);
+  assert.equal((await filter({ category: "工作" })).counts.review, 0);
+  assert.equal((await filter()).items.length, 2);
+  assert.deepEqual(await store.pendingForBot("agent_test"), []);
 });
 
 test("handoff to the center claims the exact original once and leaves children inside the parent", async (t) => {
@@ -481,7 +532,7 @@ test("category, search and source filter before counts and paging, with independ
   });
   const first = await read(), second = await read({ page: 1 });
   assert.deepEqual(first.categories, ["__proto__", "all"]);
-  assert.deepEqual(first.counts, { all: 304, todo: 302, active: 0, closed: 2, today: 302, overdue: 0 });
+  assert.deepEqual(first.counts, { all: 304, todo: 302, review: 0, active: 0, closed: 2, today: 302, overdue: 0 });
   for (const page of [0, 1]) {
     const overdue = await read({ page, filter: "overdue", day: "2028-04-02" });
     assert.equal(overdue.counts.overdue, 302);

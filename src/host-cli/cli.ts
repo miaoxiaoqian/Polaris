@@ -246,7 +246,7 @@ export const HOST_CLI_HELP = `Polaris · 桌面与命令行共用同一台任务
     文件含 title、prompt、timezone、timing 和 sessionMode。修改请复制列表中的 updatedAt。
     群聊创建、修改或启用须加 --confirm-group 对话ID。删除须加 --yes。
     写入可加 --request-id UUID，核对结果时沿用同一编号和原参数。
-  superagent inbox [--match 关键词] [--state all|today|overdue|todo|active|closed] [--source 来源] [--category 分类] [--page 1]
+  superagent inbox [--match 关键词] [--state all|today|overdue|review|todo|active|closed] [--source 来源] [--category 分类] [--page 1]
   superagent todo --text 内容 [--due YYYY-MM-DD] [--notes 备注] [--criteria 验收要求] [--category 分类] [--request-id UUID]
   superagent chat --conversation ID --message ID     将指定聊天消息加入清单
   superagent item ID                       读取完整备注、截止时间、分类和 revision

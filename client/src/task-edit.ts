@@ -36,6 +36,7 @@ export type TaskItem = {
   more_notes?: number;
   more_content?: number;
   version?: number;
+  bot_id?: string | null;
   bot_name?: string;
   conversation_id?: string;
   origin_conversation_id?: string | null;

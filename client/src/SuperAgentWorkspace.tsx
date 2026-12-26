@@ -20,12 +20,13 @@ import { useBackAction } from "./back-navigation.js";
 import { agentSignal } from "./agent-state.js";
 import { Avatar } from "./Avatar.js";
 import { BotReferences } from "./BotReferences.js";
+import { botLabels, taskBotLabel } from "./bot-references.js";
 import { MessageContent } from "./Content.js";
 import { conversationActivityPreview } from "./conversation-preview.js";
 import { conversationSortAt, formatMessageTime, formatRowTime } from "./conversation-inbox.js";
 import { useConversationMessages } from "./conversation-messages.js";
 import { deletedConversationKey, useDeletedConversations } from "./deleted-conversations.js";
-import { useLocale } from "./i18n.js";
+import { t, useLocale } from "./i18n.js";
 import { useLocalDay } from "./local-day.js";
 import { RuntimeHostActiveContext } from "./RuntimeHost.js";
 import {
@@ -153,23 +154,30 @@ export function SuperAgentWorkspace({
   const [submitting, setSubmitting] = useState(false);
   const [actionError, setActionError] = useState("");
 
+  const directory = useMemo(() => new Map(hosts.map(host => {
+    const bots = host.bots.filter(b => !b.deletedAt && b.role !== "worker" && b.role !== "dispatcher");
+    return [host.id, { bots, label: taskBotLabel(bots) }] as const;
+  })), [hosts]);
   const hostOptions = useMemo(() => {
     const options: Array<{ value: string; host: SuperAgentHostSource; botId: string; botName: string; online: boolean }> = [];
     for (const host of hosts) {
       const hostOnline = writableHost(host);
-      for (const bot of host.bots) {
-        if (bot.deletedAt || bot.role === "worker" || bot.role === "dispatcher") continue;
+      const { bots, label } = directory.get(host.id)!;
+      for (const bot of bots) {
         options.push({
           value: `${host.id}::${bot.id}`,
           host,
           botId: bot.id,
-          botName: bot.name,
+          botName: label(bot.id),
           online: hostOnline && !!bot.online,
         });
       }
     }
     return options;
-  }, [hosts]);
+  }, [hosts, directory]);
+
+  const decisionLabel = (d: SuperAgentTicket["decision"]) =>
+    directory.get(d.targetHostId)?.label(d.targetBotId, d.targetBotName) || d.targetBotName;
 
   const onlineHostCount = useMemo(
     () => hosts.filter(h => h.connection.state.status === "online").length,
@@ -190,11 +198,12 @@ export function SuperAgentWorkspace({
   const target=useMemo(()=>inbox ? assigned?.botId?{hostId:inbox.hostId,botId:assigned.botId}:undefined:resolvedOverride,
     [inbox,assigned?.botId,resolvedOverride]);
   const scopedHostId = inbox?.hostId ?? project?.hostId;
+  const chosen = target && hostOptions.find(o => o.host.id === target.hostId && o.botId === target.botId);
   const previewDecision = useMemo(() => {
-    if (!prompt.trim() || !catalog || (inbox && !inboxHost)) return undefined;
+    if (!prompt.trim() || !catalog || (inbox && !inboxHost) || (target && !chosen?.online)) return undefined;
     const profiles = scopedHostId ? catalog.profiles.filter(p => p.hostId === scopedHostId) : catalog.profiles;
     return analyzeSuperAgentTask(requirements?.trim() ? prompt+"\n\n【验收要求】\n"+requirements.trim() : prompt, profiles, target);
-  }, [prompt, requirements, catalog, target, scopedHostId, inbox, inboxHost]);
+  }, [prompt, requirements, catalog, target, chosen, scopedHostId, inbox, inboxHost]);
 
   const unavailableReason = (() => {
     if (!prompt.trim() || previewDecision) return "";
@@ -243,7 +252,7 @@ export function SuperAgentWorkspace({
         if(!taskId && !conv.ticket && !(bot?.role==="dispatcher" && conv.type==="direct")) continue;
         const focus=taskId && writableHost(host) ? {hostId:host.id,hub:host.connection.identity.hubPublicKey!,
           owner:host.connection.state.user!.id,taskId}:undefined;
-        const botName = bot?.name ?? ticket?.botName ?? "Agent";
+        const botName = directory.get(host.id)?.label(botId, bot?.name ?? ticket?.botName) || "Agent";
 
         let status: WorkerEntry["status"] = "done";
         if (attentionCount > 0 || sig.state === "ask") status = "ask";
@@ -272,7 +281,7 @@ export function SuperAgentWorkspace({
     }
     entries.sort((a, b) => workerPriority(b.status) - workerPriority(a.status) || b.sortAt - a.sortAt);
     return entries;
-  }, [hosts, deleted, ticketsByConvKey,links]);
+  }, [hosts, deleted, ticketsByConvKey,links, directory]);
 
   const observingTickets = useMemo<TicketEntry[]>(() =>
     sa.tickets
@@ -485,6 +494,7 @@ export function SuperAgentWorkspace({
             {inbox ? <select className="sa-target-select" aria-label="收件执行目标" disabled={submitting}
                 value={assigned?.botId??""} onChange={e=>setAssignment({...assigned,id:scopeKey,botId:e.target.value})}>
                 <option value="">由中枢推荐</option>
+                {target && !chosen && <option value={target.botId} disabled>{t("请重新选择执行者")}</option>}
                 {hostOptions.filter(opt=>opt.host.id===inbox.hostId).map(opt=>
                   <option key={opt.value} value={opt.botId} disabled={!opt.online}>{opt.botName}{opt.online?"":" · 离线"}</option>)}
               </select> : <select
@@ -494,6 +504,7 @@ export function SuperAgentWorkspace({
               onChange={event => setOverrideTarget(event.target.value)}
             >
               <option value="">由中枢推荐</option>
+              {target && !chosen && <option value={overrideTarget} disabled>{t("请重新选择执行者")}</option>}
               {hostOptions.map(opt => (
                 <option key={opt.value} value={opt.value} disabled={!opt.online}>
                   {opt.botName} · {shortHostName(opt.host.name)}{opt.online ? "" : " (离线)"}
@@ -537,7 +548,7 @@ export function SuperAgentWorkspace({
           <div className="sa-route-preview">
             <Sparkles size={13} className="sa-route-icon" aria-hidden="true"/>
             <span>{target ? "指定执行" : "规则推荐"}</span>
-            <strong>{previewDecision.targetBotName}</strong>
+            <strong>{decisionLabel(previewDecision)}</strong>
             <span className="sa-host-chip">{previewDecision.targetHostName}</span>
             <span className={`sa-risk-pill is-${previewDecision.risk}`}>{RISK_LABEL[previewDecision.risk]}</span>
             {previewDecision.reviewRecommended && <span className="sa-review-pill">建议附带复核</span>}
@@ -643,7 +654,7 @@ export function SuperAgentWorkspace({
                       <div className="sa-row-head">
                         <div className="sa-row-agent">
                           <Avatar kind="bot" id={tkt.decision.targetBotId} name={tkt.decision.targetBotName} size={20}/>
-                          <strong>{tkt.decision.targetBotName}</strong>
+                          <strong>{decisionLabel(tkt.decision)}</strong>
                           <span className="sa-host-chip">{shortHostName(tkt.decision.targetHostName)}</span>
                         </div>
                         <span className={`sa-badge is-${tkt.state}`}>
@@ -731,6 +742,7 @@ function TicketInspector({
   const defaultValue = `${ticket.submission?.hostId ?? ticket.decision.targetHostId}::${ticket.submission?.botId ?? ticket.decision.targetBotId}`;
   const [target, setTarget] = useState(defaultValue);
   useEffect(() => { setTarget(defaultValue); }, [ticket.id, defaultValue]);
+  const selected = hostOptions.find(opt => opt.value === target);
 
   const override = useMemo(() => {
     if (!target || target === defaultValue) return undefined;
@@ -776,6 +788,7 @@ function TicketInspector({
               disabled={busy || !!ticket.submission || !!ticket.inbox || ticket.state !== "observing"}
               onChange={event => setTarget(event.target.value)}
             >
+              {!selected && <option disabled value={target}>{ticket.submission ? t("原执行者不可用") : t("请重新选择执行者")}</option>}
               {hostOptions.map(opt => (
                 <option key={opt.value} value={opt.value} disabled={!opt.online}>
                   {opt.botName} · {opt.host.name}{opt.online ? "" : " (离线)"}
@@ -792,7 +805,8 @@ function TicketInspector({
 
         {ticket.state === "observing" && (
           <div className="sa-ticket-actions">
-            <button type="button" className="primary sa-btn" disabled={busy} onClick={() => onApprove(override)}>
+            <button type="button" className="primary sa-btn" disabled={busy || (!ticket.submission && !selected?.online)}
+              onClick={() => onApprove(override)}>
               {busy ? <LoaderCircle size={14} className="spin" aria-hidden="true"/> : <CheckCircle2 size={15} aria-hidden="true"/>}
               {ticket.submission ? "核对原请求 / 重试" : "提交到任务"}
             </button>
@@ -833,7 +847,7 @@ function WorkerInspector({
     return [...map.values()];
   }, [connState.bots, connState.dispatchWorkers, worker.host.bots]);
 
-  const botNameById = useMemo(() => new Map(hostBots.map(bot => [bot.id, bot.name])), [hostBots]);
+  const botNameById = useMemo(() => botLabels(hostBots), [hostBots]);
 
   useEffect(() => {
     setDraft("");
