@@ -9220,5 +9220,20 @@
   "收件正常": "Inbox connected",
   "仅收件无需此权限。": "Inbox-only mode doesn’t need this permission.",
   "回信未开启。": "Replies are currently off.",
-  "收件起始时间尚未到达，请稍后再试或核对主机时间。": "Intake hasn’t started yet. Retry later or check the host clock."
+  "收件起始时间尚未到达，请稍后再试或核对主机时间。": "Intake hasn’t started yet. Retry later or check the host clock.",
+  "备注": "Notes",
+  "不会发给 Agent": "Private to you",
+  "详细备注": "Detailed notes",
+  "可选，记录背景、链接或检查清单": "Optional context, links or a checklist",
+  "补充背景、链接或检查清单": "Add context, links or a checklist",
+  "转为清单": "Make checklist",
+  "插入清单": "Add checklist",
+  "每行一项，也可以先选中几行": "One item per line. Select specific lines to convert just those.",
+  "这份清单已更新，本次勾选没有保存。请刷新后核对。": "The checklist changed. Your selection wasn’t saved. Refresh to review it.",
+  "暂时无法确认清单是否保存，请刷新后核对。": "Couldn’t confirm whether your checklist was saved. Refresh to check.",
+  "加上清单标记会超过 4000 字符，请缩短备注后重试。": "Adding checkboxes would exceed 4,000 characters. Shorten the note and try again.",
+  "仅将确认要买的食材写成清单，每行以「- [ ] 」开头，写明名称和数量。训练和待确认事项用普通文字。": "For confirmed purchases only, start each line with “- [ ] ” followed by the ingredient and quantity. Write training and open questions as plain text.",
+  "撤销转换": "Undo conversion",
+  "请选择清单和代码块以外的文字。": "Select text outside a checklist or code block.",
+  "清单已完成 {0} 项，共 {1} 项": "{0} of {1} checklist items complete"
 }

@@ -5868,6 +5868,13 @@
       "note": "Visual review and offline OCR of all 51 frames, with GIF metadata inspection."
     },
     {
+      "path": "assets/product/polaris-tasks/note-checklist.gif",
+      "sha256": "4538fe37746a4802398defae014b9fc65dd33d31a83aa6eb54e6f42a83a8b366",
+      "reviewer": "codex",
+      "method": "visual-review",
+      "note": "Visually inspected all 29 decoded frames from an isolated host and checked them with offline OCR. Reviewed GIF metadata."
+    },
+    {
       "path": "assets/product/polaris-tasks/weekly-schedule.gif",
       "sha256": "b1bb4332926ab145d5fedc38041e9b004ed5f5dc975a75f2de517020e6bf59d0",
       "reviewer": "codex",

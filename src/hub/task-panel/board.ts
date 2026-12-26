@@ -1,4 +1,5 @@
 import { messageDeadline, validDeadline } from "../../task-deadline.js";
+import { checklistEntries, checklistProgress, setChecklistEntry } from "../../task-checklist.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { HubError, type HubStore } from "../store.js";
@@ -17,6 +18,12 @@ import type { Incoming } from "./inbox.js";
 type Channel = "feishu" | "tasklist" | "weixin";
 const uid = z.string().uuid();
 const revision = z.string().regex(/^\d+$/).max(15);
+const checklistInput = z.object({
+  id: z.string().min(1).max(160),
+  revision: z.number().int().nonnegative().safe(),
+  item: z.number().int().positive().safe(),
+  done: z.boolean(),
+}).strict();
 const detailInput = {
   notes: z.string().max(4000),
   deadline: z.string().max(24).refine(validDeadline),
@@ -266,30 +273,54 @@ export class TaskBoard {
   }
 
   async details(owner: string, id: string) {
-    return this.db.serial(async () => {
-      await this.store.requireOwner(owner);
-      const row = await this.db.get<{
-        text: string;
-        criteria: string;
-        notes: string;
-        category: string | null;
-        deadline: string;
-        revision: number;
-        result: string | null;
-      }>(
-        `SELECT COALESCE(d.notes,'') AS notes, COALESCE(d.deadline,'') AS deadline,
-         COALESCE(d.revision,0) AS revision, COALESCE(i.text,t.title) AS text,
-         COALESCE(i.criteria,t.acceptance_criteria,'') AS criteria,i.result,d.category
-         FROM (SELECT ? AS id) k
-         LEFT JOIN task_plugin_items i ON i.owner_id=? AND i.id=k.id
-         LEFT JOIN sa_tasks t ON t.owner_id=? AND t.id=k.id AND t.parent_id IS NULL
-         LEFT JOIN task_plugin_details d ON d.owner_id=? AND d.task_id=k.id
-         WHERE i.state NOT IN ('dismissed','managed') OR t.id IS NOT NULL`,
-        [id, owner, owner, owner],
-      );
-      if (!row) throw new HubError("task_not_found", 404);
-      const { result, category, ...fields } = row;
-      return { ...fields, ...(result === null ? {} : { result }), ...(category ? { category } : {}) };
+    return this.db.serial(() => this.detailsInTransaction(owner, id));
+  }
+  private async detailsInTransaction(owner: string, id: string) {
+    await this.store.requireOwner(owner);
+    const row = await this.db.get<{
+      text: string;
+      criteria: string;
+      notes: string;
+      category: string | null;
+      deadline: string;
+      revision: number;
+      result: string | null;
+    }>(
+      `SELECT COALESCE(d.notes,'') AS notes, COALESCE(d.deadline,'') AS deadline,
+       COALESCE(d.revision,0) AS revision, COALESCE(i.text,t.title) AS text,
+       COALESCE(i.criteria,t.acceptance_criteria,'') AS criteria,i.result,d.category
+       FROM (SELECT ? AS id) k
+       LEFT JOIN task_plugin_items i ON i.owner_id=? AND i.id=k.id
+       LEFT JOIN sa_tasks t ON t.owner_id=? AND t.id=k.id AND t.parent_id IS NULL
+       LEFT JOIN task_plugin_details d ON d.owner_id=? AND d.task_id=k.id
+       WHERE i.state NOT IN ('dismissed','managed') OR t.id IS NOT NULL`,
+      [id, owner, owner, owner],
+    );
+    if (!row) throw new HubError("task_not_found", 404);
+    const { result, category, ...fields } = row;
+    return { ...fields, ...(result === null ? {} : { result }), ...(category ? { category } : {}) };
+  }
+
+  async markChecklist(owner: string, raw: unknown, validate: () => Promise<unknown>) {
+    const { id, revision, item, done } = checklistInput.parse(raw);
+    return this.db.transaction(async () => {
+      await validate();
+      const row = await this.detailsInTransaction(owner, id);
+      if (row.revision !== revision) throw new HubError("task_edit_conflict", 409);
+      const entries = checklistEntries(row.notes);
+      const notes = setChecklistEntry(row.notes, entries, item, done);
+      if (notes === undefined) throw new HubError("task_edit_conflict", 409);
+      if (notes !== row.notes) {
+        const saved = await this.db.get<{ revision: number }>(
+          `UPDATE task_plugin_details SET notes=?,revision=revision+1
+           WHERE owner_id=? AND task_id=? AND revision=? RETURNING revision`,
+          [notes, owner, id, revision],
+        );
+        if (!saved) throw new HubError("task_edit_conflict", 409);
+        row.revision = saved.revision;
+        entries[item - 1]!.done = done;
+      }
+      return { id, revision: row.revision, item, done, ...checklistProgress(entries) };
     });
   }
   private async updateDetails(owner: string, input: z.infer<typeof update>) {

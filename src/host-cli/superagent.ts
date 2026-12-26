@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dayBounds, validDeadline } from "../task-deadline.js";
+import { checklistEntries, checklistProgress } from "../task-checklist.js";
 import type { LocalHostClient } from "./client.js";
 
 export type SuperAgentCliOptions = {
@@ -9,6 +10,8 @@ export type SuperAgentCliOptions = {
   due?: string;
   "expected-version"?: string;
   revision?: string;
+  item?: string;
+  done?: string;
   match?: string;
   page?: string;
   source?: string;
@@ -44,6 +47,8 @@ export function superAgentFlags(command?: string): string[] {
       return ["conversation", "message"];
     case "item":
       return ["task"];
+    case "checklist":
+      return ["task", "revision", "item", "done"];
     case "edit":
       return ["task", "revision", "text", "text-file", "due", "notes", "criteria", "category"];
     case "check":
@@ -194,6 +199,20 @@ export async function runSuperAgentCommand(
     }
     case "item":
       return details();
+    case "checklist": {
+      const id = requiredId();
+      if (options.item === undefined && options.done === undefined && options.revision === undefined) {
+        const saved = await details();
+        const entries = checklistEntries(saved.notes);
+        const items = entries.map(({ text, done }, i) => ({ item: i + 1, text, done }));
+        return { id, revision: saved.revision, ...checklistProgress(entries), items };
+      }
+      if (!/^[1-9]\d{0,14}$/.test(options.item ?? "") || (options.done !== "yes" && options.done !== "no"))
+        throw new Error("请按清单序号填写 --item N、--done yes|no 和 --revision N。");
+      return client.request("/api/task-panel/checklist", "POST", {
+        id, revision: Number(revision()), item: Number(options.item), done: options.done === "yes",
+      });
+    }
     case "todo": {
       const text = await readText();
       const deadline = due();
@@ -318,7 +337,7 @@ export async function runSuperAgentCommand(
       return client.request("/api/superagent/export");
     default:
       throw new Error(
-        "请使用 superagent inbox|todo|item|edit|chat|check|reopen|dismiss|restore|assign|capture|overview|capabilities|projects|memories|list|detail|create|dispatch|approve|pause|resume|cancel|retry|accept|revise|reconcile|export。",
+        "请使用 superagent inbox|todo|item|checklist|edit|chat|check|reopen|dismiss|restore|assign|capture|overview|capabilities|projects|memories|list|detail|create|dispatch|approve|pause|resume|cancel|retry|accept|revise|reconcile|export。",
       );
   }
 }

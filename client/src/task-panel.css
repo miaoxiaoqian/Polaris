@@ -356,6 +356,26 @@
 .tb-task .tt-memo { margin-top:8px; background:var(--surface); padding:12px 14px; border-radius:10px; }
 .tb-task .tt-memo-label { display:flex; align-items:center; gap:6px; color:var(--muted); font-size:12px; font-weight:500; }
 .tb-task .tt-memo .tt-note { margin-bottom:0; }
+.tb-task .tt-format { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px; }
+.tb-task .tt-detail .tt-format button { color:var(--accent); font-size:13px; min-height:34px; }
+.tb-task .tt-detail .tt-note-editor textarea { margin-top:2px; }
+.tb-task .tt-progress {
+  font-size:12px; font-variant-numeric:tabular-nums; font-weight:600; color:var(--accent);
+  background:var(--accent-soft); border-radius:5px; padding:1px 5px; margin-inline-end:6px;
+}
+.tb-task .tt-check-item {
+  display:flex; gap:10px; align-items:flex-start; min-height:44px; padding:10px 1px;
+  cursor:pointer; line-height:1.6; overflow-wrap:anywhere;
+}
+.tb-task .tt-check-item + .tt-check-item { border-top:1px solid color-mix(in srgb,var(--border) 58%,transparent); }
+.tb-task .tt-memo .tt-check-item input { width:18px; height:18px; margin:2px; flex:none; cursor:inherit; }
+.tb-task .tt-check-item input:checked + span { color:var(--muted); text-decoration:line-through; }
+.tb-task .tt-check-item:has(input[aria-disabled=true]) { cursor:default; }
+.tb-task .tt-check-saving { animation:tt-show-saving .1s .3s both; }
+@keyframes tt-show-saving { from { opacity:0; } to { opacity:1; } }
+@media (pointer:coarse) {
+  .tb-task .tt-detail .tt-format button { min-height:44px; }
+}
 .tb-task .tt-note { white-space:pre-wrap; overflow:auto; max-height:16rem; line-height:1.7; margin:8px 0; font-size:14px; }
 .tb-task .tt-note-block .tt-actions { margin-bottom:0; }
 .tb-task .tt-date-edit { margin:16px 0; font-size:13px; }

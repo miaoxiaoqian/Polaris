@@ -43,6 +43,8 @@ New devices start with **Polaris Blue** in light mode. Choose **Settings → Gen
 
 Each task can have one category. Select **未分类** (Uncategorized) or the current category in the details to change it. Combine category, source and status filters. Quick additions inherit the selected category.
 
+Write one grocery item per line in the notes, select **Make checklist** and save. Check off each item as you shop. The list shows your progress and you decide when to close the task. [Watch the 13-second phone demo](assets/product/polaris-tasks/note-checklist.gif?raw=1).
+
 **清除截止时间** removes the deadline immediately. With session storage available, choose **继续编辑草稿** below the list to resume a new task after refreshing the same tab. Save before closing the window.
 
 Choose **逾期** to see open tasks past their deadline. If you set only a date, the task becomes overdue when the next day begins in your time zone. If you complete or reopen a personal task by mistake, choose **撤销** within 10 seconds.

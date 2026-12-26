@@ -4,6 +4,7 @@ import { deadlineParts, displayDeadline, dueAt, localDay, toDeadline } from "../
 import type { HubConnection } from "./connection.js";
 import { categoryInput, fillRecoveredFields } from "./task-drafts.js";
 import { useBackAction } from "./back-navigation.js";
+import { TaskMemo, TaskNoteEditor, type ChecklistChange } from "./TaskChecklist.js";
 import {
   compareTaskEdit,
   editedField,
@@ -24,7 +25,10 @@ export function useTaskFields(connection: HubConnection, summary?: Item) {
   const [attempt, retry] = useState(0);
   const [full, setFull] = useState<Awaited<ReturnType<HubConnection["taskFields"]>>>();
   const [failed, fail] = useState(false);
+  const cached = !!id && full?.id === id && full.revision === revision;
   useEffect(() => {
+    if (cached) return;
+    setFull(undefined);
     if (!id) return;
     const ctrl = new AbortController();
     fail(false);
@@ -39,7 +43,7 @@ export function useTaskFields(connection: HubConnection, summary?: Item) {
         if (!ctrl.signal.aborted) fail(true);
       });
     return () => ctrl.abort();
-  }, [connection, id, revision, attempt]);
+  }, [connection, id, revision, attempt, cached]);
   if (!id || !summary) return { item: summary };
   if (!full || full.id !== id || full.revision !== revision) {
     return { item: summary, pending: true, failed, retry: () => retry((v) => v + 1) };
@@ -56,7 +60,12 @@ export function useTaskFields(connection: HubConnection, summary?: Item) {
     item.criteria = full.criteria;
     item.result = full.result;
   }
-  return { item };
+  // A confirmed marker change updates the full note and preview together.
+  // Keep the scroll position, even when checking the last row of a long list.
+  const accept = (notes: string, next: number) => {
+    setFull((row) => row?.id === id && row.revision === revision ? { ...row, notes, revision: next } : row);
+  };
+  return { item, accept };
 }
 
 // Plain Enter stays a new line in notes and acceptance criteria. The title
@@ -422,6 +431,7 @@ export function NoteFields({
   now,
   edit: stored,
   schedule,
+  mark,
   update,
   save,
 }: {
@@ -431,6 +441,7 @@ export function NoteFields({
   now: number;
   edit?: Edit;
   schedule?: (item: Item) => void;
+  mark?: (change: ChecklistChange) => Promise<boolean>;
   update: (edit?: Edit) => void;
   save: (fields: Edit) => Promise<boolean>;
 }) {
@@ -517,15 +528,7 @@ export function NoteFields({
           </button>
         </div>
         {notes ? (
-          <div className="tt-memo">
-            <div className="tt-memo-label">
-              <NotebookPen size={14} />
-              备注
-            </div>
-            <div className="tt-note" dir="auto">
-              {notes}
-            </div>
-          </div>
+          <TaskMemo item={item} disabled={working} mark={mark} />
         ) : (
           <button type="button" className="tt-quiet tt-note-add" disabled={working} onClick={begin}>
             <NotebookPen size={15} />
@@ -575,18 +578,7 @@ export function NoteFields({
             change={(category) => setField({ category })}
           />
         )}
-        <label>
-          备注
-          <textarea
-            aria-label="详细备注"
-            className="tt-notes"
-            autoFocus={!focusCategory}
-            maxLength={4000}
-            placeholder="补充背景、链接或检查清单"
-            value={edit.notes}
-            onChange={(e) => setField({ notes: e.target.value })}
-          />
-        </label>
+        <TaskNoteEditor focus={!focusCategory} value={edit.notes} change={(notes) => setField({ notes })} />
         <small>备注保存在任务中，不会发给 Agent。</small>
         {personal && <Requirements value={edit.criteria} change={(criteria) => setField({ criteria })} />}
         {changed && !stale && <p role="status">已合并另一端的更改，请核对后保存。</p>}

@@ -114,6 +114,25 @@ it("keeps a paired owner's CLI, todo list and agent workflow on the same record"
     expect(cleared).toMatchObject({ notes: memo, deadline: today, criteria: "列出日期" });
     expect((await cli("inbox", "--category", "跟进")).items).toEqual([]);
     await expect(cli("list", "--category", category)).rejects.toThrow(/不支持 --category/);
+    const note = "周四取货\n- [ ] 水果\n- [x] 燕麦";
+    const listId = (await cli("todo", "--text", "购物", "--notes", note)).createdId;
+    expect(await cli("checklist", listId)).toEqual({
+      id: listId, revision: 1, checked: 1, total: 2,
+      items: [{ item: 1, text: "水果", done: false }, { item: 2, text: "燕麦", done: true }],
+    });
+    const mark = (...flags: string[]) => cli("checklist", "--task", listId, ...flags);
+    await expect(mark("--item", "0", "--done", "yes", "--revision", "1")).rejects.toThrow(/--item/);
+    await expect(mark("--item", "1", "--done", "no")).rejects.toThrow(/--revision/);
+    await expect(mark("--item", "1", "--done", "maybe", "--revision", "1")).rejects.toThrow(/--done/);
+    await expect(mark("--revision", "1")).rejects.toThrow(/--item/);
+    await expect(mark("--notes", "改整条")).rejects.toThrow(/不支持/);
+    expect(await mark("--item", "1", "--done", "yes", "--revision", "1")).toEqual({
+      id: listId, revision: 2, item: 1, done: true, checked: 2, total: 2,
+    });
+    await expect(mark("--item", "1", "--done", "no", "--revision", "1")).rejects.toThrow();
+    expect((await cli("item", listId)).notes).toEqual(note.replace("[ ]", "[x]"));
+    expect(await mark("--item", "1", "--done", "no", "--revision", "2")).toMatchObject({ checked: 1 });
+    expect((await cli("item", listId)).notes).toBe(note);
   } finally {
     log.mockRestore();
     err.mockRestore();

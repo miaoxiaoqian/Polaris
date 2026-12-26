@@ -52,6 +52,8 @@ import {
   useTaskFields,
 } from "./TaskFields.js";
 import MobileTalk from "./MobileTalk.js";
+import { TaskNoteEditor, type ChecklistChange } from "./TaskChecklist.js";
+import { checklistPreview } from "./task-note.js";
 import TaskChannels from "./TaskChannels.js";
 import { t } from "./i18n.js";
 import UnlistedTaskEdits from "./UnlistedTaskEdits.js";
@@ -686,20 +688,23 @@ function Board({
   ]);
   const refresh = useCallback(
     async (
-      input?: Record<string, string>,
+      command?: Record<string, string>,
       {
         manual,
         quickAdd,
         checkTitle,
         undoing,
+        checklist,
       }: {
         manual?: boolean;
         quickAdd?: boolean;
         checkTitle?: string;
         undoing?: boolean;
+        checklist?: ChecklistChange & { accept?: (notes: string, revision: number) => void };
       } = {},
     ): Promise<boolean> => {
       if (writing.current || connection.state.status !== "online") return false;
+      const input: Record<string, string> | undefined = checklist ? { op: "checklist" } : command;
       if (!input && !manual && reading.current && reading.current === seq.current) return false;
       if (input) {
         writing.current = input;
@@ -712,6 +717,28 @@ function Board({
       const origin = navigation.current;
       if (!input) reading.current = request;
       try {
+        if (checklist) {
+          const { request: target, notes, progress } = checklist;
+          const revision = await connection.taskChecklist(target, progress);
+          if (request !== seq.current) return false;
+          const apply = (board: TaskData) => {
+            const items = board.items.map((row) => {
+              if (row.id !== target.id || row.revision !== target.revision) return row;
+              // Markers are one character wide. Preserve the host's preview
+              // boundary, including surrogate pairs before the changed line.
+              return { ...row, revision, notes: notes.slice(0, row.notes?.length ?? 0), checklist: progress };
+            });
+            return { ...board, items, signature: undefined };
+          };
+          checklist.accept?.(notes, revision);
+          if (lastRead.current) {
+            lastRead.current = apply(lastRead.current);
+            setData(lastRead.current);
+          }
+          setMatches((prev) => prev && { ...prev, data: apply(prev.data) });
+          invalidateQuery((v) => v + 1);
+          return true;
+        }
         const next = await connection.taskPanel(input, {
           focus: selectedRef.current || undefined,
           previous: manual ? undefined : lastRead.current,
@@ -811,11 +838,15 @@ function Board({
                   : "此主机没有启用任务插件，请切换到任务版主机。"
                 : code === 403
                   ? "仅主机所有者可访问任务。"
-                  : code === 409
-                    ? undoing
-                      ? "任务已更新，未撤销。请刷新清单核对。"
-                      : "任务已变化或 Agent 离线，请刷新后核对。"
-                    : "无法连接任务主机，正在重试。",
+                  : checklist
+                    ? code === 409
+                      ? t("这份清单已更新，本次勾选没有保存。请刷新后核对。")
+                      : t("暂时无法确认清单是否保存，请刷新后核对。")
+                    : code === 409
+                      ? undoing
+                        ? "任务已更新，未撤销。请刷新清单核对。"
+                        : "任务已变化或 Agent 离线，请刷新后核对。"
+                      : "无法连接任务主机，正在重试。",
           );
           if (paused) {
             setData(undefined);
@@ -1110,6 +1141,7 @@ function Board({
       edit={edits?.get(item.id)}
       schedule={data.dateOnly && !ended(item) ? schedule : undefined}
       working={working}
+      mark={ownerOnline ? (change) => refresh(undefined, { checklist: { ...change, accept: fields.accept } }) : undefined}
       update={(next) => setEdit(item.id, next, next ? undefined : edits?.get(item.id))}
       save={(fields) =>
         refresh({
@@ -1671,17 +1703,7 @@ function Board({
                         change={(category) => changeDraft({ category })}
                       />
                     )}
-                    <label>
-                      备注 <small>不会发给 Agent</small>
-                      <textarea
-                        className="tt-notes"
-                        aria-label="详细备注"
-                        maxLength={4000}
-                        value={draft.notes}
-                        onChange={(e) => changeDraft({ notes: e.target.value })}
-                        placeholder="可选，记录背景、链接或检查清单"
-                      />
-                    </label>
+                    <TaskNoteEditor create value={draft.notes} change={(notes) => changeDraft({ notes })} />
                     <Requirements value={draft.criteria} change={(criteria) => changeDraft({ criteria })} />
                   </>
                 )}
@@ -1980,7 +2002,8 @@ const TaskRow = memo(function TaskRow({
           ) : (
             (item.notes || description) && (
               <span className="tt-snippet" dir="auto">
-                {item.notes || description}
+                {item.checklist && <span className="tt-progress">{item.checklist.checked}/{item.checklist.total}</span>}
+                {item.notes && item.checklist ? checklistPreview(item.notes) : item.notes || description}
                 {item.more_notes ? "…" : ""}
               </span>
             )

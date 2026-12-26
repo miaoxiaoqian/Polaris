@@ -63,6 +63,38 @@ describe("schedule reads, to-do saves and brief consent have a bounded wait with
   });
 });
 
+it("never replays a stalled checklist write or accepts a mismatched or previous owner's receipt", async () => {
+  const { value, internal } = connection();
+  const input = { id: "todo", item: 3, done: true, revision: 1 };
+  const progress = { checked: 2, total: 3 };
+  const mark = () => value.taskChecklist(input, progress);
+  await expect(mark()).rejects.toThrow();
+  expect(network.calls).toHaveLength(0);
+  Object.assign(value.state, { status: "online", user: { id: "owner", role: "owner" } });
+  network.mode = "stall-body";
+  const outcome = mark().catch(error => error);
+  await vi.advanceTimersByTimeAsync(12000);
+  expect(await outcome).toMatchObject({ status: 408, code: "task_request_timeout" });
+  expect(internal.httpMutations).toBe(0);
+  const receipt = { ...input, ...progress, revision: 2 };
+  network.body.shift()?.(receipt);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(network.calls).toHaveLength(1);
+  expect(network.calls[0]?.route).toBe("/api/task-panel/checklist");
+  expect(JSON.parse(String(network.calls[0]?.init.body))).toEqual(input);
+  for (const change of [{ id: "other" }, { revision: 1 }, { item: 2 }, { done: false }, { total: 4 }, { checked: 1 }]) {
+    const done = mark();
+    await vi.advanceTimersByTimeAsync(0);
+    network.body.shift()?.({ ...receipt, ...change });
+    await expect(done).rejects.toThrow("task_response_mismatch");
+  }
+  const pending = mark();
+  await vi.advanceTimersByTimeAsync(0);
+  Object.assign(value.state, { user: { id: "another", role: "owner" } });
+  network.body.shift()?.(receipt);
+  await expect(pending).rejects.toThrow("主机授权已变化");
+});
+
 it("bounds an owner-initiated Feishu inspection, without retries or a late result", async () => {
   const { value, internal } = connection();
   const check = () => value.taskFeishuCheck("binding", new AbortController().signal);

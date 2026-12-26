@@ -1,4 +1,5 @@
 import { dayBounds } from "../../src/task-deadline.js";
+import type { ChecklistProgress, ChecklistReceipt, ChecklistRequest } from "../../src/task-checklist.js";
 import { pairingRemaining } from "./pairing-time.js";
 import { ENGINE_TASK_DETAILS_CAPABILITY } from "../../src/client-protocol/engine-tasks.js";
 import { TEAMWORK_CAPABILITY } from "../../src/client-protocol/teamwork.js";
@@ -2516,6 +2517,23 @@ export class HubConnection {
     signal.throwIfAborted();
     if (this.state.user?.id !== owner || this.state.user.role !== "owner" || this.state.status !== "online" || this.isReadOnly) throw new Error("主机授权已变化");
     return feishuCheckSchema.parse(result);
+  }
+  async taskChecklist(input: ChecklistRequest, expected: ChecklistProgress) {
+    const owner = this.state.user?.id;
+    const authorized = () => owner && this.state.user?.id === owner && this.state.user.role === "owner" &&
+      this.state.status === "online" && !this.isReadOnly;
+    if (!authorized()) throw new Error("需要在线主机和所有者权限");
+    const receipt = await this.httpRequest<ChecklistReceipt>(
+      "/api/task-panel/checklist",
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) },
+      { ms: 12000, code: "task_request_timeout" },
+    );
+    if (!authorized()) throw new Error("主机授权已变化");
+    // The UI only submits actual changes to the displayed revision.
+    if (receipt?.id !== input.id || receipt.item !== input.item || receipt.done !== input.done ||
+      receipt.revision !== input.revision + 1 || receipt.checked !== expected.checked || receipt.total !== expected.total)
+      throw new Error("task_response_mismatch");
+    return receipt.revision;
   }
   taskFields(id: string, signal: AbortSignal) {
     return this.httpRequest<import("./task-edit.js").TaskFields & { id: string; revision: number; result?: string }>(

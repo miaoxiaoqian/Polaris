@@ -39,6 +39,14 @@ host saved the sample with timers disabled. Its three history entries are
 synthetic. The captures used no personal plan or external channel.
 See the [weekly setup guide](../../../docs/polaris/11-user-guide.md#每周选几天).
 
+## Private note checklist
+
+The [phone recording](note-checklist.gif) runs for 12.95 seconds at 585 × 1206.
+Open a grocery task, turn three lines of notes into a checklist and save.
+Check off eggs and bananas. The list now shows 2/3 with the task still open.
+The taps use an isolated Chromium session with a paired local host and
+three fictional tasks. No agent ran. See the [checklist guide](../../../docs/polaris/11-user-guide.md#在备注里逐项勾选).
+
 ## Feishu inbox check
 
 The [read-only check](feishu-check.gif) runs for 7.6 seconds at 585 × 1008.

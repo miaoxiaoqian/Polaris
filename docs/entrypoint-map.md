@@ -978,6 +978,14 @@ of task intake and progress notices. The private channel bridge in
 `src/hub/task-panel/mobile.ts` recognizes the brief commands before
 dispatch to an agent. See [scheduled task management](#app-scheduled-task-management).
 
+Personal checklists use Markdown in the same note. `src/task-checklist.ts`
+identifies entries for the UI, host and `superagent checklist ID`.
+`client/src/TaskChecklist.tsx` formats selections and displays complete
+notes. The owner-only `POST /api/task-panel/checklist` sets one box by
+task ID, revision and one-based ordinal. Check `task-checklist.test.ts`,
+`task-note.test.ts`, `checklist-http.test.mjs`, `superagent-cli.test.ts`,
+`task-checklist.spec.ts` and `schedules.spec.ts` for coverage.
+
 Task categories are optional personal metadata on the same task ID.
 `board.ts` migrates the field and `list.ts` applies category and status
 filters before pagination. Cover both empty and omitted values with

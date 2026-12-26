@@ -24,6 +24,21 @@ node task-plugin/start.mjs --smoke
 - [手机命令](../../task-plugin/tests/mobile-actions.test.mjs)覆盖自然说法、跨日延迟、早到和迟到的编号、含多个日期或多个编号的指令。[私聊回信](../../task-plugin/tests/mobile-chat.test.mjs)检查回信丢失后不能再用旧编号。
 - [字段冲突](../../client/tests/task-edit-conflict.test.tsx)先在另一端修改备注和分类，再在本端清除分类或填写新分类。分别选择保留本地或另一端的备注。四种组合都应保留新分类和本地期限。
 
+### 备注清单
+
+在根目录运行以下命令。浏览器需要已构建的客户端及可用的 Playwright Chromium。
+
+```bash
+npx --no-install vitest run tests/task-checklist.test.ts tests/superagent-cli.test.ts tests/client-screen-request-timeout.test.ts client/tests/task-note.test.ts client/tests/task-edit-conflict.test.tsx
+node --import tsx --test task-plugin/tests/checklist-http.test.mjs task-plugin/tests/board.test.mjs
+npm run build --prefix client
+(cd client && npm run test:e2e -- e2e/task-checklist.spec.ts e2e/schedules.spec.ts e2e/schedule-form.spec.ts --workers=1)
+```
+
+- [主机与 CLI](../../task-plugin/tests/checklist-http.test.mjs)覆盖未授权、非所有者、重复提交、任务重排、同名项、跨页定位和长备注截断。另用[命令行](../../tests/superagent-cli.test.ts)先读序号，再勾选和取消。主任务仍是待办。
+- [配对浏览器](../../client/e2e/task-checklist.spec.ts)在 390 和 1360 像素宽度验证选区、撤销转换、输入法、长度限制、65 项滚动位置、延迟回执、长备注搜索及旧主机。检查 409 后重新读取，不能把操作套到新插入的行。
+- [定时回复](../../client/e2e/schedules.spec.ts)使用临时主机和模拟 Agent，分别返回普通文字和带方框的采购清单。手机先保存、逐项勾选、改名，再查看原消息。每种情形只执行一次、保存一条待办。该结果只覆盖模拟回复和浏览器，不代表真实模型必然按示例排版。
+
 ## 定时任务
 
 在仓库根目录完成构建。先运行只读预览。随后在临时主机和浏览器测试夹具上验证。Playwright 需可用的 Chromium。

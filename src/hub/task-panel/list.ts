@@ -3,6 +3,7 @@ import type { HubDatabase } from "../database.js";
 import { normalizeCronTimezone } from "../../state/cron-timezone.js";
 import type { TaskState } from "../../superagent/types.js";
 import { dueAt, localDay, validDeadline } from "../../task-deadline.js";
+import { checklistEntries, checklistProgress, type ChecklistProgress } from "../../task-checklist.js";
 
 export type PanelView = {
   search?: string;
@@ -32,6 +33,7 @@ type Row = {
   deadline?: string;
   revision?: number;
   notes?: string;
+  checklist?: ChecklistProgress;
   category?: string;
   updated_at: number;
 };
@@ -270,7 +272,9 @@ export async function readBoard(db: HubDatabase, owner: string, view?: PanelView
   const metadata = view?.mobile
     ? ",d.deadline,NULLIF(d.category,'') AS category,COALESCE(d.revision,0) AS revision"
     : view
-      ? ",d.deadline,NULLIF(d.category,'') AS category,substr(d.notes,1,120) AS notes,length(d.notes)>120 AS more_notes,COALESCE(d.revision,0) AS revision"
+      ? `,d.deadline,NULLIF(d.category,'') AS category,substr(d.notes,1,120) AS notes,
+        length(d.notes)>120 AS more_notes,COALESCE(d.revision,0) AS revision,
+        CASE WHEN length(d.notes)>120 AND instr(d.notes,'[')>0 THEN d.notes END AS checklist_source`
       : "";
   const origin =
     view && !view.mobile
@@ -286,7 +290,7 @@ export async function readBoard(db: HubDatabase, owner: string, view?: PanelView
       ? `substr(i.text,1,200) AS text,substr(i.criteria,1,80) AS criteria,substr(i.result,1,200) AS result,
        (length(i.text)>200 OR length(i.criteria)>80 OR length(COALESCE(i.result,''))>200) AS more_content`
       : "i.text,i.criteria,i.result";
-  const rows: Row[] = [];
+  const rows: (Row & { checklist_source?: string | null })[] = [];
   if (inbox.length)
     rows.push(
       ...(await db.all<Row>(
@@ -314,6 +318,13 @@ export async function readBoard(db: HubDatabase, owner: string, view?: PanelView
   const index = new Map(rows.map((r) => [r.id, r]));
   const items = keys.map((key) => {
     const item = index.get(key.id)!;
+    // Only a count may leave the host in addition to the existing preview.
+    // Parse after paging, never against a note cut through a code fence.
+    if (view && !view.mobile) {
+      const entries = checklistEntries(item.checklist_source ?? item.notes ?? "");
+      delete item.checklist_source;
+      if (entries.length) item.checklist = checklistProgress(entries);
+    }
     item.state = key.state;
     if (key.managed) {
       item.needs_acceptance = key.needs_acceptance;

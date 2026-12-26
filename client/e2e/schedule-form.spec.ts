@@ -177,6 +177,7 @@ test("the daily example fills only a draft and validates the time before any wri
   await expect(field("任务名称")).toHaveValue("我的计划");
   await expect(text).toHaveValue(/Asia\/Shanghai.*每日计划\.md/);
   await expect(text).toHaveValue(/库存.*差额/);
+  await expect(text).toHaveValue(/- \[ \] .*名称和数量.*普通文字/);
   await expect(button("填入训练和采购示例")).toHaveCount(0);
   await expect(target).toHaveValue("result");
   await expect(dialog.locator(".schedule-preview time")).toHaveAttribute("datetime", "2035-01-06T23:30:00.000Z");

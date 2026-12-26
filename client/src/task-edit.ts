@@ -1,4 +1,5 @@
 import type { TaskState } from "../../src/superagent/types.js";
+import type { ChecklistProgress } from "../../src/task-checklist.js";
 
 export const status = {
   queued: "待处理",
@@ -31,6 +32,7 @@ export type TaskItem = {
   deadline?: string | null;
   category?: string;
   notes?: string | null;
+  checklist?: ChecklistProgress;
   more_notes?: number;
   more_content?: number;
   version?: number;

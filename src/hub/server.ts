@@ -3343,6 +3343,15 @@ export class HubServer {
         }
         return;
       }
+      if (route === "/api/task-panel/checklist") {
+        await requireOwner();
+        if (!this.taskPanel) throw new HubError("tasks_unavailable", 503);
+        if (req.method !== "POST") throw new HubError("method_not_allowed", 405);
+        res.setHeader("Cache-Control", "no-store");
+        const input = await this.jsonBody(req, 2048);
+        await reply(200, await this.taskPanel.board.markChecklist(userId, input, validateInQueue));
+        return;
+      }
       if (route === "/api/task-panel") {
         await requireOwner();
         if (!this.taskPanel) throw new HubError("tasks_unavailable", 503);

@@ -250,6 +250,7 @@ export const HOST_CLI_HELP = `Polaris · 桌面与命令行共用同一台任务
   superagent todo --text 内容 [--due YYYY-MM-DD] [--notes 备注] [--criteria 验收要求] [--category 分类] [--request-id UUID]
   superagent chat --conversation ID --message ID     将指定聊天消息加入清单
   superagent item ID                       读取完整备注、截止时间、分类和 revision
+  superagent checklist ID [--item N --done yes|no --revision N]  查看或勾选备注清单，序号从 1 开始
   superagent edit ID --revision N [--text 内容] [--due 日期] [--notes 备注] [--criteria 验收要求] [--category 分类]
     inbox 省略 --category 查询全部分类，--category "" 只查未分类。edit ID --revision N --category "" 清空分类。
   superagent check|reopen ID --revision N    勾选或重新打开个人待办
@@ -444,6 +445,7 @@ export async function runHostCli(argv: string[]): Promise<void> {
     member: { type: "string" }, history: { type: "string" }, "new-session": { type: "boolean" }, "needs-you": { type: "boolean" },
     criteria: { type: "string" }, notes: { type: "string" }, due: { type: "string" }, "expected-version": { type: "string" },
     source: { type: "string" }, category: { type: "string" }, page: { type: "string" },
+    item: { type: "string" }, done: { type: "string" },
     "confirm-group": { type: "string" }, channel: { type: "string" },
     "project-id": {type:"string"}, decompose: {type:"boolean"}, "independent-review": {type:"boolean"},
     state: { type: "string" }, scope: { type: "string" }, auto: { type: "boolean" }, "confirm-side-effect": { type: "boolean" },

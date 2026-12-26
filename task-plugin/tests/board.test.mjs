@@ -321,6 +321,31 @@ test("personal todos keep dates and full private notes across checks, edits, a r
   assert.equal((await read())[0].deadline, "");
 });
 
+test("checking the last private item after assignment leaves execution and review untouched", async (t) => {
+  const { board, store, act, engine } = await env(t);
+  const text = "整理访谈";
+  const id = await act({ op: "create", requestId: crypto.randomUUID(), text,
+    notes: "私人备忘\n- [ ] 保留本地副本\n- [x] 核对样本", category: "项目资料" });
+  await act({ op: "dispatch", id, botId: "agent_test", revision: "1" });
+  const before = (await engine.taskDetail("owner", id)).task;
+  const expected = { id, revision: 1, item: 1, done: true };
+  await assert.rejects(board.markChecklist("owner", expected, async () => { throw Error("session revoked"); }));
+  const mark = () => board.markChecklist("owner", expected, async () => {});
+  const race = await Promise.allSettled([mark(), mark()]);
+  assert.equal(race.filter((r) => r.status === "fulfilled").length, 1);
+  assert.match(race.find((r) => r.status === "rejected").reason.message, /conflict/);
+  const [row] = (await board.read("owner", {})).items;
+  assert.deepEqual(row.checklist, { checked: 2, total: 2 });
+  assert.equal(row.id, id);
+  assert.equal(row.revision, 2);
+  assert.equal(row.state, "active");
+  assert.deepEqual((await engine.taskDetail("owner", id)).task, before);
+  const pending = await store.pendingForBot("agent_test");
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].blocks[0].text, text);
+  assert.doesNotMatch(JSON.stringify(pending), /私人备忘|本地副本|项目资料|核对样本/);
+});
+
 test("rescheduling changes only the deadline and requires the current owner revision", async (t) => {
   const { board, store, act } = await env(t);
   const text = "整理访谈";

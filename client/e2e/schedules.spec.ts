@@ -231,8 +231,8 @@ test("a paired phone watches a real timer start and finish, then opens the singl
   }
 });
 
-test("save a private schedule answer once, then find the original from the paired phone's task list", async ({ browser }) => {
-  const reply = "今日采购\n番茄 2 个\n待确认：燕麦库存";
+for (const checklist of [false, true]) test(`save a private schedule answer once, then find the original from the paired phone's task list (${checklist ? "checklist" : "plain"})`, async ({ browser }) => {
+  const reply = "今日采购\n" + (checklist ? "- [ ] " : "") + "番茄 2 个\n待确认：燕麦库存";
   let turns = 0;
   const { hub, store, scheduler, close } = await scheduleHost(async () => {
     turns++;
@@ -275,15 +275,26 @@ test("save a private schedule answer once, then find the original from the paire
     await card.getByRole("button", { name: "查看待办" }).click();
     const detail = phone.getByRole("region", { name: "任务详情" });
     await expect(detail.getByRole("heading", { name: "下班买菜" })).toBeVisible();
-    await expect(detail).toContainText(reply);
+    const tomatoes = detail.getByRole("checkbox", { name: "番茄 2 个" });
+    if (checklist) {
+      await expect(detail).toContainText("待确认：燕麦库存");
+      await expect(detail.locator(".tt-memo").getByRole("checkbox")).toHaveCount(1);
+      await tomatoes.tap();
+      await expect(tomatoes).toBeChecked();
+      await expect(detail.locator(".tt-progress")).toHaveText("1/1");
+    } else {
+      await expect(detail).toContainText(reply);
+      await expect(tomatoes).toHaveCount(0);
+    }
     await expect(detail.getByRole("button", { name: "设置截止时间" })).toBeVisible();
     await expect(detail.getByRole("button", { name: "修改分类 · 未分类" })).toBeVisible();
     await expect(detail.getByRole("button", { name: "复制标题" })).toBeVisible();
     await detail.getByRole("button", { name: "编辑", exact: true }).click();
     await detail.getByRole("textbox", { name: "任务名称" }).fill("下班去超市");
-    await expect(detail.getByRole("textbox", { name: "详细备注" })).toHaveValue(reply);
+    await expect(detail.getByRole("textbox", { name: "详细备注" })).toHaveValue(reply.replace("- [ ] ", "- [x] "));
     await detail.getByRole("button", { name: "保存", exact: true }).click();
     await expect(detail.getByRole("heading", { name: "下班去超市" })).toBeVisible();
+    if (checklist) await expect(tomatoes).toBeChecked();
     await detail.getByRole("button", { name: "查看原消息" }).click();
     await expect(phone.locator("[data-message-id]").getByText("番茄 2 个", { exact: false }).first()).toBeVisible();
     expect(turns).toBe(1);
