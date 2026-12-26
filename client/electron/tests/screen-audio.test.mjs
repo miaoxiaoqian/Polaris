@@ -661,9 +661,9 @@ test('ScreenIndicator, indicator page, and tray menu surface sound sharing in zh
   });
   await lifecycle.start();
   lifecycle.setSharing([{ deviceName: 'Phone', controlling: false, audio: true }]);
-  assert.equal(tooltip, 'TaroBird · 正在共享屏幕和声音');
+  assert.equal(tooltip, 'Polaris · 正在共享屏幕和声音');
   assert.ok(menuTemplate.some(item => item.label === '正在共享屏幕和声音：Phone（查看中）'));
   lifecycle.setSharing([{ deviceName: 'Phone', controlling: true, audio: false }]);
-  assert.equal(tooltip, 'TaroBird · 正在共享屏幕');
+  assert.equal(tooltip, 'Polaris · 正在共享屏幕');
   assert.ok(menuTemplate.some(item => item.label === '正在共享屏幕：Phone（控制中）'));
 });

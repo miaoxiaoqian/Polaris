@@ -20,6 +20,12 @@ test("fresh browser contexts reach pairing without loading chat or the Markdown 
         const page = await context.newPage();
         const errors: string[] = []; page.on("pageerror", (error) => errors.push(error.message));
         await page.addInitScript(() => {
+          // A caught eval probe still raises a CSP event, but no pageerror.
+          const violations: string[] = [];
+          document.addEventListener("securitypolicyviolation", event => {
+            violations.push(event.blockedURI === "eval" ? `${event.effectiveDirective} (eval)` : event.effectiveDirective);
+          });
+          Object.assign(window, { startupViolations: violations });
           const tick = () => {
             const button = [...document.querySelectorAll("button")].find((node) => node.textContent === "配对此设备");
             if (!button || !button.getBoundingClientRect().height || button.disabled) { requestAnimationFrame(tick); return; }
@@ -27,8 +33,11 @@ test("fresh browser contexts reach pairing without loading chat or the Markdown 
           };
           requestAnimationFrame(tick);
         });
-        await page.goto(hub.url);
+        const response = await page.goto(hub.url);
+        const directives = response?.headers()["content-security-policy"]?.split(";").map(value => value.trim());
+        expect(directives).toContain("script-src 'self'");
         await page.waitForFunction(() => "pairingReadyMs" in window);
+        expect(await page.evaluate(() => (window as Window & { startupViolations: string[] }).startupViolations)).toEqual([]);
         samples.push(await page.evaluate(() => {
           const scripts = (performance.getEntriesByType("resource") as PerformanceResourceTiming[]).filter((entry) => new URL(entry.name).pathname.endsWith(".js"));
           return { readyMs: (window as unknown as { pairingReadyMs: number }).pairingReadyMs, scriptBytes: scripts.reduce((sum, entry) => sum + entry.decodedBodySize, 0), scripts: scripts.map((entry) => new URL(entry.name).pathname) };

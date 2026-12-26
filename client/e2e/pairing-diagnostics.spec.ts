@@ -53,7 +53,7 @@ for (const locale of ["zh", "en"] as const) {
       name: "tailscale connection refused (host not running)",
       route: { name: "Tailscale" as const, url: "https://100.64.0.1:8788" },
       errorCode: "native_connection_refused",
-      zh: /已连通 Tailscale 地址，但主机拒绝了连接.*TaroBird/,
+      zh: /已连通 Tailscale 地址，但主机拒绝了连接.*Polaris/,
       en: /Reached the Tailscale address, but the host refused the connection/,
     },
     {
@@ -230,8 +230,9 @@ test("pairing handles native lifecycle errors and clears stale Tailscale hint af
   await expect(alert).not.toContainText("Tailscale");
 });
 
-test("ADHD board panes do not duplicate actionable route diagnoses across offline-banner and error-banner", async ({ page }) => {
+test("board panes show one actionable error and put routine outages in connection details", async ({ page }) => {
   test.setTimeout(90_000);
+  await page.clock.install();
   const root = await mkdtemp(path.join(os.tmpdir(), "diag-adhd-pane-"));
   const clientDir = path.resolve("dist");
   const hub = await HubServer.start({ stateDir: root, clientDir });
@@ -259,12 +260,22 @@ test("ADHD board panes do not duplicate actionable route diagnoses across offlin
     );
     await hub.close();
     await expect(card.locator(".error-banner")).toContainText("主机身份校验未通过", { timeout: 15_000 });
-    await expect(card.locator(".offline-banner")).toBeVisible();
-    await expect(card.locator(".offline-banner")).not.toContainText("主机身份校验未通过");
+    const notice = card.locator(".desktop-offline-notice");
+    await expect(notice).toBeVisible();
+    await notice.locator("summary").click();
+    await expect(notice).not.toContainText("主机身份校验未通过");
+    await expect(card.getByText(/主机身份校验未通过/)).toHaveCount(1);
 
-    // Routine non-actionable diagnosis renders in offline-banner ONLY, not in error-banner.
     await page.unroute("**/health");
-    await expect(card.locator(".offline-banner")).toContainText("无法连接到本机 TaroBird 主机", { timeout: 15_000 });
+    // Identity mismatches back off for 15–60 seconds. Wait for the next
+    // real probe after advancing only the test page's retry timer.
+    await Promise.all([
+      page.waitForRequest("**/health", { timeout: 10_000 }),
+      page.clock.fastForward(60_001),
+    ]);
+    const reason = notice.locator(".connection-notice-reason");
+    await expect(reason).toContainText("无法连接到本机 Polaris 主机", { timeout: 15_000 });
+    await expect(reason).toBeVisible();
     await expect(card.locator(".error-banner")).toHaveCount(0);
   } finally {
     await page.close();
@@ -305,7 +316,7 @@ test("real Hub pairing surfaces expired invite explanation and saved phone conne
     await expect(notice).toBeVisible();
     expect((await notice.boundingBox())!.height).toBeLessThanOrEqual(46);
     await notice.locator("summary").click();
-    await expect(notice.locator(".connection-notice-reason")).toContainText("无法连接到本机 TaroBird 主机");
+    await expect(notice.locator(".connection-notice-reason")).toContainText("无法连接到本机 Polaris 主机");
   } finally {
     await page.close();
     await hub.close();

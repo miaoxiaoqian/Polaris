@@ -160,7 +160,7 @@ test("relay-only Cloudflare and mixed invites show accurate summary labels inste
   await page.getByRole("button", { name: "粘贴连接信息", exact: true }).click();
   await page.getByLabel("配对信息", { exact: true }).fill(cfOnly);
   await page.getByRole("button", { name: "使用配对信息", exact: true }).click();
-  await expect(page.locator(".pairing-import")).toContainText("Cloudflare Tunnel");
+  await expect(page.locator(".pairing-import")).toContainText("Cloudflare Tunnel · hub.example.com");
   await expect(page.locator(".pairing-import")).not.toContainText("VPS 中转");
 
   const mixed = pairingLink({
@@ -171,5 +171,16 @@ test("relay-only Cloudflare and mixed invites show accurate summary labels inste
   await page.getByRole("button", { name: "更换连接信息", exact: true }).click();
   await page.getByLabel("配对信息", { exact: true }).fill(mixed);
   await page.getByRole("button", { name: "使用配对信息", exact: true }).click();
-  await expect(page.locator(".pairing-import")).toContainText("VPS 中转 · Cloudflare Tunnel");
+  await expect(page.locator(".pairing-import")).toContainText("VPS 中转 · Cloudflare Tunnel · relay.example.com · hub.example.com");
+
+  const vpsOnly = pairingLink({
+    v: 1, kind: "connect", hubPublicKey: "k".repeat(44),
+    routes: [{ name: "VPS", url: "https://relay.example.com" }], invite: "c".repeat(43),
+  });
+  await page.getByRole("button", { name: "更换连接信息", exact: true }).click();
+  await page.getByLabel("配对信息", { exact: true }).fill(vpsOnly);
+  await page.getByRole("button", { name: "使用配对信息", exact: true }).click();
+  await expect(page.locator(".pairing-import")).toContainText("VPS 中转 · relay.example.com");
+  await expect(page.locator(".pairing-import")).not.toContainText("Cloudflare");
+  await expect(page.getByRole("button", { name: "下一步：配对此设备", exact: true })).toBeVisible();
 });

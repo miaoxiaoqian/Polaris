@@ -180,7 +180,8 @@
   border:1px solid var(--border); border-radius:4px; background:var(--bg);
 }
 .tb-task .tt-tools input { flex:1; height:100%; padding:0; outline:none; color:var(--text); }
-.tb-task .tt-tools select { height:35px; flex:none; width:102px; }
+/* Reserve four full-width characters plus padding and the dropdown arrow. */
+.tb-task .tt-tools select { height:35px; flex:none; width:max(102px, calc(4em + 44px)); }
 .tb-task .tt-tools select[data-selected=true] { color:var(--accent); border-color:currentColor; }
 .tb-task .tt-tabs { gap:18px; border-bottom:1px solid var(--border); flex:none; overflow:auto; scrollbar-width:none; }
 .tb-task .tt-tabs button {

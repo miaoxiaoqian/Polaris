@@ -80,7 +80,7 @@ for (const width of [390, 1360]) test(`find pending decisions among tasks at ${w
     await expect(row(ordinary)).toHaveCount(0);
     await expect(task.locator(".tt-line input[type=checkbox]")).toHaveCount(0);
     await capture("only");
-    for (const testWidth of (phone ? [320, 350, 375, 390] : [598, 728, 956, 990, 1024, 1100, 1360])) {
+    for (const testWidth of (phone ? [320, 350, 375, 460, 390] : [598, 728, 812, 844, 956, 990, 1024, 1100, 1360])) {
       await page.setViewportSize({ width: testWidth, height: 844 });
       const layout = await tabs.evaluate(el => {
         const probe = el.cloneNode(true) as HTMLElement;
@@ -102,6 +102,15 @@ for (const width of [390, 1360]) test(`find pending decisions among tasks at ${w
         }
       });
       expect(layout, String(testWidth)).toEqual({ fits: true, labels: 7, clickable: true });
+      // Native selects can ellipsize four full-width characters without
+      // making their scrollWidth exceed their clientWidth.
+      const slots = await task.locator(".tt-tools select").evaluateAll(filters => filters.map(filter => {
+        const style = getComputedStyle(filter);
+        const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+        return (filter.clientWidth - padding) / parseFloat(style.fontSize);
+      }));
+      expect(slots, String(testWidth)).toHaveLength(2);
+      expect(Math.min(...slots), String(testWidth)).toBeGreaterThanOrEqual(4);
     }
     await category.selectOption({ label: "工作" });
     await expect(rows).toHaveCount(2);

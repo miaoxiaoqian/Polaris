@@ -13,7 +13,9 @@ import { buildWindowsInstaller, DEFAULT_PLUGINS_DIR, defaultPluginsDir, findMake
 
 const client = fileURLToPath(new URL('..', import.meta.url));
 const tool = name => ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin'].map(dir => path.join(dir, name)).find(existsSync);
-const makensis = tool('makensis'), sevenZip = tool('7zz') ?? tool('7z');
+// Allow CI and local tests to use verified tools in a private build directory.
+const makensis = process.env.MAKENSIS || tool('makensis');
+const sevenZip = process.env.SEVENZIP || tool('7zz') || tool('7z');
 const pluginsDir = process.env.TAROBOT_NSIS_PLUGINS_DIR ?? DEFAULT_PLUGINS_DIR;
 let root, helper;
 

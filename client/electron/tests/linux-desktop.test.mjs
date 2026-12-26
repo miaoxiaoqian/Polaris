@@ -575,10 +575,12 @@ test('Linux desktop integration: tarobird:// protocol, graceful tray degradation
     notice: { id: 'n1', hostId, conversationId: 'conv1', messageId: 'msg1', title: 'TaroCub', body: 'Hello from Linux', kind: 'answer', at: Date.now() },
   });
   assert.equal(shown.length, 1);
-  assert.equal(shown[0].opts.title, 'TaroBird');
+  assert.equal(shown[0].opts.title, 'Polaris');
   shown[0].emit('click');
   const action = await notifications.request('desktop_notification_peek', {});
+  assert.equal(action.target.hostId, hostId);
   assert.equal(action.target.conversationId, 'conv1');
+  assert.equal(action.target.messageId, 'msg1');
   assert.equal(emitted[0][0], 'tarocub-notification-action');
   await notifications.request('desktop_notification_ack', { id: action.id });
   assert.equal(await notifications.request('desktop_notification_peek', {}), null);

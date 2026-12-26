@@ -1,3 +1,4 @@
+import "./schema-runtime.js";
 import { installMotion } from "./motion.js";
 import "./transport.js";
 import { restoreAppearance } from "./appearance.js";

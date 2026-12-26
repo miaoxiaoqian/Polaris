@@ -95,7 +95,11 @@ export function Pairing({ connected, save, prepare, beforePair, discard, cancel,
     ...(address ? [directHost || address] : []),
     ...relays.map((route) => { try { return new URL(route.url).hostname || route.url; } catch { return route.url; } }).filter(Boolean),
   ].filter((host, index, all) => all.indexOf(host) === index);
-  const routeSummary = routeHosts.length ? routeHosts.join(" · ") : t("VPS 中转");
+  const hasCloudflare = relays.some(route => route.name === "Cloudflare");
+  const hasVps = relays.some(route => route.name === "VPS");
+  const relayLabel = hasCloudflare && hasVps ? t("VPS 中转 · Cloudflare Tunnel")
+    : hasCloudflare ? "Cloudflare Tunnel" : hasVps ? t("VPS 中转") : "";
+  const routeSummary = [trimmedAddress ? "" : relayLabel, ...routeHosts].filter(Boolean).join(" · ");
   const existingStatus = trustedKey && !pending ? existingHostStatus?.(trustedKey) : undefined;
   const existingHostNotice = existingStatus === "revoked"
     ? (platform === "web"
@@ -404,13 +408,6 @@ export function Pairing({ connected, save, prepare, beforePair, discard, cancel,
     setInvite(undefined); setExpectedKey(undefined); setManualKey(""); setDeployment(undefined); setLegacyDirect(undefined); setImportedDirects([]); setImportedRoutes([]); setRelays([]);
     setAddress(nativePlatform() === "web" && location.origin.startsWith("http") ? location.origin : ""); setManual(platform === "web"); setOptionsOpen(false); setHostName(t("我的主机"));
   };
-  const relaySummary = (() => {
-    const hasCf = relays.some(route => route.name === "Cloudflare");
-    const hasVps = relays.some(route => route.name === "VPS");
-    if (hasCf && hasVps) return t("VPS 中转 · Cloudflare Tunnel");
-    if (hasCf) return "Cloudflare Tunnel";
-    return t("VPS 中转");
-  })();
   const routeHint = expectedKey && (tailscaleRoute || lanRoute) && <p className="pairing-route-hint">{tailscaleRoute ? t("此连接使用 Tailscale。这台设备也需连接同一 Tailscale 网络，并允许访问目标主机；仅复制地址不会自动建立连接。") : t("此连接包含局域网地址。人在外面时需有可用的 Tailscale 或 VPS 线路；家里的 Wi-Fi 地址通常无法从外部直接访问。")}</p>;
   if (desktop && !remote) return <Suspense fallback={<div className="loading-screen"><BrandMark/><LoaderCircle className="spin" size={16}/></div>}><DesktopWelcome localHostReady={localHostReady || !!preparedLocal} connected={connected} save={saveLocal} beforePair={beforePair} discard={discard} cancel={cancel ?? (preparedLocal ? () => { void Promise.resolve(connected(preparedLocal)).catch(e => showError(String(e))); } : undefined)} pending={!!pending} remote={() => setRemote(true)}/></Suspense>;
   return <main className="pairing-page"><div className="pairing-layout"><div className={`pairing-card${!pending && phone ? " pairing-phone-welcome" : ""}`}>

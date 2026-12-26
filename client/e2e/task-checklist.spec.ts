@@ -7,10 +7,10 @@ import type { TaskBoard } from "../../src/hub/task-panel/board.js";
 import { preparePairing } from "./fixtures/pairing-invite.js";
 import { waitForClientOnline } from "./fixtures/mobile.js";
 
-for (const width of [390, 1360]) test(`check a private note at ${width}px without checking off its task`, async ({ browser }) => {
+for (const [width, height, touch] of [[390, 844, true], [812, 375, true], [844, 390, true], [1360, 844, false]] as const) test(`check a private note at ${width}px without checking off its task`, async ({ browser }) => {
   test.setTimeout(55_000);
   const phone = width < 760;
-  const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: phone,
+  const page = await browser.newPage({ viewport: { width, height }, hasTouch: touch,
     colorScheme: phone ? "dark" : "light", locale: "zh-CN", serviceWorkers: "block" });
   const root = await mkdtemp(join(tmpdir(), "polaris-checklist-"));
   const hub = await HubServer.start({ stateDir: root, clientDir: resolve("dist"), host: "127.0.0.1", port: 0 });
@@ -37,7 +37,8 @@ for (const width of [390, 1360]) test(`check a private note at ${width}px withou
     await entry.getByRole("button", { name: "任务", exact: true }).first().click();
     const tasks = page.getByRole("main", { name: "任务面板" });
     const button = (name: string) => tasks.getByRole("button", { name, exact: true });
-    const close = () => button(phone ? "返回任务列表" : "关闭详情").click({ timeout: 4000 });
+    // The sidebar can make the task panel narrower than the viewport.
+    const close = () => tasks.getByRole("button", { name: /^(返回任务列表|关闭详情)$/ }).click({ timeout: 4000 });
     const title = "采购本周早餐食材", row = tasks.locator(".tt-row").filter({ hasText: title });
     const memo = tasks.getByLabel("详细备注");
     const view = tasks.locator(".tt-memo");
@@ -106,11 +107,11 @@ for (const width of [390, 1360]) test(`check a private note at ${width}px withou
     });
     const label = view.locator(".tt-check-item").nth(1);
     expect((await label.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-    if (phone) await label.tap();
+    if (touch) await label.tap();
     else await boxes.nth(1).press("Space");
     await expect(status).toHaveText("1/3");
     await expect(boxes.nth(1)).toBeChecked();
-    if (!phone) await expect(boxes.nth(1)).toBeFocused();
+    if (!touch) await expect(boxes.nth(1)).toBeFocused();
     expect(writes).toEqual([{ id, revision: 1, item: 2, done: true }]);
     expect((await read()).notes).toBe(notes.replace("[ ] 酸奶", "[x] 酸奶"));
     await capture("mark");

@@ -65,8 +65,9 @@
 .pairing-security svg { flex-shrink:0; margin-top:3px; }
 .pairing-page.welcome-page { padding-block:max(28px,var(--app-safe-top)) 24px; }
 .pairing-card.desktop-welcome { width:min(512px,100%); padding:28px 32px 24px; border-radius:16px; }
-.welcome-brand,.welcome-brand .wordmark { display:flex; align-items:center; gap:10px; }
-.welcome-brand .wordmark-icon { width:32px; height:32px; border-radius:8px; }
+.welcome-brand { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.welcome-brand .wordmark { display:flex; align-items:flex-end; gap:10px; }
+.welcome-brand .wordmark-icon { width:64px; height:64px; border-radius:16px; }
 .welcome-qa { display:none; margin-left:auto; font-size:12px; font-weight:600; color:var(--text); background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:4px 8px; }
 :root[data-tb-qa=true] .welcome-qa { display:inline-block; }
 .desktop-welcome .pairing-heading { margin:20px 0 16px; }

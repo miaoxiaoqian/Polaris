@@ -16,7 +16,23 @@ node task-plugin/start.mjs --smoke
 
 [实例网关用例](../../task-plugin/tests/gateway.test.mjs)由 `npm run test:node:task-plugin` 自动执行。测试在临时目录启动主机和一个模拟 Agent，通过本机 WebSocket 传递任务与回执，不调用真实模型。使用缺失的工作目录模拟执行受阻，核对审批、恢复、两次交付、原会话复用和个人备注、分类隔离。另一用例从配对页连续提问三次，再从微信和飞书的已验证私聊入口各发一次合成消息。五次回复分别回到三个会话，清单保持为空。
 
+### 桌面通知、托盘和安装脚本
+
+按[源码检查工作流](../../.github/workflows/ci.yml)的桌面测试步骤准备隔离目录。下面使用临时测试包，下载并核对锁定版本的 NSIS 插件。安装包编译依赖 `makensis`，解包检查依赖 `7zz` 或 `7z`。如果工具在独立目录，分别把 `MAKENSIS` 和 `SEVENZIP` 设为可执行文件的绝对路径。只测试编译和内容清单，无需运行生成的安装程序。
+
+```bash
+export TAROBOT_UPDATER_LAB_ROOT="$(mktemp -d)/electron-contracts.noindex"
+export TAROBOT_NSIS_PLUGINS_DIR="$TAROBOT_UPDATER_LAB_ROOT/nsis-plugins"
+mkdir -p "$TAROBOT_NSIS_PLUGINS_DIR"
+node client/scripts/windows-electron-installer.mjs setup-nsis
+node --import tsx --test --test-concurrency=3 client/electron/tests/*.test.mjs client/scripts/electron-notarization.test.mjs client/scripts/windows-electron-installer.test.mjs
+```
+
+核对 Linux 收到旧格式通知后，系统标题显示 Polaris，点击后仍指向原主机、会话和消息。再确认屏幕共享托盘在关闭声音后会更新提示。查看测试汇总的跳过数。缺少编译器时，测试会明确跳过安装包编译。缺少解包工具时，即使编译成功也不能证明包内文件齐全。
+
 ### 命令行交互的等待条件
+
+执行 `npx vitest run tests/host-cli-tailscale-status.test.ts tests/host-cli-network-command.test.ts` 复测本机连接诊断。测试在临时目录复用固定的模拟程序，只切换返回内容。单独验证超时、非零退出、无效 JSON、超过 256 KiB 的合法 JSON 和缺失命令。检查状态查询使用固定参数，返回值不含节点名、其他设备或登录地址。无需访问真实网络成员。
 
 构建主机后运行 `npx --no-install vitest run tests/relay.test.ts -t "a fresh terminal install"`，再运行整个 [中继测试文件](../../tests/relay.test.ts)。该交互用例要求非 Windows 环境和可用的 `node-pty`，否则记录为跳过。它在临时目录使用模拟 SSH 程序和回环地址，验证读取、选择、取消、退出和写入顺序。每一轮等待下一条提示才发送输入，进程提前退出时立即失败。不要把模拟结果记作真实部署。
 
@@ -291,9 +307,18 @@ npm --prefix client run test:e2e -- e2e/inline-report-palette.spec.ts e2e/widget
 
 ```bash
 npm --prefix client run test:e2e -- e2e/startup.spec.ts e2e/settings-language.spec.ts
+npm --prefix client run test:e2e -- e2e/startup-failure.spec.ts e2e/connection-notice.spec.ts e2e/desktop-migration-startup.spec.ts
+npm --prefix client run test:e2e -- 'e2e/pairing.*\.spec\.ts$'
+npm --prefix client run test:e2e -- e2e/task-assignee.spec.ts e2e/task-cancel.spec.ts e2e/task-checklist.spec.ts e2e/task-list-navigation.spec.ts e2e/task-review.spec.ts
 ```
 
 检查空白浏览器首次加载的脚本范围、两个标签页的并发配对、已批准设备的恢复、离线资源、语言切换和刷新。配对测试只使用临时主机。
+
+1. 在页面脚本运行前监听 `securitypolicyviolation`。确认主机仍返回 `script-src 'self'`，5 次首次加载均不触发违规。脚本体积按解码后的字节数计算，单次应小于 700,000 字节。
+2. 在同一窗口依次导入仅 Cloudflare、两种中转和仅 VPS 的模拟邀请。核对线路名称和域名，最后仍需手动点下一步。保存线路时检查保存回执，避免把侧栏或线路诊断的状态提示误当结果。
+3. 临时主机断开后，先模拟错误的主机身份，检查分屏中没有重复的异常提醒。移除模拟响应，推进测试页时钟跨过最长 60 秒的重试间隔，等实际的下一次健康探测，再检查普通断线原因。实测重试耗时要保留真实时钟。
+4. 桌面首次连接页在浅色 390 和 1180 像素宽、深色 320×568 和 844×390 下分别核对图标、名称和操作按钮。触屏任务页在 812×375 和 844×390 下还要勾选备注并返回清单。侧栏占用宽度后，详情可能独占面板，也可能和列表并排。
+5. 在「待确认」下保留默认筛选，分别核对「全部分类」和「全部来源」。不能只检查容器有没有出现横向滚动条。原生下拉菜单可能在容器内截短文字。扣除左右内边距后，两个控件都应留出至少 4 个当前字号的宽度。再选择「工作」和「手动」，核对结果与清除筛选。
 
 ### 对照测量
 
