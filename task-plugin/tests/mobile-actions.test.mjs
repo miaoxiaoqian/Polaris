@@ -48,6 +48,150 @@ async function setup(t) {
   return { hub, session, act, create, read, run, asks, watched, actions, chat };
 }
 
+test("tomorrow uses the sender's calendar day and respects both timed boundaries", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2028, 2, 1, 0, 2).getTime() });
+  const { create, run, asks, act } = await setup(t);
+  const sentAt = new Date(2028, 1, 29, 23, 58).getTime();
+  const first = new Date(2028, 2, 1).getTime(), end = new Date(2028, 2, 2).getTime();
+  for (const [title, stamp] of [["上周记录", first - 1], ["开门取件", first], ["睡前读书", end - 1], ["下一天", end]]) {
+    await create(title, { deadline: new Date(stamp).toISOString() });
+  }
+  await create("采购食材", { deadline: "2028-03-01", notes: "不回传备注" });
+  const done = await create("已经办完", { deadline: "2028-03-01" });
+  await act({ op: "check", id: done, done: "yes" });
+  for (const query of ["明天", "明日任务", "帮我查明天的待办。", "我明天有哪些任务？", "明天到期的任务有哪些？",
+    "看看明天要做什么", "明天我有什么任务？", "帮我看一下明天需要做什么。", "我明天该做什么？"]) {
+    const list = await run(query, { sentAt });
+    assert.match(list, /^明天到期/);
+    for (const expected of ["开门取件", "睡前读书", "采购食材"]) assert.ok(list.includes(expected));
+    assert.doesNotMatch(list, /上周记录|下一天|已经办完|不回传备注|今天/);
+  }
+  assert.match(await run("今天", { sentAt }), /上周记录/);
+  assert.match(await run("今天要做什么？", { sentAt }), /上周记录/);
+  assert.equal(asks.length, 0);
+  assert.equal(await run("明天要做什么菜？", { sentAt }), "模拟答复");
+  assert.deepEqual(asks.map(a => a.text), ["明天要做什么菜？"]);
+});
+
+test("tomorrow paging keeps the day filter and refreshes when midnight passes", async t => {
+  const { create, run, asks } = await setup(t);
+  for (let i = 0; i < 10; i++) await create("旧年清单" + i, { deadline: "2030-12-31" });
+  await create("新年清单", { deadline: "2031-01-01" });
+  const before = { sentAt: new Date(2030, 11, 30, 23, 59).getTime() };
+  const after = { sentAt: new Date(2030, 11, 31, 0, 1).getTime() };
+  const page = await run("明天", before);
+  assert.equal(page.match(/旧年清单/gu)?.length, 8);
+  assert.doesNotMatch(page, /新年/);
+  const next = await run("下一页", before);
+  assert.equal(next.match(/旧年清单/gu)?.length, 2);
+  assert.doesNotMatch(next, /新年/);
+  const fresh = await run("上一页", after);
+  assert.match(fresh, /已刷新第一页.*明天到期.*新年清单/su);
+  assert.doesNotMatch(fresh, /旧年/);
+  assert.match(await run("查看 1", after), /新年清单/);
+  assert.deepEqual(asks, []);
+});
+
+test("reopen hints skip old agent receipts and cannot retry them", async t => {
+  const { create, act, run, read, hub, asks } = await setup(t);
+  const personal = await create("写下周计划");
+  await act({ op: "check", id: personal, done: "yes" });
+  const legacy = randomUUID();
+  await hub.store.db.serial(() => hub.store.db.run(
+    `INSERT INTO task_plugin_items(id,owner_id,source,scope,external_id,text,state,received_at,finished_at,result)
+     VALUES(?,'owner','weixin','qa','old-result','整理月报','done',?,?,'不要发送原文')`,
+    [legacy, Date.now(), Date.now() + 1000],
+  ));
+  const list = await run("已完成");
+  assert.match(list, /1\. 整理月报.*2\. 写下周计划.*重开 2/su);
+  assert.doesNotMatch(list, /不要发送原文|重开 1/);
+  assert.match(await run("重开 1"), /只能重开已勾选的个人待办/);
+  assert.match(await run("重开第二条"), /已恢复.*写下周计划/);
+  assert.equal((await read()).items.find(row => row.id === legacy).state, "done");
+  assert.deepEqual(asks, []);
+});
+
+test("reopening a personal item uses the same number even when the list has moved", async (t) => {
+  const { create, run, read, asks } = await setup(t);
+  const id = await create("买牛奶", { deadline: "2030-02-03", category: "生活", notes: "- [x] 菠菜" });
+  const other = await create("买牛奶", { deadline: "2030-02-04" });
+  const state = async key => (await read()).items.find(r => r.id === key).state;
+  await run("待办");
+  assert.match(await run("完成 1"), /重开 1/);
+  await create("插队", { deadline: "2030-02-02" });
+  assert.match(await run("重开第１条？"), /已完成/);
+  assert.match(await run("撤销完成 1、2"), /逐条/);
+  assert.match(await run("重开 1 和 2"), /逐条/);
+  assert.match(await run("重开 10"), /编号/);
+  assert.match(await run("重开 1 完成第二条"), /个人待办|逐条/);
+  assert.equal(await state(id), "done");
+  const reopened = await run("请帮我重开第一条。");
+  assert.match(reopened, /已恢复.*买牛奶/);
+  assert.doesNotMatch(reopened, /菠菜/);
+  assert.match(await run("重开 1"), /个人待办/);
+  const item = await read({ item: id });
+  assert.equal(await state(id), "queued");
+  assert.equal(item.deadline, "2030-02-03");
+  assert.equal(item.category, "生活");
+  assert.equal(item.notes, "- [x] 菠菜");
+  assert.equal(await state(other), "queued");
+  assert.match(await run("完成第二条"), /买牛奶/);
+  assert.match(await run("已完成"), /重开 1/);
+  assert.match(await run("撤销完成 1"), /已恢复/);
+  assert.equal(await state(other), "queued");
+  assert.deepEqual(asks, []);
+});
+
+test("reopening rejects another account, lost lists, old revisions and expired numbers", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const { create, act, actions, run, read, asks } = await setup(t);
+  const id = await create("买菜");
+  await run("待办");
+  await run("完成 1");
+  for (const other of [{ source: "weixin" }, { scope: "different" }, { session: "different" }]) {
+    assert.match(await run("重开 1", other), /已完成.*编号/);
+  }
+  await run("已完成");
+  await act({ op: "update", id, deadline: "", revision: String((await read({ item: id })).revision), notes: "电脑上的新备注" });
+  assert.match(await run("重开 1"), /已有变化/);
+  assert.match(await run("重开 1"), /编号已失效/);
+  await run("已完成");
+  t.mock.timers.tick(600001);
+  assert.match(await run("重开第一条"), /编号已失效/);
+  await run("已完成");
+  actions.clearNumbers();
+  assert.match(await run("重开 1"), /编号已失效/);
+  assert.equal((await read()).items[0].state, "done");
+  assert.equal((await read({ item: id })).notes, "电脑上的新备注");
+  assert.deepEqual(asks, []);
+});
+
+test("a delayed day list cannot replace a newer list or restore numbers after reset", async (t) => {
+  const { create, run, asks, actions } = await setup(t);
+  const when = { sentAt: new Date(2030, 0, 1, 10).getTime() };
+  await create("今日送货", { deadline: "2030-01-01" });
+  await create("明日取件", { deadline: "2030-01-02" });
+  const read = actions.board.read.bind(actions.board);
+  for (const reset of [false, true]) {
+    const started = Promise.withResolvers(), resume = Promise.withResolvers();
+    actions.board.read = async (...args) => {
+      actions.board.read = read;
+      const result = await read(...args);
+      started.resolve();
+      await resume.promise;
+      return result;
+    };
+    const old = run("明天", when);
+    await started.promise;
+    if (reset) actions.clearNumbers();
+    else assert.match(await run("今天", when), /今日送货/);
+    resume.resolve();
+    assert.doesNotMatch(await old, /明日取件/);
+    assert.match(await run("查看 1", when), reset ? /编号已失效/ : /今日送货/);
+  }
+  assert.deepEqual(asks, []);
+});
+
 test("numbered assistants use the displayed recipient, not a task number or the default", async (t) => {
   const { hub, run, create, asks, watched } = await setup(t);
   const first = "studio_123456", second = "studio_789012";

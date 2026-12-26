@@ -26,6 +26,7 @@ type Row = {
   source: string;
   text: string;
   state: "queued" | "active" | "review" | "done" | "failed";
+  checked?: number;
   task_state: TaskState | null;
   bot_id?: string | null;
   result?: string;
@@ -208,7 +209,6 @@ export async function readBoard(db: HubDatabase, owner: string, view?: PanelView
   const day = view?.day?.length === 10 && validDeadline(view.day) ? view.day : localDay(new Date(asOf));
   bindings.push(view?.day ?? "", view?.start ?? "", view?.end ?? "", day, asOf);
   if (source) bindings.push(source);
-  const order = await calendarOrder(db, owner, view);
   // Count the matched keys in the same statement as the search. A separate
   // count would scan all long notes, prompts and results twice on every page.
   const totals = terms.length ? `,(${countSQL}) AS totals` : "";
@@ -216,22 +216,36 @@ export async function readBoard(db: HubDatabase, owner: string, view?: PanelView
   // a new deadline may otherwise move an unseen task behind the old offset.
   const previous = view?.mobile && view.previousPage;
   const first = previous ? Math.min(page, previous.page) : page;
-  const keys = await db.all<{
+  type PageKey = {
     totals?: string;
     id: string;
     managed: number;
     state: Row["state"];
     child_attention: number;
     needs_acceptance: number;
-  }>(
-    candidates +
-      (order.dates ?? "") +
-      ` SELECT id,managed,state,child_attention,needs_acceptance${totals} FROM matched${order.join ?? ""}
+  };
+  const focus = !page && !previous && !terms.length && !source && !category && filter === "all" ? view?.focus : undefined;
+  const byId = (id: string) => db.all<PageKey>(
+    candidates + " SELECT id,managed,state,child_attention,needs_acceptance FROM matched WHERE id=?",
+    [...bindings, id],
+  );
+  let keys: PageKey[];
+  if (view?.mobile && focus) {
+    // Private replies refer to a stable ID. They don't need the first
+    // page or timezone conversions for every other task.
+    keys = await byId(focus);
+  } else {
+    const order = await calendarOrder(db, owner, view);
+    keys = await db.all<PageKey>(
+      candidates +
+        (order.dates ?? "") +
+        ` SELECT id,managed,state,child_attention,needs_acceptance${totals} FROM matched${order.join ?? ""}
     WHERE ${filters[filter]} ORDER BY closed, (NOT closed AND deadline IS NULL),
       CASE WHEN NOT closed THEN CASE WHEN length(deadline)=10 THEN ${order.end} ELSE julianday(deadline) END END,
       (state='active'),recent DESC,sequence DESC,id LIMIT ? OFFSET ?`,
-    [...bindings, ...order.args, (previous ? 2 : 1) * pageSize + 1, first * pageSize],
-  );
+      [...bindings, ...order.args, (previous ? 2 : 1) * pageSize + 1, first * pageSize],
+    );
+  }
   if (previous) {
     const start = (previous.page - first) * pageSize;
     const shown = keys.slice(start, start + pageSize);
@@ -249,20 +263,8 @@ export async function readBoard(db: HubDatabase, owner: string, view?: PanelView
     if (summary) counts = JSON.parse(summary);
   }
   let focusOnly: string | undefined;
-  if (
-    view?.focus &&
-    !page &&
-    !terms.length &&
-    !source &&
-    !category &&
-    filter === "all" &&
-    more &&
-    !keys.some((k) => k.id === view.focus)
-  ) {
-    const extra = await db.get<(typeof keys)[number]>(
-      candidates + " SELECT id,managed,state,child_attention,needs_acceptance FROM matched WHERE id=?",
-      [...bindings, view.focus],
-    );
+  if (focus && more && !keys.some(k => k.id === focus)) {
+    const [extra] = await byId(focus);
     if (extra) {
       keys.push(extra);
       focusOnly = extra.id;

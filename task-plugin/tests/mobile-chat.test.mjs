@@ -95,6 +95,43 @@ async function fixture(t) {
   return { ...h, mobile, deliver, config, answer, count, replies, post, fail };
 }
 
+test("verified phone conversations recover mistaken checks without reusing lost or unrelated numbers", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2030, 11, 31, 12).getTime() });
+  const { hub, deliver, replies, count, fail } = await fixture(t);
+  const bridge = new MobileBridge(hub.taskPanel.board, {
+    transcribe: async () => "帮我重开第一条。",
+    synthesize: fail,
+  });
+  const day = "2031-01-01";
+  const board = hub.taskPanel.board;
+  const id = await board.act("owner", {
+    op: "create", text: "取训练用品", deadline: day, notes: "只保存在主机", requestId: randomUUID(),
+  }, async () => {});
+  const state = async () => (await board.read("owner", {})).items.find(item => item.id === id);
+  const original = await state();
+  const send = async (source, text, options = {}) => {
+    await deliver(text, { bridge, source, ...options });
+    return replies.at(-1);
+  };
+  for (const source of ["feishu", "weixin"]) {
+    assert.match(await send(source, "明天"), /明天到期.*1\. 取训练用品/su);
+    assert.match(await send(source, "完成 1"), /重开 1/);
+    await send(source, "已完成", { channel: { reply: async () => { throw Error("offline"); } } });
+    assert.match(await send(source, "重开 1"), /编号已失效/);
+    assert.equal((await state()).state, "done");
+    assert.match(await send(source, "已完成"), /1\. 取训练用品/);
+    const voice = { id: randomUUID(), channel: { voice: true, loadAudio: async () => ({ format: "ogg", bytes: new Uint8Array(8) }) } };
+    assert.match(await send(source, "", voice), /已恢复.*取训练用品/);
+    const before = replies.length;
+    await send(source, "", voice);
+    assert.equal(replies.length, before);
+    assert.equal((await state()).state, "queued");
+  }
+  assert.equal((await state()).revision, original.revision + 4);
+  assert.doesNotMatch(replies.join("\n"), /只保存在主机/);
+  assert.equal(await count(), 0);
+});
+
 test("failed text invalidates both lists while an unconfirmed voice attachment preserves delivered numbers", async (t) => {
   const { deliver, replies, mobile, hub } = await fixture(t);
   await deliver("任务：【工作】核对图纸");

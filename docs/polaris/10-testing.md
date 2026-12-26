@@ -162,6 +162,9 @@ node_modules/.bin/vitest run tests/desktop-update.test.ts tests/desktop-host.tes
 
 `npm run test:node:task-plugin` 包含以下隔离场景。只执行手机和分类回归时，先完成上方主机编译，再运行 `node --import tsx --test task-plugin/tests/*mobile*.test.mjs task-plugin/tests/category-http.test.mjs`。
 
+- 在[手机指令测试](../../task-plugin/tests/mobile-actions.test.mjs)中问「看看明天要做什么」，核对全天、零点和次日最后一毫秒。跨日再翻页时若原列表改变，应先刷新。问「明天要做什么菜」仍由对话处理。
+- 单独运行 `node --import tsx task-plugin/tests/mobile-calendar.mjs`。[日期测试](../../task-plugin/tests/mobile-calendar.mjs)只改变子进程的时区，枚举本机运行时支持的时区。核对年界、闰日和 2028 年当地时钟调整前后的查询。输出的查询数应为日期样本数的两倍。
+- 在[回信测试](../../task-plugin/tests/mobile-chat.test.mjs)中给两个模拟渠道分别发「明天」「完成 1」，再用模拟语音转写重开。检查一次恢复、重复投递、清单回信丢失和另一个会话的编号。对[清单查询](../../task-plugin/tests/board.test.mjs)另测只按 ID 读目标，不返回私人备注和执行者名单。
 - [分类与分页](../../task-plugin/tests/category-http.test.mjs)检验缺省、空分类、组合查询、旧数据和越权输入。配合 [CLI 用例](../../tests/superagent-cli.test.ts)核对前后端语义。
 - [渠道联调](../../task-plugin/tests/mobile-channels.test.mjs)使用临时配置、真实轮询和注入的本地响应，验证授权更换、单条去重、语音失败与进度范围。
 - [任务指令](../../task-plugin/tests/mobile-actions.test.mjs)和[手机回执](../../task-plugin/tests/mobile-chat.test.mjs)检查编号过期、重排、回信丢失、会话隔离、子任务等待、投递取消与重放。带附件的录音测试仅使用格式标记与替身服务。

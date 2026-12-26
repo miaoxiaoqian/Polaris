@@ -85,6 +85,8 @@ By default, connected channels only import tasks. Choose explicit markers or loc
 
 Enable replies on the host for each private chat with your bot. Choose **只管待办** (tasks only) to manage tasks by text or voice. Send `待办` to check item numbers, then `改期 1 明天` to move item 1 to tomorrow. To chat with an agent, authorize local agents and let **中枢** choose one or select a default. These agents may use tools and modify workspace files.
 
+Send `明天` to see what’s due tomorrow. If the first item is a personal to-do, send `完成 1` to check it off. Made a mistake? Reply with `重开 1` to reopen it. [See the example in Chinese](docs/polaris/14-mobile-messaging.md#查明天的安排恢复误勾的待办).
+
 In an authorized chat, send `有哪些助手` to see the numbered agent list. If your agent is second, send `找2号助手 讨论周报` to discuss a weekly report. This applies to one message. [How to address an agent](docs/polaris/14-mobile-messaging.md#按编号联系助手).
 
 Replies start with text. Enabling voice replies sends that text to your configured speech service. Feishu can add a voice message and WeChat can attach an MP3. For continuous conversation on a paired phone, open **任务 → 语音对话** and tap **开始说话** to activate the microphone.

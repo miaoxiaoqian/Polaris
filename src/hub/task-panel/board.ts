@@ -406,6 +406,9 @@ export class TaskBoard {
       await this.store.requireOwner(owner);
       return readBoard(this.db, owner, view);
     });
+    // A private task command never needs the agent picker. The separate
+    // assistant directory applies its own conversation permissions.
+    if (view?.mobile) return { ...page, bots: [] };
     const bots = (await this.store.bots(owner))
       .filter((b) => b.role !== "worker" && b.role !== "dispatcher")
       .map((b) => ({ id: b.id, name: b.name, online: !!b.online }));

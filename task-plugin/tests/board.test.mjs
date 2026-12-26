@@ -27,6 +27,36 @@ async function env(t, beforeBoardInit) {
   const act = (input) => board.act("owner", input, async () => {});
   return { board, engine, store, read, act, dir };
 }
+test("a phone number reads only the selected task without paging or loading the agent directory", async t => {
+  const { board, store, act, engine } = await env(t);
+  const id = await act({ op: "create", requestId: crypto.randomUUID(), text: "指定待办", notes: "私人备注" });
+  const { task } = await engine.createTask("owner", {
+    requestId: "review-phone", prompt: "删除临时文件", targetBotId: "agent_test", autoStart: false,
+  });
+  for (let n = 0; n < 10; n++) await act({
+    op: "create", requestId: crypto.randomUUID(), text: "置顶 " + n, deadline: "2030-01-02",
+  });
+  const directory = t.mock.method(store, "bots");
+  const phone = focus => board.read("owner", { mobile: true, focus, timeZone: "Asia/Shanghai" });
+  assert.equal((await phone()).items.length, 8);
+  const personal = await phone(id);
+  assert.deepEqual(personal.items.map(row => row.id), [id]);
+  assert.equal(personal.items[0].notes, undefined);
+  assert.equal(personal.more, false);
+  assert.deepEqual(personal.bots, []);
+  const review = await phone(task.id);
+  assert.deepEqual(review.items.map(row => row.id), [task.id]);
+  assert.equal(review.items[0].state, "review");
+  assert.equal(review.items[0].task_state, "awaiting_approval");
+  assert.deepEqual((await phone("absent")).items, []);
+  await act({ op: "dismiss", id, revision: "1" });
+  assert.deepEqual((await phone(id)).items, []);
+  assert.equal(directory.mock.callCount(), 0);
+  const desktop = await board.read("owner", { focus: task.id });
+  assert.ok(desktop.items.length > 8);
+  assert.ok(desktop.bots.some(bot => bot.id === "agent_test"));
+});
+
 test("calendar deadlines use their own UTC offsets on both sides of a clock change before paging", async (t) => {
   const { board, store, act } = await env(t);
   const create = (text, deadline) =>

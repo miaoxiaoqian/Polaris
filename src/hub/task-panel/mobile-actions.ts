@@ -40,12 +40,12 @@ function reviewReason(item: ListEntry) {
   if (item.task_state === "needs_attention") return "待核实";
   return "核对回执";
 }
-const labels = (item: ListEntry) =>
+const labels = (item: ListEntry, now: number) =>
   [
     item.task_state === "cancelled" ? "已取消" : status[item.state],
     item.state === "review" && reviewReason(item),
     item.category && "「" + item.category + "」",
-    item.deadline && displayDeadline(item.deadline, Date.now()),
+    item.deadline && displayDeadline(item.deadline, now),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -53,13 +53,14 @@ const number = (s: string) => Number(s) || "一二三四五六七八".indexOf(s)
 // Require a separator between numbers. A year or a month can start the
 // argument, as in “分类 1 2026 预算” and “改期 1，6 月 3 日”.
 const multipleNumbers =
-  /^(?:进度|查看|完成|改期|分类|把)\s*第?\s*[1-8一二三四五六七八](?:个|条|项)?\s*(?:[、,和与及至到/~–—-]|以及)\s*第?\s*(?:\d{1,2}(?!\d|\s*月)|[一二三四五六七八九十])/u;
+  /^(?:进度|查看|完成|重开|改期|分类|把)\s*第?\s*[1-8一二三四五六七八](?:个|条|项)?\s*(?:[、,和与及至到/~–—-]|以及)\s*第?\s*(?:\d{1,2}(?!\d|\s*月)|[一二三四五六七八九十])/u;
 // Quoting preserves a literal category called “未分类”, just like the picker.
 const categoryName = (name: string) => (name === "未分类" ? "" : (/^「(.+)」$/u.exec(name)?.[1] ?? name));
 const taskHelp =
-  "发「待办」查清单，「今天」查今天到期的任务，「逾期」查已过期的未完成任务，「待确认」查等你处理的任务。\n发「记一下 明天下午三点前交周报」或「任务：【工作】明天 15:00 交周报」添加。\n查清单后可发「完成 1」「改期 1 明天」「分类 1 工作」。";
+  "发「待办」查清单，「今天」「明天」查当天到期的任务，「逾期」查已过期的未完成任务，「待确认」查等你处理的任务。\n发「记一下 明天下午三点前交周报」或「任务：【工作】明天 15:00 交周报」添加。\n查清单后可发「完成 1」「改期 1 明天」「分类 1 工作」。误勾后可发「重开 1」。";
 const reviewHelp = "请在 Polaris 的「任务 → 待确认」核对详情并操作。";
 const listLifetime = 10 * 60_000;
+const listKey = (ctx: ActionContext) => digest(ctx.owner, ctx.source, ctx.scope, ctx.session);
 const refreshAssistants = "请发「有哪些助手」查看最新编号，再指定一位助手。";
 const sameAssistant = "名称或编号有重叠，请在 Polaris 核对完整 ID 后使用「找 ID 对话内容」。";
 const decision = /^(?:批准|同意|通过|确认|审批(?:并派发|通过)?|派发|验收(?:通过)?|要求修改|重试|拒绝|取消(?:任务)?)/u;
@@ -80,6 +81,7 @@ const chatHelp = "直接说话，或发「有哪些助手」「找 项目助理 
 export class MobileActions {
   private list:
     | {
+        key: string;
         filter: string;
         page: number;
         more: boolean;
@@ -89,6 +91,7 @@ export class MobileActions {
       }
     | undefined;
   private numberedAt = 0;
+  private listVersion = 0;
   private reset = "";
   private assistants?: { at: number; key: string };
   private directoryVersion = 0;
@@ -107,6 +110,7 @@ export class MobileActions {
 
   clearNumbers(sentAt = this.numberedAt) {
     this.numberedAt = Math.max(this.numberedAt, sentAt);
+    this.listVersion++;
     this.list = undefined;
     this.assistants = undefined;
     this.directoryVersion++;
@@ -160,20 +164,27 @@ export class MobileActions {
   ): Promise<string> {
     if (!this.acceptNumberTime(ctx.sentAt)) return "已忽略较早的清单请求。";
     const shown = paging && this.list;
+    const version = ++this.listVersion;
+    this.list = undefined;
+    // The next local midnight can be 23 or 25 hours away.
+    const today = dayBounds(new Date(ctx.sentAt));
+    const tomorrow = filter === "tomorrow";
     const result = await this.board.read(ctx.owner, {
-      ...dayBounds(new Date(ctx.sentAt)),
-      filter,
+      ...(tomorrow ? dayBounds(new Date(today.end)) : today),
+      filter: tomorrow ? "today" : filter,
       category,
       page,
       mobile: true,
       previousPage: shown ? { page: shown.page, ids: shown.items.map(({ id }) => id) } : undefined,
     });
+    if (version !== this.listVersion) return "已忽略较早的清单请求。";
     const items = result.items;
     if (paging && (result.refresh || !items.length)) {
       this.clearNumbers();
       return "清单有变化，已刷新第一页。\n" + (await this.show(ctx, filter, category));
     }
     this.list = {
+      key: listKey(ctx),
       at: Date.now(),
       filter,
       category,
@@ -191,6 +202,7 @@ export class MobileActions {
     };
     const headings: Record<string, string> = {
       today: "今天到期",
+      tomorrow: "明天到期",
       overdue: "已逾期",
       review: "待确认",
       active: "进行中",
@@ -202,34 +214,39 @@ export class MobileActions {
       return filter === "overdue" ? "没有逾期任务。" : "没有符合条件的任务。";
     }
     const lines = items.map(
-      (item, i) => i + 1 + ". " + concise(item.text.replace(/\s+/g, " "), 64) + "\n   " + labels(item),
+      (item, i) => i + 1 + ". " + concise(item.text.replace(/\s+/g, " "), 64) + "\n   " + labels(item, ctx.sentAt),
     );
     const suffix = page ? "（第 " + (page + 1) + " 页）" : result.more ? "（前 8 条）" : "";
+    const checked = items.findIndex(item => item.checked === 1);
     const hints = [
       result.more && "下一页",
       page > 0 && "上一页",
       "进度 1",
       filter === "todo" && "完成 1",
+      filter === "closed" && checked >= 0 && "重开 " + (checked + 1),
       filter === "overdue" && "改期 1 明天",
     ].filter(Boolean);
     const help = filter === "review" ? "\n" + reviewHelp : "";
     return heading + suffix + "\n" + lines.join("\n") + "\n可发「" + hints.join("」「") + "」。" + help;
   }
 
-  private fresh(sentAt: number) {
+  private fresh(ctx: ActionContext) {
     const list = this.list;
-    return this.acceptNumberTime(sentAt) && list && Date.now() - list.at <= listLifetime ? list : undefined;
+    return list && list.key === listKey(ctx) && this.acceptNumberTime(ctx.sentAt) && Date.now() - list.at <= listLifetime
+      ? list : undefined;
   }
 
   private async change(ctx: ActionContext, action: string, index: number, arg: string) {
-    const entry = this.fresh(ctx.sentAt)?.items[index - 1];
-    if (!entry) return "编号已失效。先发「待办」查看最新编号。";
+    const list = this.fresh(ctx);
+    const entry = list?.items[index - 1];
+    if (!entry) return action === "重开" ? "编号已失效。先发「已完成」查看最新编号。" : "编号已失效。先发「待办」查看最新编号。";
     const current = (
       await this.board.read(ctx.owner, { focus: entry.id, ...dayBounds(), mobile: true })
     ).items.find((item) => item.id === entry.id);
+    if (list !== this.fresh(ctx)) return "清单已变化，请重新查看编号。";
     if (!current) return "该任务已移除，请重新查看待办。";
     const title = concise(current.text, 80);
-    if (action === "进度" || action === "查看") return title + "\n" + labels(current);
+    if (action === "进度" || action === "查看") return title + "\n" + labels(current, ctx.sentAt);
     if (
       current.revision !== entry.revision ||
       current.state !== entry.state ||
@@ -237,7 +254,7 @@ export class MobileActions {
       current.text !== entry.text
     ) {
       this.clearNumbers();
-      return "该任务已有变化。请重新查看待办，再操作。";
+      return action === "重开" ? "该任务已有变化。请发「已完成」核对后再操作。" : "该任务已有变化。请重新查看待办，再操作。";
     }
     const meta = { id: entry.id, revision: String(entry.revision ?? 0) };
     // Only advance by our one checked write, never copy a later desktop
@@ -251,7 +268,14 @@ export class MobileActions {
       await this.board.act(ctx.owner, { op: "check", done: "yes", ...meta }, ctx.validate);
       saved({ state: "done" });
       ctx.unwatch?.(entry.id);
-      return "已完成「" + title + "」。";
+      return "已完成「" + title + "」。误勾可发「重开 " + index + "」。";
+    }
+    if (action === "重开") {
+      if (arg || current.state !== "done" || current.checked !== 1 || current.task_state)
+        return "只能重开已勾选的个人待办。";
+      await this.board.act(ctx.owner, { op: "check", done: "no", ...meta }, ctx.validate);
+      saved({ state: "queued" });
+      return "已恢复到待办「" + title + "」。";
     }
     if (action === "改期") {
       const deadline = arg === "清除" ? "" : messageDeadline(arg, ctx.sentAt, "reschedule");
@@ -285,21 +309,22 @@ export class MobileActions {
       .replace(/[。！？!?]+$/u, "")
       .trim()
       .replace(
-        /^(?:请(?:你)?|麻烦(?:你)?)?(?:帮我)?[，,\s]*(?=把|完成|改期|分类|查|看看|看一下|列出|今天|逾期|进度|待办|待确认)/u,
+        /^(?:请(?:你)?|麻烦(?:你)?)?(?:帮我)?[，,\s]*(?=把|完成|重开|撤销完成|改期|分类|查|看看|看一下|列出|今天|明天|明日|逾期|进度|待办|待确认)/u,
         "",
       )
-      .replace(/^我(?=今天)/u, "")
-      .replace(/^看一下(?=待办|任务|今天|逾期|待确认|我的)/u, "查看")
+      .replace(/^我(?=今天|明天|明日)/u, "")
+      .replace(/^撤销完成/u, "重开")
+      .replace(/^看一下(?=待办|任务|今天|明天|明日|逾期|待确认|我的)/u, "查看")
       // Normalize the task number only. A full-width digit in a category
       // is user data, while a malformed number must never reach an Agent.
       .replace(
-        /^(?:进度|查看|完成|改期|分类|把)[，,：:\s]*第?\s*[0-9０-９一二三四五六七八九十]+/u,
+        /^(?:进度|查看|完成|重开|改期|分类|把)[，,：:\s]*第?\s*[0-9０-９一二三四五六七八九十]+/u,
         (prefix) => prefix.normalize("NFKC"),
       )
       .replace(/^把第?([1-8一二三四五六七八])(?:个|条|项)标记为完成$/u, "完成 $1")
       .replace(/^把第?([1-8一二三四五六七八])(?:个|条|项)改到(.+)$/u, "改期 $1 $2")
       .replace(/^把第?([1-8一二三四五六七八])(?:个|条|项)(?:移到|分到|分类为)(.+)$/u, "分类 $1 $2")
-      .replace(/^(完成|改期|分类|查看|进度)[，,：:\s]+/u, "$1 ");
+      .replace(/^(完成|重开|改期|分类|查看|进度)[，,：:\s]+/u, "$1 ");
     if (multipleNumbers.test(spokenCommand.normalize("NFKC"))) return "请按当前清单中的编号逐条操作。";
     const command = spokenCommand.replace(
       /^(改期|分类)\s*(第?\s*[1-8一二三四五六七八](?:个|条|项))[，,\s]*(?:到|为)/u,
@@ -322,7 +347,7 @@ export class MobileActions {
       return "已开启新对话。";
     }
     if (/^(?:上|下)一?页$/u.test(command)) {
-      const list = this.fresh(ctx.sentAt);
+      const list = this.fresh(ctx);
       if (!list) return "先发「待办」查看清单。";
       const next = command.startsWith("下");
       if (next && !list.more) return "已经到最后一页。";
@@ -332,12 +357,8 @@ export class MobileActions {
     const exact =
       /^(?:(?:查(?:看|一下)?|列出|看看)?(?:我的)?(?:待办(?:列表|清单|事项)?|任务(?:列表|清单)?|有哪些待办|还有什么任务|有哪些任务)|\/list)$/iu;
     if (exact.test(command)) return this.show(ctx, "todo");
-    if (
-      /^(?:查(?:看|一下)?|看看)?今天(?:的)?(?:待办|任务|有什么任务|有什么要做的|到期|有哪些任务|有哪些待办)?$/u.test(
-        command,
-      )
-    )
-      return this.show(ctx, "today");
+    const day = /^(?:查(?:看|一下)?|看看|列出)?(?:我的?)?(今天|明天|明日)(?:到期)?的?(?:我?(?:(?:有什么|有哪些)?(?:待办|任务)(?:有哪些)?|有什么要做的|(?:要|需要|该)做什么))?$/u.exec(command);
+    if (day) return this.show(ctx, day[1] === "今天" ? "today" : "tomorrow");
     if (
       /^(?:查(?:看|一下)?|列出|看看)?(?:我的|我?有哪些)?(?:已)?逾期(?:的)?(?:待办|任务)?(?:有哪些)?$/u.test(
         command,
@@ -362,7 +383,7 @@ export class MobileActions {
       return this.show(ctx, byCategory[1] === "待确认" ? "review" : "todo", category);
     }
     const change =
-      /^(进度|查看|完成|改期|分类)\s*第?\s*([1-8一二三四五六七八])(?![0-9一二三四五六七八九十])(?:个|条|项)?\s*[，,]?\s*(.*)$/u.exec(
+      /^(进度|查看|完成|重开|改期|分类)\s*第?\s*([1-8一二三四五六七八])(?![0-9一二三四五六七八九十])(?:个|条|项)?\s*[，,]?\s*(.*)$/u.exec(
         command,
       );
     if (change) {
@@ -373,7 +394,7 @@ export class MobileActions {
       return this.change(ctx, action, number(change[2]), arg.trim());
     }
     // Unknown task numbers must never fall through to an autonomous bot.
-    if (/^(?:进度|查看|完成|改期|分类|把)\s*第?\s*[0-9一二三四五六七八九十]/u.test(command))
+    if (/^(?:进度|查看|完成|重开|改期|分类|把)\s*第?\s*[0-9一二三四五六七八九十]/u.test(command))
       return "请按当前清单中的编号操作。";
     if (asksForAssistants(command))
       return tasksOnly ? "当前只管理任务。\n" + taskHelp : this.showAssistants(ctx);

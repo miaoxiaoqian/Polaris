@@ -18,6 +18,7 @@
 | 保存某次简报 | [保存与核对](../../client/src/ScheduleTodoAction.tsx) · [定位原消息](../../src/hub/schedule-answer.ts) · [写入待办](../../src/hub/task-panel/board.ts) | 复用聊天来源的唯一键，标题经本人确认。回复单独存入个人备注。重复提交保留原任务与编辑进度 |
 | 识别与来源 | [规则](../../src/hub/task-panel/inbox.ts) · [渠道](../../src/hub/task-panel/channels.ts) · [连接管理](../../src/hub/task-panel/plugin.ts) | 先按授权过滤，再解析文字和截止时间，按来源同步 |
 | 私聊收发和手机编号 | [接入](../../src/hub/task-panel/mobile.ts) · [命令](../../src/hub/task-panel/mobile-actions.ts) · [对话](../../src/hub/task-panel/mobile-chat.ts) | 核对授权与最近回信、阻止重复执行、限制回传内容。任务指令先于普通对话处理 |
+| 查明天和重开待办 | [日期边界](../../src/task-deadline.ts) · [查询](../../src/hub/task-panel/list.ts) · [写入](../../src/hub/task-panel/board.ts) | 以消息时间找到次日的起止边界。编号绑定对话、页面和任务 ID，按 ID 重读当前任务，核对修订号后沿用个人勾选操作。手机命令查询跳过执行者列表 |
 | 授权失效与限流 | [错误分类和等待](../../src/hub/task-panel/channel-retry.ts) · [轮询](../../src/hub/task-panel/channels.ts) · [连接状态](../../src/hub/task-panel/plugin.ts) | 只重读未确认的收件页，保留原同步位置。重试前核对服务要求的等待时间 |
 | 私聊格式与附件 | [飞书](../../src/hub/task-panel/feishu-mobile.ts) · [微信](../../src/hub/task-panel/weixin-mobile.ts) | 核对消息与收件人，按授权处理附件，回复上下文只保留在内存 |
 | 手机连续对话 | [界面](../../client/src/MobileTalk.tsx) · [录音与播放](../../client/src/mobile-talk-media.ts) · [主机语音](../../src/hub/task-panel/mobile-speech.ts) | 所有者按轮发起，取消时停止录音及播放，语音不可用时保留文字 |

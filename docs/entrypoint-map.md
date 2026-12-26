@@ -1050,6 +1050,14 @@ Check `task-plugin/tests/*mobile*.test.mjs`, `mobile-talk.mjs`,
 `client/tests/mobile-talk-media.test.ts` and `tests/core-voice.test.ts`.
 Use isolated fixtures and keep live channel acceptance separate.
 
+For the next local day use the message timestamp and two consecutive
+calendar boundaries from `src/task-deadline.ts`. Run the isolated
+`node --import tsx task-plugin/tests/mobile-calendar.mjs` sweep after
+date changes. For a numbered action re-read just the task by ID through
+`task-panel/list.ts` and keep the owner and revision checks in
+`task-panel/board.ts`. Check the personal completion flag before reopening.
+The phone query does not need the desktop agent directory.
+
 The initial Polaris Blue palette in `client/index.html` matches
 `client/src/palettes.ts`. The appearance picker and the workspace share
 `porcelain-details.css` tokens. Check `palettes`, `retired-palettes`,
