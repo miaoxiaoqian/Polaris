@@ -16,6 +16,10 @@ node task-plugin/start.mjs --smoke
 
 [实例网关用例](../../task-plugin/tests/gateway.test.mjs)由 `npm run test:node:task-plugin` 自动执行。测试在临时目录启动主机和一个模拟 Agent，通过本机 WebSocket 传递任务与回执，不调用真实模型。使用缺失的工作目录模拟执行受阻，核对审批、恢复、两次交付、原会话复用和个人备注、分类隔离。另一用例从配对页连续提问三次，再从微信和飞书的已验证私聊入口各发一次合成消息。五次回复分别回到三个会话，清单保持为空。
 
+### 加入正在保存的共享演示
+
+运行 `npx --no-install vitest run tests/hub-workbench-design-sharing-join-race.test.ts`。[用例](../../tests/hub-workbench-design-sharing-join-race.test.ts)暂扣访客第一次读取的文件，再让作者保存 A。等访客实际处理了这次文件变更通知，才放行旧回复。访客接着请求 A 时，作者再保存 B。两次交错都要发生，加入时读到的文件内容必须是 B。
+
 ### 逾期、撤销和跨端编辑
 
 - [主机清单](../../task-plugin/tests/board.test.mjs)核对等于截止时刻和刚过期限的区别，检查超过 300 条时的总数、翻页、已结束项和个人勾选回执。[CLI](../../tests/superagent-cli.test.ts)检查 `--state overdue` 及旧主机不支持时的提示。

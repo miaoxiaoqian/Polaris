@@ -32,13 +32,15 @@ describe("joining while the owner keeps saving", () => {
     const ownerPeer: DesignSharePeer = { key: {}, userId: "owner", deviceId: "mac", active: () => true, validate: async () => undefined, send: async frame => { for (const l of [...ownerListeners]) l(frame); } };
     const owner = new DesignShareClient({ send: frame => { void broker.handle(ownerPeer, frame).then(result => ownerPeer.send(result)); }, onFrame: l => { ownerListeners.add(l); return () => { ownerListeners.delete(l); }; }, onStatus: () => () => {} }, 5_000);
     await made.session.request("publish", { files: wire(made.session.document, "project/note.txt", "initial") });
-    const { view } = await openDesignShare(owner, made.session, { conversationId, windowId: "w-src", title: "Deck" });
+    const { view, source } = await openDesignShare(owner, made.session, { conversationId, windowId: "w-src", title: "Deck" });
     const shareId = (view as { shareId: string }).shareId;
     await owner.request({ op: "grant", shareId, userId: "guest", role: "viewer" });
 
     const guestListeners = new Set<(frame: DesignShareServerFrame) => void>();
     const deliver = (frame: DesignShareServerFrame) => { for (const l of [...guestListeners]) l(frame); };
-    let fetches = 0, holdFirstFetchReply: string | undefined;
+    let holdFirstFetchReply: string | undefined;
+    let confirmA!: () => void;
+    const receivedA = new Promise<void>(resolve => { confirmA = resolve; });
     const initialSha = made.store.design.files["project/note.txt"].sha256, shaA = designTextFile("owner save A", "text/plain").sha256;
     let heldInitial = false, racedA = false;
     const guestPeer: DesignSharePeer = { key: {}, userId: "guest", deviceId: "laptop", active: () => true, validate: async () => undefined,
@@ -47,23 +49,39 @@ describe("joining while the owner keeps saving", () => {
         if (frame.type === "design.share.result" && frame.requestId === holdFirstFetchReply) {
           holdFirstFetchReply = undefined;
           await made.session.request("publish", { files: wire(made.session.document, "project/note.txt", "owner save A") });
-          await new Promise(resolve => setTimeout(resolve, 20)); // change event for A reaches the member first
+          // Publishing and delivering a change are separate operations. Release
+          // the old reply only once the joining client has handled this save.
+          await receivedA;
         }
         deliver(frame);
       } };
     const transport: DesignShareTransport = { send: frame => {
       const run = () => void broker.handle(guestPeer, frame).then(result => guestPeer.send(result));
-      if (frame.request.op === "fetch") fetches++;
       if (frame.request.op === "fetch" && frame.request.sha256 === initialSha && !heldInitial) { heldInitial = true; holdFirstFetchReply = frame.requestId; }
       // Save B: while the member is fetching A (only the candidate's catch-up refresh fetches A during join).
       if (frame.request.op === "fetch" && frame.request.sha256 === shaA && !racedA) { racedA = true; void made.session.request("publish", { files: wire(made.session.document, "project/note.txt", "owner save B") }).then(run); return; }
       run();
     }, onFrame: l => { guestListeners.add(l); return () => { guestListeners.delete(l); }; }, onStatus: () => () => {} };
     const guest = new DesignShareClient(transport, 5_000);
-    const outcome = await joinDesignShare(guest, { shareId, windowId: "w-guest", user: () => ({ id: "guest", name: "Guest" }) })
-      .then(async mirror => { const shown = new TextDecoder().decode(Buffer.from(mirror.session.document.files["project/note.txt"].base64, "base64")); await mirror.leave({ discard: true }); return { joined: true, shown }; },
-        (error: { code?: string; message: string }) => ({ joined: false, error: error.code ?? error.message }));
-
-    expect(outcome).toEqual({ joined: true, shown: "owner save B" });
+    try {
+      const mirror = await joinDesignShare(guest, {
+        shareId, windowId: "w-guest", user: () => ({ id: "guest", name: "Guest" }),
+        onEvent(event) {
+          if (event.type === "changed" && event.files["project/note.txt"] === shaA) confirmA();
+        },
+      });
+      try {
+        expect(heldInitial).toBe(true);
+        expect(racedA).toBe(true);
+        const note = mirror.session.document.files["project/note.txt"];
+        expect(Buffer.from(note.base64, "base64").toString("utf8")).toBe("owner save B");
+      } finally {
+        await mirror.leave({ discard: true });
+      }
+    } finally {
+      await source.stop(false);
+      guest.dispose();
+      owner.dispose();
+    }
   });
 });
