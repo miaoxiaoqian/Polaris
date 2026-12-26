@@ -275,6 +275,63 @@ test("mobile chat uses the router, authorized targets and separate sessions with
   assert.equal(await count(), 5);
 });
 
+test("a phone can address the displayed assistant by voice without changing default or bypassing approval", async (t) => {
+  const { hub, deliver, replies, answer, count, fail } = await fixture(t);
+  let transcript = "";
+  const bridge = new MobileBridge(hub.taskPanel.board, { transcribe: async () => transcript, synthesize: fail });
+  const settings = { mode: "agent", agents: ["book", "team"] };
+  const send = (text, more) => deliver(text, { bridge, settings, ...more });
+  await send("有哪些助手");
+  const roster = replies.at(-1);
+  const index = /^(\d+)\. 项目助理/mu.exec(roster)[1];
+  const route = "找" + index + "号助手 ";
+  assert.doesNotMatch(roster, /未授权助手|book|team/);
+  await send(route + "删除临时文件");
+  assert.match(replies.at(-1), /核对权限/);
+  assert.equal(await count(), 0);
+  transcript = "找第" + (index === "1" ? "一" : "二") + "位助手，讨论 Ａ 版";
+  const id = randomUUID();
+  const channel = { voice: true, loadAudio: async () => ({ format: "ogg", bytes: new Uint8Array(12) }) };
+  const [, named] = await Promise.all([send("", { id, channel }), answer(["team"])]);
+  assert.equal(named.text, "讨论 Ａ 版");
+  assert.match(replies.at(-1), /项目助理 · 合成回复/);
+  await send("", { id, channel });
+  assert.equal(await count(), 1);
+  const [, fixed] = await Promise.all([send("继续"), answer(["book"])]);
+  assert.equal(fixed.text, "继续");
+  assert.notEqual(named.conversation, fixed.conversation);
+  assert.equal(await count(), 2);
+  await send(route + "继续", { source: "weixin" });
+  assert.match(replies.at(-1), /有哪些助手/);
+  await send("助手列表", { channel: { reply: async () => { throw Error("offline"); } } });
+  await send(route + "继续");
+  assert.match(replies.at(-1), /有哪些助手/);
+  await send("有哪些助手");
+  await send(route + "继续", { scope: "updated" });
+  assert.match(replies.at(-1), /有哪些助手/);
+  assert.equal(await count(), 2);
+});
+
+test("a paired talk client must echo the visible directory before numbered addressing", async (t) => {
+  const { post, answer, count } = await fixture(t);
+  const first = randomUUID();
+  const list = await (await post({ text: "有哪些助手", id: first })).json();
+  const index = /^(\d+)\. 项目助理/mu.exec(list.text)[1];
+  const text = "找" + index + "号助手 核对流程";
+  const wrong = randomUUID();
+  const lost = await (await post({ text, id: wrong })).json();
+  assert.match(lost.text, /有哪些助手/);
+  assert.equal(await count(), 0);
+  const confirmed = randomUUID();
+  await post({ id: confirmed, previous: wrong, text: "有哪些助手" });
+  const [response, handled] = await Promise.all([
+    post({ text, previous: confirmed, agent: "book" }), answer(["team"]),
+  ]);
+  assert.equal(handled.text, "核对流程");
+  assert.equal((await response.json()).text, "项目助理 · 合成回复");
+  assert.equal(await count(), 1);
+});
+
 test("hub, named and paired chat follow the owner's approval policy including changes before sending", async (t) => {
   const { hub, deliver, replies, post, count, fail } = await fixture(t);
   const engine = hub.superAgentEngine;

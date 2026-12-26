@@ -7,6 +7,7 @@
 | 清单、勾选、收件和详情 | [TaskPanel](../../client/src/TaskPanel.tsx) · [TaskFields](../../client/src/TaskFields.tsx) | 选择主机，区分个人待办和已委托任务 |
 | 待确认与执行者 | [同一份清单](../../src/hub/task-panel/list.ts) · [名称和编号](../../client/src/bot-references.ts) · [审批与验收](../../client/src/PolarisTasks.tsx) | 先将子任务和验收状态折算到主任务，再筛选与分页。根据主机内完整 ID 区分同名 Agent，界面标签不参与派发 |
 | 个人备注中的检查项 | [解析与定位](../../src/task-checklist.ts) · [编辑与勾选](../../client/src/TaskChecklist.tsx) · [按修订号保存](../../src/hub/task-panel/board.ts) | 列表按页给出完成数。桌面、手机和 CLI 按同一版备注的序号勾选，不改主任务状态 |
+| 手机选择助手 | [识别点名](../../src/hub/task-panel/mobile-assistants.ts) · [名单有效期](../../src/hub/task-panel/mobile-actions.ts) · [投递检查](../../src/hub/task-panel/mobile-chat.ts) | 名单按当前对话授权生成。按编号联系前核对同一份有序名单，再走已有风险检查。待办编号和助手编号分别解析 |
 | 飞书收件检查 | [收件设置](../../client/src/TaskChannels.tsx) · [只读结果](../../src/client-protocol/feishu-check.ts) · [终端入口](../../task-plugin/setup.mjs) | 从当前主机检查鉴权、收件和会话类型。只在用户操作时发起，不派发任务或发送测试消息 |
 | 配色或明暗模式不一致 | [外观选项](../../client/src/palettes.ts) · [主题色](../../client/src/porcelain-details.css) · [设置](../../client/src/PreferencesPanel.tsx) | 读取已有选择，为初次使用提供北极星蓝。主题预览与工作区使用同一组颜色 |
 | 刷新后的本地草稿 | [暂存](../../client/src/task-drafts.ts) · [设备清理](../../client/src/storage.ts) | 按主机、配对设备和用户隔离本标签页的未提交内容，旧回执只能清除对应版本 |

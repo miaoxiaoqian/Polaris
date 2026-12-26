@@ -11,10 +11,12 @@ assert.ok(Number.isFinite(seconds) && seconds >= 1 && seconds <= 86400);
 assert.ok(Number.isFinite(interval) && interval >= 1 && interval <= 300);
 const started = Date.now();
 const deadline = started + seconds * 1000;
-const { hub, request, session, renew, close } = await host();
+const { hub, request, session, url, renew, close } = await host();
 let count = 0,
   writes = 0,
   approvals = 0,
+  marked = 0,
+  staleRejected = 0,
   accepted = 0,
   renewals = 0;
 const costs = [];
@@ -31,6 +33,25 @@ async function read(input, params = {}) {
   if (input) writes++;
   return body;
 }
+async function checkNote(id, revision) {
+  const before = performance.now();
+  const payload = { id, revision, item: 2, done: true };
+  const submit = () => fetch(url + "/checklist", {
+    method: "POST",
+    headers: { authorization: "Bearer " + session.token, "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const result = await submit();
+  assert.equal(result.status, 200);
+  assert.deepEqual(await result.json(), { ...payload, revision: revision + 1, checked: 1, total: 2 });
+  costs.push(performance.now() - before);
+  writes++;
+  marked++;
+  const replay = await submit();
+  assert.equal(replay.status, 409);
+  await replay.arrayBuffer();
+  staleRejected++;
+}
 async function summary(phase) {
   const stats = await hub.store.db.serial(() =>
     hub.store.db.get(
@@ -40,6 +61,9 @@ async function summary(phase) {
   assert.equal(stats.inbox, count);
   assert.equal(stats.sent, approvals);
   assert.equal(stats.accepted, accepted);
+  assert.equal(marked, count);
+  assert.equal(staleRejected, count);
+  assert.equal((await hub.store.pendingForBot("twin_soak")).length, 0);
   const samples = costs.slice().sort((a, b) => a - b);
   global.gc?.();
   console.log(
@@ -50,6 +74,8 @@ async function summary(phase) {
       cycles: count,
       requests: samples.length,
       writes,
+      marked,
+      staleRejected,
       renewals,
       ...stats,
       p95Ms: Math.ceil(samples[Math.floor(samples.length * 0.95)] ?? 0),
@@ -61,7 +87,7 @@ async function summary(phase) {
 try {
   await hub.store.db.serial(() =>
     hub.store.db.run(
-      "INSERT INTO bots(id,name,secret_hash,engine,online) VALUES('agent_soak','Local QA','unused','custom-acp',1)",
+      "INSERT INTO bots(id,name,secret_hash,engine,online) VALUES('agent_soak','Local QA','unused','custom-acp',1),('twin_soak','Local QA','unused','custom-acp',1)",
     ),
   );
   await read({ op: "capture", mode: "requests" });
@@ -85,11 +111,12 @@ try {
     assert.ok(current);
     assert.equal(current.state, "queued");
     const id = current.id;
-    const note = ("笔记" + n + " ").repeat(n % 3 ? 1 : 50);
+    const note = ("笔记" + n + " ").repeat(n % 3 ? 1 : 50) + "\n- [ ] 私人核对\n- [ ] 私人核对";
     const fields = { op: "update", id, revision: "0", notes: note, deadline: localDay(new Date()) };
     const a = await read(fields);
     const edited = a.items.find((r) => r.id === id);
     assert.equal(edited.notes, note.slice(0, 120));
+    assert.deepEqual(edited.checklist, { checked: 0, total: 2 });
     assert.equal(a.dateOnly, true);
     const due = n % 2 ? new Date(Date.now() + 3600000).toISOString() : "";
     await read({ op: "update", id, revision: String(edited.revision), deadline: due }, { focus: id });
@@ -98,17 +125,29 @@ try {
     assert.equal(details.notes, note);
     assert.equal(details.deadline, due);
     assert.equal(details.revision, edited.revision + 1);
+    await checkNote(id, details.revision);
+    const checked = note.replace(/\[ \] 私人核对$/u, "[x] 私人核对");
+    assert.equal((await board.details("owner", id)).notes, checked);
     assert.equal((await hub.store.pendingForBot("agent_soak")).length, 0);
     if (n % 5 === 1) {
-      await read({ op: "dispatch", id, botId: "agent_soak" });
+      await read({ op: "dispatch", id, botId: "agent_soak", revision: String(details.revision + 1) });
       const gated = (await engine.taskDetail("owner", id)).task;
       assert.equal(gated.state, "awaiting_approval");
+      const review = () => read(undefined, { filter: "review" });
+      const before = await review();
+      assert.equal(before.reviewFilter, true);
+      assert.equal(before.counts.review, 1);
+      assert.equal(before.items[0].id, id);
+      assert.equal(before.items[0].bot_id, "agent_soak");
+      assert.deepEqual(before.items[0].checklist, { checked: 1, total: 2 });
       assert.equal((await hub.store.pendingForBot("agent_soak")).length, 0);
       await engine.approveTask("owner", id, { expectedVersion: gated.version });
       approvals++;
       const pending = await hub.store.pendingForBot("agent_soak");
       assert.equal(pending.length, 1);
       const [m] = pending;
+      assert.doesNotMatch(JSON.stringify(m.blocks), /私人核对|笔记/u);
+      assert.equal((await hub.store.pendingForBot("twin_soak")).length, 0);
       await hub.store.publishBotMessage("agent_soak", {
         conversationId: m.conversationId,
         replyTo: m.id,
@@ -119,7 +158,9 @@ try {
       await engine.reconcile("owner");
       const done = (await read(undefined, { focus: id })).items.find((r) => r.id === id);
       assert.equal(done.needs_acceptance, 1);
+      assert.deepEqual((await review()).items.map(item => item.id), [id]);
       await engine.decideDelivery("owner", id, "accept", done.version);
+      assert.equal((await review()).counts.review, 0);
       accepted++;
     } else {
       for (const done of ["yes", "no", "yes"]) {
@@ -127,6 +168,7 @@ try {
         assert.equal(result.items.find((r) => r.id === id).state, done === "yes" ? "done" : "queued");
       }
     }
+    assert.equal((await board.details("owner", id)).notes, checked);
     if (n === 1 || n % 10 === 0) await summary("running");
     const delay = Math.min(interval * 1000, deadline - Date.now());
     if (delay > 0) await wait(delay);

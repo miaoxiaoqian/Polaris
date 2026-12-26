@@ -133,6 +133,17 @@ node_modules/.bin/vitest run tests/desktop-update.test.ts tests/desktop-host.tes
 
 ## 手机通信与分类
 
+### 点名与助手编号
+
+在根目录运行 `node --import tsx --test task-plugin/tests/mobile-actions.test.mjs task-plugin/tests/mobile-chat.test.mjs`。用例使用临时主机。文字、转写结果、授权名单和助手回复均来自测试数据。
+
+- 在[命令测试](../../task-plugin/tests/mobile-actions.test.mjs)里先查清单，再查助手，两份编号可分别使用。覆盖同名、名称含空格、超长名称、相同尾号、引号、全角数字、中文序号和 20 位名单。重查、断开、授权变化和迟到的名单均不得改投其他人。
+- 问「请问有哪些助手？」应直接得到名单。在两条点名之间使用「和」「、找」「；再找」「／」等连接词或标点，应提示一次只指定一位，不自动新建待办。把一位名为「1号助手」的已授权候选人放在第 21 位时，第一行也要提示核对，不能误投。
+- 在[收发测试](../../task-plugin/tests/mobile-chat.test.mjs)中固定默认对象为 A，按编号指定 B。模拟语音转写，B 只收到去掉称呼后的正文。再发普通消息，确认回到 A。对同一条入站消息重复投递，B 的执行消息仍只有一份。
+- 让文字回信失败，或在配对手机发请求时省略上次已收到的回复标识。后续编号点名要提示重查，不能调用默认对象。需审批的指令仍须回到 Polaris。
+
+### 收件、分类与对话
+
 `npm run test:node:task-plugin` 包含以下隔离场景。只执行手机和分类回归时，先完成上方主机编译，再运行 `node --import tsx --test task-plugin/tests/*mobile*.test.mjs task-plugin/tests/category-http.test.mjs`。
 
 - [分类与分页](../../task-plugin/tests/category-http.test.mjs)检验缺省、空分类、组合查询、旧数据和越权输入。配合 [CLI 用例](../../tests/superagent-cli.test.ts)核对前后端语义。
@@ -251,7 +262,11 @@ CHANNEL_MODE=clean SOAK_SECONDS=1800 node --expose-gc --import tsx task-plugin/t
 CHANNEL_MODE=recovery SOAK_SECONDS=1800 node --expose-gc --import tsx task-plugin/tests/channel-soak.mjs
 ```
 
-第一项用独立主机重复导入消息、保存备注、单独设置或清除截止时间、勾选和重开，抽取部分任务经过审批与模拟交付后验收。观察计数、会话续期、延迟及内存。调高持续时间前确认测试机可保持唤醒。应用的真实外部账号与付费模型均不参与这条测试。
+第一条命令在[独立主机](../../task-plugin/tests/soak.mjs)上重复导入同一条消息、保存备注、设置或清除截止时间，再走两种处理流程。调高持续时间前先确认测试机可保持唤醒。测试不连接外部账号或付费模型。
+
+- 每轮都勾选两条同名检查项中的第二条，再用旧修订号提交相同操作。对照完整备注，第一条保持未勾选。成功勾选次数 `marked` 和收到 HTTP 409 的次数 `staleRejected` 都应等于轮数 `cycles`。后者另计，不纳入成功请求数 `requests`、成功写入数 `writes` 或延迟统计。
+- 第一轮起每隔五轮，从两个同名 Agent 中指定一位。审批前不投递，审批后只有指定的 Agent 收到一条指令，且不带个人备注。「待确认」在审批前和模拟交付后各显示同一项，验收后归零。结束时 `sent` 和 `accepted` 应相等。
+- 其余轮次依次完成、重开、再完成。两种流程结束后都要复核清单勾选状态，检查收件条数、会话续期、延迟及内存。
 
 后两条命令在独立数据库中运行同一个[收件脚本](../../task-plugin/tests/channel-soak.mjs)，都不连接外部平台。
 

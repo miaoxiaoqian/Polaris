@@ -2,6 +2,7 @@ import { dayBounds, displayDeadline, messageDeadline } from "../../task-deadline
 import type { TaskBoard } from "./board.js";
 import { taskFromMessage } from "./inbox.js";
 import { concise, digest, MobileChat, type MobileTurn } from "./mobile-chat.js";
+import { asksForAssistants, assistantLabel, namedAssistant, numberedAssistant } from "./mobile-assistants.js";
 
 type Source = "feishu" | "weixin" | "web";
 export type ActionContext = MobileTurn & {
@@ -59,6 +60,8 @@ const taskHelp =
   "发「待办」查清单，「今天」查今天到期的任务，「逾期」查已过期的未完成任务，「待确认」查等你处理的任务。\n发「记一下 明天下午三点前交周报」或「任务：【工作】明天 15:00 交周报」添加。\n查清单后可发「完成 1」「改期 1 明天」「分类 1 工作」。";
 const reviewHelp = "请在 Polaris 的「任务 → 待确认」核对详情并操作。";
 const listLifetime = 10 * 60_000;
+const refreshAssistants = "请发「有哪些助手」查看最新编号，再指定一位助手。";
+const sameAssistant = "名称或编号有重叠，请在 Polaris 核对完整 ID 后使用「找 ID 对话内容」。";
 const decision = /^(?:批准|同意|通过|确认|审批(?:并派发|通过)?|派发|验收(?:通过)?|要求修改|重试|拒绝|取消(?:任务)?)/u;
 const decisionTarget = /^(?:第|#)?\s*[0-9一二三四五六七八九十]+(?:\s*[个条项])?(?:\s*(?:任务|待办))?\s*(?:[吧吗]?$|[，,、和与及至到/~–—-])/u;
 function isDecision(command: string, reviewing: boolean) {
@@ -87,6 +90,8 @@ export class MobileActions {
     | undefined;
   private numberedAt = 0;
   private reset = "";
+  private assistants?: { at: number; key: string };
+  private directoryVersion = 0;
   constructor(
     private board: TaskBoard,
     private chat: MobileChat,
@@ -103,6 +108,47 @@ export class MobileActions {
   clearNumbers(sentAt = this.numberedAt) {
     this.numberedAt = Math.max(this.numberedAt, sentAt);
     this.list = undefined;
+    this.assistants = undefined;
+    this.directoryVersion++;
+  }
+
+  private async directory(ctx: ActionContext) {
+    const allowed = await this.chat.agents(ctx);
+    // Check the ordered roster again on every numbered request. A changed
+    // binding, name, position or permission must not select a replacement.
+    const key = digest(ctx.owner, ctx.source, ctx.scope, ctx.session, this.reset,
+      JSON.stringify([ctx.authorized, allowed.map(({ id, name }) => [id, name])]));
+    const shown = allowed.slice(0, 20).map(({ id, name, online }) => ({
+      id, name: concise(name.replace(/\s+/gu, " "), 38), online,
+    }));
+    const labels = shown.map(bot => assistantLabel(bot, shown));
+    const reserved = new Set<number>();
+    for (const bot of allowed) {
+      const address = numberedAssistant("找" + bot.name.trim());
+      if (address && !address.body && shown[address.number - 1]?.id !== bot.id) reserved.add(address.number);
+    }
+    const entries = shown.map((bot, i) => ({
+      ...bot,
+      label: labels[i],
+      ambiguous: reserved.has(i + 1) || labels.indexOf(labels[i]!) !== labels.lastIndexOf(labels[i]!),
+    }));
+    return { entries, key, more: allowed.length > shown.length };
+  }
+
+  private async showAssistants(ctx: ActionContext) {
+    if (!this.acceptNumberTime(ctx.sentAt)) return "已忽略较早的助手列表请求。";
+    const version = ++this.directoryVersion;
+    this.assistants = undefined;
+    const { entries, key, more } = await this.directory(ctx);
+    if (version !== this.directoryVersion) return refreshAssistants;
+    this.assistants = entries.length ? { at: Date.now(), key } : undefined;
+    if (!entries.length) return "没有可用的助手。";
+    const lines = entries.map((bot, i) => (i + 1) + ". " + bot.label + (bot.online ? "" : "（离线）"));
+    if (more) lines.push("这里只列出前 20 位。可以在 Polaris 查看全部助手。");
+    if (entries.some(bot => bot.ambiguous)) lines.push(sameAssistant);
+    const example = entries.findIndex(bot => bot.online && !bot.ambiguous) + 1;
+    if (example) lines.push("发「找" + example + "号助手 讨论周报」。助手编号 10 分钟内有效。");
+    return lines.join("\n");
   }
 
   private async show(
@@ -329,6 +375,29 @@ export class MobileActions {
     // Unknown task numbers must never fall through to an autonomous bot.
     if (/^(?:进度|查看|完成|改期|分类|把)\s*第?\s*[0-9一二三四五六七八九十]/u.test(command))
       return "请按当前清单中的编号操作。";
+    if (asksForAssistants(command))
+      return tasksOnly ? "当前只管理任务。\n" + taskHelp : this.showAssistants(ctx);
+    const numbered = numberedAssistant(text);
+    if (numbered) {
+      if (tasksOnly) return "当前只管理任务。\n" + taskHelp;
+      if (numbered.multiple) return "每次请指定一位助手。";
+      if (!numbered.number) return refreshAssistants;
+      if (!numbered.body) return "请在助手编号后写上对话内容。";
+      const saved = this.assistants;
+      if (!saved || !this.acceptNumberTime(ctx.sentAt) || Date.now() - saved.at > listLifetime)
+        return refreshAssistants;
+      const { entries, key } = await this.directory(ctx);
+      const bot = entries[numbered.number - 1];
+      if (saved !== this.assistants) return refreshAssistants;
+      if (saved.key !== key || Date.now() - saved.at > listLifetime) {
+        this.assistants = undefined;
+        return refreshAssistants;
+      }
+      if (!bot) return refreshAssistants;
+      if (bot.ambiguous) return sameAssistant;
+      if (!bot.online) return "指定的助手已离线，请发「有哪些助手」重新选择。";
+      return this.chat.ask({ ...ctx, target: bot.id, session: digest(ctx.session, this.reset) }, numbered.body);
+    }
     const spoken =
       /^(?:请(?:你)?)?(?:帮我)?(?:记一下|记(?:一)?(?:条|个)(?:待办|任务)?|加(?:一)?个待办|添加待办|新增待办|新建任务|创建任务|添加任务|记任务|记待办|提醒我)[，,：:\s]*(.+)$/su.exec(
         text,
@@ -370,25 +439,13 @@ export class MobileActions {
       );
     }
     if (tasksOnly) return "当前只管理任务。\n" + help;
-    if (/^(有哪些助手|助手列表|可用助手|agents|\/agents)$/iu.test(command)) {
-      return (
-        (await this.chat.agents(ctx)).map((bot) => bot.name + (bot.online ? "" : "（离线）")).join("、") ||
-        "没有可用的助手。"
-      );
-    }
-    const named = /^(?:@|找\s*|\/agent\s+)([^\s，,：:]+)[\s，,：:]+(.+)$/su.exec(text);
+    const named = /^(?:@|找|\/agent\s)/u.test(text) ? namedAssistant(text, await this.chat.agents(ctx)) : undefined;
+    if (named === null) return "没有找到唯一的已授权助手。发「有哪些助手」核对名称或编号。";
     const hub = /^(?:中枢|\/hub)[\s，,：:]+(.+)$/su.exec(text);
-    let target = hub ? undefined : ctx.target;
-    if (named) {
-      const hits = (await this.chat.agents(ctx)).filter(
-        (bot) => bot.name === named[1] || bot.id === named[1],
-      );
-      if (hits.length !== 1) return "没有找到唯一的已授权助手。发「有哪些助手」核对名称。";
-      target = hits[0].id;
-    }
+    const target = hub ? undefined : named?.target ?? ctx.target;
     return this.chat.ask(
       { ...ctx, target, session: digest(ctx.session, this.reset) },
-      named?.[2] ?? hub?.[1] ?? text,
+      named?.body ?? hub?.[1] ?? text,
     );
   }
 }

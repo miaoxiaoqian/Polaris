@@ -47,7 +47,7 @@ Write one grocery item per line in the notes, select **Make checklist** and save
 
 **清除截止时间** removes the deadline immediately. With session storage available, choose **继续编辑草稿** below the list to resume a new task after refreshing the same tab. Save before closing the window.
 
-When a task needs your input, open **待确认** to review approvals, requests for information and completed work. Agents with the same name on a host have distinct ID labels. [Review a task](docs/polaris/11-user-guide.md#集中处理待确认的任务).
+When a task needs your input, open **待确认** to review approvals, requests for information and completed work. Agents with the same name on a host have distinct ID labels. [Review a task](docs/polaris/11-user-guide.md#集中处理待确认的任务) · [Watch the 11-second review](assets/product/polaris-tasks/review.gif?raw=1).
 
 Choose **逾期** to see open tasks past their deadline. If you set only a date, the task becomes overdue when the next day begins in your time zone. If you complete or reopen a personal task by mistake, choose **撤销** within 10 seconds.
 
@@ -84,6 +84,8 @@ To get the next brief on your phone, [set up replies in your own direct chat](do
 By default, connected channels only import tasks. Choose explicit markers or local request detection for an authorized Feishu chat or direct messages to your WeChat bot. Feishu task lists import open items. Intake sends no replies and starts no agent work.
 
 Enable replies on the host for each private chat with your bot. Choose **只管待办** (tasks only) to manage tasks by text or voice. Send `待办` to check item numbers, then `改期 1 明天` to move item 1 to tomorrow. To chat with an agent, authorize local agents and let **中枢** choose one or select a default. These agents may use tools and modify workspace files.
+
+In an authorized chat, send `有哪些助手` to see the numbered agent list. If your agent is second, send `找2号助手 讨论周报` to discuss a weekly report. This applies to one message. [How to address an agent](docs/polaris/14-mobile-messaging.md#按编号联系助手).
 
 Replies start with text. Enabling voice replies sends that text to your configured speech service. Feishu can add a voice message and WeChat can attach an MP3. For continuous conversation on a paired phone, open **任务 → 语音对话** and tap **开始说话** to activate the microphone.
 

@@ -45,8 +45,179 @@ async function setup(t) {
     assert.equal(response.status, 200);
     return response.json();
   };
-  return { hub, session, act, create, read, run, asks, watched };
+  return { hub, session, act, create, read, run, asks, watched, actions, chat };
 }
+
+test("numbered assistants use the displayed recipient, not a task number or the default", async (t) => {
+  const { hub, run, create, asks, watched } = await setup(t);
+  const first = "studio_123456", second = "studio_789012";
+  await hub.store.db.run(`INSERT INTO bots(id,name,secret_hash,online,role) VALUES
+    ('studio_123456','项目助理','unused',1,''),('studio_789012','项目助理','unused',1,''),
+    ('hidden','私有助手','unused',1,''),('work','内部协作','unused',1,'worker'),
+    ('long','项目 助手','unused',1,''),('short','项目','unused',1,''),('off','日历','unused',0,'')`);
+  await create("买鸡蛋", { notes: "个人备注", category: "食材" });
+  const options = { authorized: [first, second, "long", "short", "work", "off"], target: first, infer: true };
+  const ask = (text, extra) => run(text, { ...options, ...extra });
+  assert.match(await ask("找2号助手 看看周报"), /有哪些助手/);
+  assert.match(await ask("待办"), /1\. 买鸡蛋/);
+  const roster = await ask("有哪些助手？");
+  assert.doesNotMatch(roster, /studio_|私有助手|内部协作|买鸡蛋|个人备注|食材/);
+  assert.match(roster, /10 分钟/);
+  const slot = (word) => {
+    const line = roster.split("\n").find(row => row.includes(word));
+    assert.ok(line, "missing " + word);
+    return Number(/^(\d+)\./u.exec(line)[1]);
+  };
+  const n = slot("789012");
+  assert.notEqual(n, slot("123456"));
+  assert.match(await ask("找" + slot("日历") + "号助手 安排"), /离线/);
+  assert.match(await ask("找第" + n + "个助手"), /内容/);
+  assert.match(await ask("找第" + n + "位助手，"), /内容/);
+  assert.match(await ask("找" + n + "号助手和1号助手 对照"), /一位/);
+  assert.match(await ask("找" + n + "号助手，1号助手 对照"), /一位/);
+  assert.match(await ask("找" + n + "号助手、1号助手 对照"), /一位/);
+  for (const prefix of ["找一个助手", "请帮我找一位助手", "找两个助手", "帮我找1和2号助手", "找第1位和第2位助手"])
+    assert.match(await ask(prefix + " 讨论分工"), /一位|编号|有哪些助手/u, prefix);
+  assert.match(await ask("找99号助手 你好"), /有哪些助手/);
+  assert.match(await ask("找 项目 助手 我想讨论"), /唯一|不明确/);
+  assert.match(await ask("找 项目 助手"), /唯一|内容/);
+  assert.match(await ask("找「项目 助手」"), /唯一|内容/);
+  assert.match(await ask("@项目"), /唯一|内容/);
+  assert.equal(asks.length, 0);
+  assert.equal(watched.length, 0);
+  assert.equal(await ask("请帮我找第" + "０１２３４５"[n] + "个助手，核对预算"), "模拟答复");
+  assert.equal(await ask("麻烦你，帮我找 " + n + " 号助手：再看看"), "模拟答复");
+  assert.equal(await ask("找" + n + "号助手 继续"), "模拟答复");
+  assert.equal(await ask("找「项目 助手」 讨论交付"), "模拟答复");
+  assert.equal(await ask("找「项目」 助手 我想讨论"), "模拟答复");
+  assert.equal(await ask("找『项目 助手』再讨论"), "模拟答复");
+  assert.equal(await ask("找“项目”，检查 Ａ 版？"), "模拟答复");
+  assert.equal(await ask('@"项目 助手" 整理'), "模拟答复");
+  assert.deepEqual(asks.map(({ target, text }) => [target, text]), [
+    [second, "核对预算"], [second, "再看看"], [second, "继续"], ["long", "讨论交付"], ["short", "助手 我想讨论"],
+    ["long", "再讨论"], ["short", "检查 Ａ 版？"], ["long", "整理"],
+  ]);
+  assert.doesNotMatch(JSON.stringify(asks), /个人备注|食材|买鸡蛋/);
+  assert.match(await ask("进度 1"), /买鸡蛋/);
+  assert.match(await ask("完成 1"), /已完成/);
+  assert.equal((await hub.store.db.get("SELECT COUNT(*) n FROM task_plugin_items")).n, 1);
+  const only = { authorized: [] };
+  assert.match(await ask("找" + n + "号助手 更新周报", only), /只管理任务/);
+  assert.equal(asks.length, 8);
+});
+
+test("spoken roster questions and joined addresses do not reach a default assistant", async (t) => {
+  const { run, asks, watched, chat } = await setup(t);
+  const all = Array.from({ length: 20 }, (_, i) => ({ id: "guide_" + i, name: "项目 " + i, online: true }));
+  chat.agents = async () => all;
+  const send = text => run(text, { infer: true, target: "guide_3" });
+  for (const question of ["请问有哪些助手？", "麻烦你，帮我看一下助手列表。", "请列出可用助手", "我有哪些助手呢？"])
+    assert.match(await send(question), /^1\. 项目 0\n/u, question);
+  for (const words of ["找1号助手、找2号助手", "找一号助手；再找二号助手", "找第一位助手，和第二位助手",
+    "找一号助手 ／ 第２个助手", "请问，找1号助手 / 2号助手", "请帮我找第一个助手以及第二个助手", "找1号助手，然后找第二位助手"])
+    assert.match(await send(words + " 核对周报"), /一位助手/u, words);
+  assert.deepEqual(asks, []);
+  assert.deepEqual(watched, []);
+  await send("请问，找二号助手，核对第 2 份周报。");
+  assert.deepEqual(asks.map(({ target, text }) => [target, text]), [["guide_1", "核对第 2 份周报。"]]);
+  // The first twenty must not mask an authorized bot whose name looks like a number.
+  all.push({ id: "another", name: "1号助手", online: true });
+  assert.match(await send("有哪些助手"), /完整 ID/);
+  assert.match(await send("找1号助手 讨论周报"), /完整 ID/);
+  assert.equal(asks.length, 1);
+  await send("找「1号助手」 讨论周报");
+  assert.equal(asks.at(-1).target, "another");
+});
+
+test("assistant numbers cannot be revived by a late roster load or guessed from a bot name", async (t) => {
+  const { hub, run, asks, chat } = await setup(t);
+  await hub.store.db.run(`INSERT INTO bots(id,name,secret_hash,online) VALUES
+    ('one','普通助手','unused',1),('two','1号助手','unused',1)`);
+  const read = chat.agents.bind(chat);
+  const entries = await read({ owner: "owner" });
+  const [first] = entries;
+  const label = first.id === "one" ? "1号助手" : "2号助手";
+  await hub.store.db.run("UPDATE bots SET name=? WHERE id='two'", [label]);
+  const delayed = Promise.withResolvers();
+  chat.agents = () => delayed.promise;
+  const before = Date.now();
+  const outdated = run("有哪些助手", { sentAt: before });
+  await run("新对话", { sentAt: before + 1 });
+  delayed.resolve(await read({ owner: "owner" }));
+  assert.match(await outdated, /最新编号|失效/);
+  chat.agents = read;
+  await run("有哪些助手", { sentAt: before + 2 });
+  assert.match(await run("找" + label + " 你好", { sentAt: before + 3 }), /完整 ID|重叠/);
+  assert.equal(asks.length, 0);
+  await run("找「" + label + "」 你好");
+  assert.equal(asks[0].target, "two");
+});
+
+test("assistant numbers expire on roster, authorization, channel, session and reply changes", async (t) => {
+  const { hub, run, asks, actions } = await setup(t);
+  await hub.store.db.run(`INSERT INTO bots(id,name,secret_hash,online) VALUES
+    ('primary','甲','unused',1),('other','乙','unused',1)`);
+  const ask = (text, extra) => run(text, { authorized: ["primary", "other"], target: "other", ...extra });
+  const route = "找一号助手 继续";
+  const now = Date.now();
+  const show = async () => assert.match(await ask("助手列表"), /^1\./mu);
+  await show();
+  assert.match(await ask(route, { sentAt: now - 1 }), /有哪些助手/);
+  for (const extra of [{ source: "weixin" }, { session: "other" }, { scope: "another" }, { authorized: ["other"] }]) {
+    await show();
+    assert.match(await ask(route, extra), /有哪些助手/);
+  }
+  await show();
+  await hub.store.db.run("UPDATE bots SET name='已改名' WHERE id='primary'");
+  assert.match(await ask(route), /有哪些助手/);
+  await show();
+  actions.clearNumbers();
+  assert.match(await ask(route), /有哪些助手/);
+  await show();
+  await ask("新对话");
+  assert.match(await ask(route), /有哪些助手/);
+  await show();
+  const original = Date.now;
+  try {
+    Date.now = () => original() + 610_000;
+    assert.match(await ask(route), /有哪些助手/);
+  } finally {
+    Date.now = original;
+  }
+  assert.equal(asks.length, 0);
+});
+
+test("the directory has bounded entries, preserves number and name boundaries, and refuses indistinguishable twins", async (t) => {
+  const { hub, run, asks } = await setup(t);
+  const ids = Array.from({ length: 20 }, (_, i) => "guide_" + String(i + 1).padStart(6, "0"));
+  const long = "每月工作计划".repeat(9);
+  await hub.store.db.transaction(async () => {
+    for (const id of ids) {
+      await hub.store.db.run("INSERT INTO bots(id,name,secret_hash,online) VALUES(?,?,?,1)", [id, long, "unused"]);
+    }
+  });
+  const ask = (text) => run(text, { authorized: ids });
+  const list = await ask("可用助手");
+  assert.ok(list.length < 1500);
+  assert.equal(list.match(/^\d+\./gmu).length, 20);
+  assert.doesNotMatch(list, /guide_/);
+  for (const i of [1, 10, 11, 20]) {
+    const word = { 1: "一", 10: "十", 11: "十一", 20: "二十" }[i];
+    const line = list.split("\n").find(entry => entry.startsWith(i + ". "));
+    const suffix = /· (\d{6})$/u.exec(line)?.[1];
+    assert.ok(suffix, "long names must keep their identifying suffix");
+    assert.equal(await ask("请找第" + word + "位助手，检查第" + i + "项？"), "模拟答复");
+    assert.equal(asks.at(-1).target, "guide_" + suffix);
+    assert.equal(asks.at(-1).text, "检查第" + i + "项？");
+  }
+  await hub.store.db.run("INSERT INTO bots(id,name,secret_hash,online) VALUES('alt_000001',?,'unused',1)", [long]);
+  const collision = { authorized: [ids[0], "alt_000001"] };
+  assert.match(await run("助手列表", collision), /完整 ID/);
+  assert.match(await run("找1号助手 看看", collision), /完整 ID/);
+  assert.equal(asks.length, 4);
+  assert.equal(await run("找 alt_000001 看看", collision), "模拟答复");
+  assert.equal(asks.at(-1).target, "alt_000001");
+});
 
 test("review lists show the reason without leaking note text or accepting numbered decisions in chat", async (t) => {
   const { hub, run, create, act, asks, watched } = await setup(t);

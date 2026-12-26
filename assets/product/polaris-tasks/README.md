@@ -47,6 +47,15 @@ Check off eggs and bananas. The list now shows 2/3 with the task still open.
 The taps use an isolated Chromium session with a paired local host and
 three fictional tasks. No agent ran. See the [checklist guide](../../../docs/polaris/11-user-guide.md#在备注里逐项勾选).
 
+## Review an agent's result
+
+The [phone recording](review.gif) runs for 11.39 seconds at 585 × 1013.
+Open the two pending decisions and accept the meeting notes. One approval
+remains. Return to the full list to see the accepted item. The browser used
+an isolated host with four fictional tasks and two same-name agents. The
+delivery was seeded for the recording. Acceptance was saved on the host
+and no agent executed. See the [review guide](../../../docs/polaris/11-user-guide.md#集中处理待确认的任务).
+
 ## Feishu inbox check
 
 The [read-only check](feishu-check.gif) runs for 7.6 seconds at 585 × 1008.

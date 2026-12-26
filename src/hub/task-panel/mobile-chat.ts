@@ -7,6 +7,7 @@ import { redactSecretsText } from "../../superagent/security.js";
 import { redactSecrets } from "../../runtime/secret-redaction.js";
 import type { TaskBoard } from "./board.js";
 import type { HubStore } from "../store.js";
+import { assistantLabel } from "./mobile-assistants.js";
 
 export const digest = (...keys: string[]) => createHash("sha256").update(JSON.stringify(keys)).digest("hex");
 // Shared by inbound commands and outbound brief attempts. The caller
@@ -102,7 +103,8 @@ export class MobileChat {
     // A phone chat is separate from all existing desktop, project and
     // execution threads. A new binding or reset starts an independent chat.
     const key = "mobile_" + digest(owner, turn.session, bot.id);
-    const title = (turn.label + " · " + bot.name).slice(0, 128);
+    const label = assistantLabel(bot, allowed);
+    const title = (turn.label + " · " + label).slice(0, 128);
     const conversation = await store.createConversation(
       owner,
       [bot.id],
@@ -165,8 +167,8 @@ export class MobileChat {
         }
         return "回复中没有可转发的文字，请在 Polaris 对话里查看。";
       });
-      if (answer) return concise(bot.name + " · " + answer);
+      if (answer) return concise(label + " · " + answer);
     }
-    return "已发送给" + bot.name + "，仍在等待回复。可在 Polaris 的「" + title + "」里继续查看。";
+    return "已发送给" + label + "，仍在等待回复。可在 Polaris 的「" + title + "」里继续查看。";
   }
 }

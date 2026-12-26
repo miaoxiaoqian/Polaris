@@ -984,6 +984,13 @@ of task intake and progress notices. The private channel bridge in
 `src/hub/task-panel/mobile.ts` recognizes the brief commands before
 dispatch to an agent. See [scheduled task management](#app-scheduled-task-management).
 
+`mobile-assistants.ts` parses quoted names and numbered assistant addresses.
+`mobile-actions.ts` checks the current private roster before passing a full
+target ID to `mobile-chat.ts`. Exercise `mobile-actions.test.mjs` and
+`mobile-chat.test.mjs` for recipient identity, stale lists, retries and
+private reply failures. These temporary numbers are local to one conversation.
+The CLI already lists durable agent IDs with `bots list`.
+
 Personal checklists use Markdown in the same note. `src/task-checklist.ts`
 identifies entries for the UI, host and `superagent checklist ID`.
 `client/src/TaskChecklist.tsx` formats selections and displays complete
