@@ -13,6 +13,7 @@
 | 手机选择助手 | [识别点名](../../src/hub/task-panel/mobile-assistants.ts) · [名单有效期](../../src/hub/task-panel/mobile-actions.ts) · [投递检查](../../src/hub/task-panel/mobile-chat.ts) | 名单按当前对话授权生成。按编号联系前核对同一份有序名单，再走已有风险检查。待办编号和助手编号分别解析 |
 | 飞书收件检查 | [收件设置](../../client/src/TaskChannels.tsx) · [只读结果](../../src/client-protocol/feishu-check.ts) · [终端入口](../../task-plugin/setup.mjs) | 从当前主机检查鉴权、收件和会话类型。只在用户操作时发起，不派发任务或发送测试消息 |
 | 配色或明暗模式不一致 | [外观选项](../../client/src/palettes.ts) · [主题色](../../client/src/porcelain-details.css) · [设置](../../client/src/PreferencesPanel.tsx) | 读取已有选择，为初次使用提供北极星蓝。主题预览与工作区使用同一组颜色 |
+| 快捷命令与切换主机 | [目录与动作](../../client/src/HostApp.tsx) · [面板与选择](../../client/src/QuickCommandPalette.tsx) · [主机快捷键](../../client/src/use-desktop-quick-shortcuts.ts) | 结果按类型、主机注册记录和对象 ID 定位，命令按操作名定位。按主机复用[同名编号](../../client/src/bot-references.ts)。切换主机时使用当前界面已有的控件。定时计划交给所选主机的创建表单 |
 | 刷新后的本地草稿 | [暂存](../../client/src/task-drafts.ts) · [设备清理](../../client/src/storage.ts) | 按主机、配对设备和用户隔离本标签页的未提交内容，旧回执只能清除对应版本 |
 | 日期或备注不一致 | [日期](../../src/task-deadline.ts) · [编辑比较](../../client/src/task-edit.ts) | 全天与具体时刻区分保存，合并未冲突字段 |
 | 保存某次简报 | [保存与核对](../../client/src/ScheduleTodoAction.tsx) · [定位原消息](../../src/hub/schedule-answer.ts) · [写入待办](../../src/hub/task-panel/board.ts) | 复用聊天来源的唯一键，标题经本人确认。回复单独存入个人备注。重复提交保留原任务与编辑进度 |

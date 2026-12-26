@@ -56,6 +56,16 @@ an isolated host with four fictional tasks and two same-name agents. The
 delivery was seeded for the recording. Acceptance was saved on the host
 and no agent executed. See the [review guide](../../../docs/polaris/11-user-guide.md#集中处理待确认的任务).
 
+## Jump to a conversation and back to tasks
+
+The [desktop recording](quick-command.gif) runs for 13.19 seconds at 1100 × 716.
+Press **⌘P** or **Ctrl+P** and search for `项目助手`. Add `112233` to pick the
+right agent, then open its autumn plan. Open the palette again and enter
+`>待办` to see the three sample tasks. The keyboard hints are overlays.
+An isolated browser paired with a temporary host used fictional messages,
+two agents with the same name and three personal tasks. No agent ran.
+See the [keyboard guide](../../../docs/polaris/11-user-guide.md#快捷命令与切换主机).
+
 ## Feishu inbox check
 
 The [read-only check](feishu-check.gif) runs for 7.6 seconds at 585 × 1008.

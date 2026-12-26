@@ -252,6 +252,14 @@
   color: var(--muted);
 }
 
+.qcp-changed {
+  flex: none;
+  padding: 8px 16px;
+  color: var(--muted);
+  font-size: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
 .qcp-empty {
   padding: 28px 16px;
   text-align: center;

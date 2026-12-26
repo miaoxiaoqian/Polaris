@@ -18,12 +18,12 @@ async function pair(page:Page,hub:HubServer) {
   await hub.auth.approve(await page.getByLabel("配对码",{exact:true}).innerText(),"local-owner");
   await page.getByLabel("配对码",{exact:true}).waitFor({state:"hidden"});await waitForClientOnline(page);
 }
-async function scheduleHost(handleAuthorizedMessage = async () => ({ text: "scheduled fixture reply" })) {
+async function scheduleHost(handleAuthorizedMessage = async () => ({ text: "scheduled fixture reply" }), origin?: string) {
   const root = await mkdtemp(path.join(os.tmpdir(), "schedules-ui-"));
   const stateDir = path.join(root, "bot");
   await mkdir(stateDir);
   await writeFile(path.join(stateDir, "config.json"), JSON.stringify({ engine: "codex", locale: "zh", timezone: "Asia/Shanghai" }));
-  const hub = await HubServer.start({ stateDir: path.join(root, "hub"), clientDir: path.resolve("dist") });
+  const hub = await HubServer.start({ stateDir: path.join(root, "hub"), clientDir: path.resolve("dist"), origins: origin ? [origin] : undefined });
   const secret = randomBytes(32).toString("base64url");
   await hub.store.db.run("INSERT INTO bots(id,name,secret_hash) VALUES('alpha','研究助手',?)", [hashSecret(secret)]);
   const runtime = createCoreServiceRuntime();
@@ -43,6 +43,76 @@ async function scheduleHost(handleAuthorizedMessage = async () => ({ text: "sche
   };
   return { hub, store, gateway, scheduler, close };
 }
+
+test("quick schedule discards the first draft and saves only on the chosen host", async ({ page }) => {
+  const a = await scheduleHost();
+  const b = await scheduleHost(undefined, a.hub.url);
+  const open = async () => {
+    await page.keyboard.press("ControlOrMeta+p");
+    const input = page.getByLabel("搜索对话、智能体或命令");
+    await expect(input).toBeFocused();
+    await input.fill("＞定时");
+    await expect(page.getByRole("option", { selected: true })).toContainText("新建定时任务");
+    await input.press("Enter");
+  };
+  try {
+    await a.hub.profile.update({ name: "北区主机", revision: 0 });
+    await b.hub.profile.update({ name: "南区主机", revision: 0 });
+    await pair(page, a.hub);
+    const dialog = page.locator(".scheduled-tasks:visible");
+    await open();
+    await expect(dialog.locator(".runtime-host-label")).toHaveText("运行于 北区主机");
+    await dialog.getByRole("button", { name: "关闭定时任务" }).click();
+    await expect(dialog).toBeHidden();
+
+    await clickAppAction(page, "连接另一台主机");
+    await page.getByLabel("Hub 地址", { exact: true }).fill(b.hub.url);
+    await preparePairing(page, b.hub);
+    await page.getByRole("button", { name: "配对此设备", exact: true }).click();
+    const code = page.getByLabel("配对码", { exact: true });
+    await b.hub.auth.approve(await code.innerText(), "local-owner");
+    await code.waitFor({ state: "hidden" });
+    await waitForClientOnline(page);
+    await open();
+    const chooser = page.getByRole("dialog", { name: "选择运行主机" });
+    await expect(chooser).toContainText("选择运行定时任务的主机。执行时，这台主机和 Bot 都需要在线。");
+    await expect(chooser.getByRole("button", { name: "取消新建定时任务" })).toBeVisible();
+    await expect(chooser.getByRole("button", { name: /南区主机/ })).toBeEnabled();
+    await chooser.getByRole("button", { name: /北区主机/ }).click();
+    await expect(dialog.locator(".runtime-host-label")).toHaveText("运行于 北区主机");
+    const name = dialog.getByLabel("任务名称", { exact: true });
+    await name.fill("每天核对食材");
+    await dialog.getByRole("button", { name: "关闭定时任务" }).click();
+    await dialog.getByRole("button", { name: "继续编辑", exact: true }).click();
+    await expect(name).toHaveValue("每天核对食材");
+    await dialog.getByRole("button", { name: "关闭定时任务" }).click();
+    await dialog.getByRole("button", { name: "确认放弃草稿" }).click();
+    await expect(dialog).toBeHidden();
+    expect(await a.store.list()).toEqual([]);
+    expect(await b.store.list()).toEqual([]);
+    expect(await a.hub.store.conversations("owner")).toHaveLength(0);
+    expect(await b.hub.store.conversations("owner")).toHaveLength(0);
+
+    await open();
+    await chooser.getByRole("button", { name: /南区主机/ }).click();
+    await expect(dialog.locator(".runtime-host-label")).toHaveText("运行于 南区主机");
+    await expect(name).not.toHaveValue("每天核对食材");
+    await name.fill("南区核对清单");
+    await dialog.getByLabel("任务内容", { exact: true }).fill("核对一次出行清单");
+    await dialog.getByLabel("任务时区", { exact: true }).fill("Asia/Shanghai");
+    await dialog.getByLabel("执行频率", { exact: true }).selectOption("once");
+    await dialog.getByLabel("执行日期与时间", { exact: true }).fill("2035-01-02T09:00");
+    await dialog.getByRole("button", { name: "创建定时任务", exact: true }).click();
+    await expect(dialog.locator(".schedule-item")).toHaveCount(1);
+    expect(await b.store.list()).toMatchObject([{ description: "南区核对清单", targetAt: "2035-01-02T01:00:00.000Z" }]);
+    expect(await b.hub.store.conversations("owner")).toHaveLength(1);
+    expect(await a.store.list()).toEqual([]);
+    expect(await a.hub.store.conversations("owner")).toHaveLength(0);
+  } finally {
+    await page.close();
+    await Promise.all([a.close(), b.close()]);
+  }
+});
 
 test("create from the plus menu, retry a lost receipt, edit and pause across desktop and phone",async({browser},info)=>{
   test.setTimeout(90_000);

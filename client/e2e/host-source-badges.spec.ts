@@ -1,4 +1,5 @@
 import { preparePairing } from "./fixtures/pairing-invite.js";
+import { useClassicDesktop } from "./fixtures/settings.js";
 import { test, expect, type Page, type Locator } from "@playwright/test";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -61,6 +62,8 @@ test("source hosts stay on the right and same-name rows keep their owner across 
       await hub.store.publishBotMessage("alpha", { conversationId: "same", blocks: [{ type: "text", text }], status: "complete" });
     }
     await pair(page, a, hostNames[0]!, origin);
+    // The classic tree shows source badges and switches between Bots and conversations.
+    await useClassicDesktop(page);
     await expect(workspace(page).locator(".host-source-badge")).toHaveCount(0);
     await pair(page, b, hostNames[1]!, origin, true);
     for (const [index, name] of hostNames.entries()) {

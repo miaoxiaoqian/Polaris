@@ -3157,6 +3157,7 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
     enabled: keyboardActive && groupedActions && !settings && !menu,
     sidebarObscured: detailsHideSidebar || panelHidesSidebar,
     shortcuts, mac: macKeyboard, root: backRoot, composer, search: findInput,
+    hostPicker: selectWorkspaceHost ? workspaceTrigger : undefined,
     collapsed: wideSidebarCollapsed, expand: toggleWideSidebar, create: newConversation,
     teamwork: paneBusy || shell?.adhdBlocked ? undefined : shell?.openAgentBus,
   });

@@ -6,6 +6,8 @@ import { WorkbenchLibraryContext, type WorkbenchFileRequest, type WorkbenchFileT
 import { workbenchScope } from "./workbench-model.js";
 import { GlobalPinSection } from "./GlobalPinSection.js";
 import { buildConversationRows, isTicketConversation, navigationItems } from "./conversation-inbox.js";
+import { botLabels } from "./bot-references.js";
+import { formatShortcut, isMacKeyboard, supportsDesktopQuickShortcuts, useKeyboardShortcuts } from "./keyboard-shortcuts.js";
 import { QuickCommandPalette, type PaletteActionItem, type PaletteBotItem, type PaletteConversationItem } from "./QuickCommandPalette.js";
 import { conversationPendingQuestionTotal, conversationUnreadTotal, filterUnreadHostItems, hasHiddenInboxFilterMatches, isUnreadSelectionTarget, sidebarWorkingTotal, type InboxFilter } from './conversation-unread.js';
 import { flushWidgetStateWithin } from "./widget-state-lifecycle.js";
@@ -299,7 +301,7 @@ export function HostApp(props: HostAppProps) {
 }
 
 function HostAppSession({ Workspace, Pairing }: HostAppProps) {
-  useLocale();
+  const locale = useLocale();
   const nativeTeamworkDevice = ["ios", "android"].includes(nativePlatform());
   const windowsTray = isElectron() && window.tarobotDesktop?.platform === "win32";
   const [registry] = useState(() => new HostRegistry());
@@ -1377,23 +1379,29 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
   const networkNotice = unfinishedJoin ? <div className="network-change-notice" role="status"><span>{t("这台电脑尚未加入「{0}」的网络。本机 Bot 尚未向该网络开放；已配对的远程主机在线时仍可使用。", joinTarget!.host.name)}</span><button onClick={continueJoin}>{t("继续加入网络")}</button><button onClick={() => rememberJoin(undefined)}>{t("暂不加入")}</button></div> : state.hosts.some(entry => entry.connection?.state.networkChange) ? <div className="network-change-notice" role="status"><span>{t("主机网络已变更，请确认后同步其他主机。")}</span><button onClick={() => setManaging(true)}>{t("查看变更")}</button></div> : undefined;
   const boardSettingsHost = allHosts.find(entry => entry.host.registrationId === boardConnectionSettings && entry.connection && !networkHostBlocked(entry, localHostKey));
   const networkDeviceHost = state.hosts.find(entry => entry.host.publicKey === networkDeviceHostKey && entry.connection && !entry.host.networkBlocked);
-  const isMacKey = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+  const isMacKey = isMacKeyboard();
+  const shortcuts = useKeyboardShortcuts();
+  const newChatKey = supportsDesktopQuickShortcuts() && shortcuts.new_conversation
+    ? formatShortcut(shortcuts.new_conversation, isMacKey) : undefined;
   const modSymbol = isMacKey ? "⌘" : "Ctrl+";
-  const paletteConversations = useMemo<PaletteConversationItem[]>(() => {
+  // A busy host updates its directory on every turn. Only build the jump
+  // list while it is visible or when cycling through active conversations.
+  const readPaletteConversations = useCallback(() => {
     const items: PaletteConversationItem[] = [];
     for (const entry of hosts) {
       if (!entry.connection || networkHostBlocked(entry, localHostKey)) continue;
       const data = directories[entry.host.id]?.registration === entry.host.registrationId ? directories[entry.host.id] : undefined;
       const convs = data?.conversations ?? [];
       const bots = data?.bots ?? entry.connection.state.bots;
+      const labels = botLabels(bots);
       const activity = data?.activity ?? {};
       for (const c of convs) {
         if (c.archived || c.hidden || isTicketConversation(c)) continue;
         const act = activity[c.id];
-        const botName = c.type === "direct" ? bots.find(b => b.id === c.botIds[0])?.name : undefined;
+        const botName = c.type === "direct" && c.botIds[0] ? labels.get(c.botIds[0]) : undefined;
         items.push({
           kind: "conversation",
-          key: `${entry.host.id}:${c.id}`,
+          key: JSON.stringify([entry.host.registrationId, c.id]),
           hostId: entry.host.id,
           hostName: entry.host.name,
           conversationId: c.id,
@@ -1411,28 +1419,31 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
     return items;
   }, [hosts, directories, localHostKey, activeId, selected]);
 
+  const paletteConversations = useMemo(() => paletteOpen ? readPaletteConversations() : [], [paletteOpen, readPaletteConversations]);
   const paletteBots = useMemo<PaletteBotItem[]>(() => {
+    if (!paletteOpen) return [];
     const items: PaletteBotItem[] = [];
     for (const entry of hosts) {
       if (!entry.connection || networkHostBlocked(entry, localHostKey)) continue;
       const data = directories[entry.host.id]?.registration === entry.host.registrationId ? directories[entry.host.id] : undefined;
       const bots = data?.bots ?? entry.connection.state.bots;
+      const labels = botLabels(bots);
       for (const bot of bots) {
         if (bot.deletedAt) continue;
         items.push({
           kind: "bot",
-          key: `${entry.host.id}:${bot.id}`,
+          key: JSON.stringify([entry.host.registrationId, bot.id]),
           hostId: entry.host.id,
           hostName: entry.host.name,
           botId: bot.id,
-          name: bot.name,
+          name: labels.get(bot.id) ?? bot.name,
           detail: [bot.engine, bot.model].filter(Boolean).join(" · ") || undefined,
           online: entry.connection.state.status === "online" && !!bot.online,
         });
       }
     }
     return items;
-  }, [hosts, directories, localHostKey]);
+  }, [paletteOpen, hosts, directories, localHostKey]);
 
   const selectPaletteConversation = useCallback((hostId: string, conversationId: string) => {
     leaveTeamworkForNavigation(() => {
@@ -1454,6 +1465,7 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
   }, [leaveTeamworkForNavigation, command]);
 
   const paletteActions = useMemo<PaletteActionItem[]>(() => {
+    if (!paletteOpen) return [];
     const targetHostId = activeId || hosts[0]?.host.id;
     const list: PaletteActionItem[] = [];
     if (targetHostId) {
@@ -1461,7 +1473,7 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
         {
           kind: "action",
           key: "view-chat",
-          label: "切换到聊天",
+          label: t("切换到聊天"),
           keywords: "chat messages 对话 聊天",
           shortcut: `${modSymbol}1`,
           icon: "chat",
@@ -1470,8 +1482,8 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
         {
           kind: "action",
           key: "view-tasks",
-          label: "打开任务面板",
-          keywords: "tasks panel 任务 队列",
+          label: t("打开任务面板"),
+          keywords: "tasks todo panel 任务 待办 清单 队列",
           shortcut: `${modSymbol}2`,
           icon: "tasks",
           run: () => leaveTeamworkForNavigation(() => { setAdhd(false); command(targetHostId, { kind: "tasks" }); }),
@@ -1479,7 +1491,7 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
         {
           kind: "action",
           key: "view-superagent",
-          label: "打开 SuperAgent 中枢",
+          label: t("打开 SuperAgent 中枢"),
           keywords: "superagent router dsh 中枢 自动调度 工单 观察模式",
           shortcut: `${modSymbol}5`,
           icon: "superagent",
@@ -1490,7 +1502,7 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
         list.push({
           kind: "action",
           key: "view-split",
-          label: "打开分屏工作台",
+          label: t("打开分屏工作台"),
           keywords: "split board adhd 分屏 多列",
           shortcut: `${modSymbol}3`,
           icon: "split",
@@ -1501,7 +1513,7 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
         list.push({
           kind: "action",
           key: "view-teamwork",
-          label: "打开协作工作流",
+          label: t("打开协作工作流"),
           keywords: "teamwork workflow 协作 工作流",
           shortcut: `${modSymbol}4`,
           icon: "teamwork",
@@ -1512,16 +1524,16 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
         {
           kind: "action",
           key: "new-direct",
-          label: "新建对话",
+          label: t("新建对话"),
           keywords: "new chat direct 新建 对话",
-          shortcut: `${modSymbol}N`,
+          shortcut: newChatKey,
           icon: "new-chat",
           run: () => leaveTeamworkForNavigation(() => { setAdhd(false); create("direct"); }),
         },
         {
           kind: "action",
           key: "new-group",
-          label: "新建群组",
+          label: t("新建群组"),
           keywords: "new group 新建 群组",
           icon: "new-group",
           run: () => leaveTeamworkForNavigation(() => { setAdhd(false); create("group"); }),
@@ -1529,7 +1541,7 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
         {
           kind: "action",
           key: "new-schedule",
-          label: "新建定时任务",
+          label: t("新建定时任务"),
           keywords: "schedule cron 定时 任务",
           icon: "schedule",
           run: () => leaveTeamworkForNavigation(() => { setAdhd(false); create("schedule"); }),
@@ -1537,7 +1549,7 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
         {
           kind: "action",
           key: "toggle-sidebar",
-          label: sidebarCollapsed ? "展开侧边栏" : "收起侧边栏",
+          label: sidebarCollapsed ? t("展开侧边栏") : t("收起侧边栏"),
           keywords: "sidebar toggle collapse expand 侧栏 收起 展开",
           shortcut: `${modSymbol}\\`,
           icon: "sidebar",
@@ -1546,7 +1558,7 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
         {
           kind: "action",
           key: "usage",
-          label: "查看用量汇总",
+          label: t("查看用量汇总"),
           keywords: "usage quota cost token 用量 额度",
           icon: "usage",
           run: () => leaveTeamworkForNavigation(() => { setOverviewExpanded(false); setUsageOverviewOpen(true); }),
@@ -1554,7 +1566,7 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
         {
           kind: "action",
           key: "settings",
-          label: "打开设置",
+          label: t("打开设置"),
           keywords: "settings preferences 设置 偏好",
           icon: "settings",
           run: () => leaveTeamworkForNavigation(() => { setAdhd(false); command(targetHostId, { kind: "app-settings" }); }),
@@ -1562,7 +1574,7 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
         {
           kind: "action",
           key: "network",
-          label: "设备与网络管理",
+          label: t("设备与网络管理"),
           keywords: "devices network hosts mac mini 设备 网络 主机",
           icon: "network",
           run: () => openNetwork(),
@@ -1573,7 +1585,7 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
       {
         kind: "action",
         key: "theme-light",
-        label: "外观：浅色模式",
+        label: t("外观：浅色模式"),
         keywords: "theme light appearance 外观 浅色 亮色",
         active: preferences.theme === "light",
         icon: "theme-light",
@@ -1582,7 +1594,7 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
       {
         kind: "action",
         key: "theme-dark",
-        label: "外观：深色模式",
+        label: t("外观：深色模式"),
         keywords: "theme dark appearance 外观 深色 暗色",
         active: preferences.theme === "dark",
         icon: "theme-dark",
@@ -1591,7 +1603,7 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
       {
         kind: "action",
         key: "theme-system",
-        label: "外观：跟随系统",
+        label: t("外观：跟随系统"),
         keywords: "theme system auto appearance 外观 自动 跟随系统",
         active: preferences.theme === "system",
         icon: "theme-system",
@@ -1599,7 +1611,7 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
       },
     );
     return list;
-  }, [activeId, hosts, modSymbol, adhdBoard, desktopBoard, workspaceLocked, sidebarCollapsed, preferences.theme, leaveTeamworkForNavigation, command, enterBoard, openTeamwork, create, openNetwork]);
+  }, [paletteOpen, locale, activeId, hosts, modSymbol, newChatKey, adhdBoard, desktopBoard, workspaceLocked, sidebarCollapsed, preferences.theme, leaveTeamworkForNavigation, command, enterBoard, openTeamwork, create, openNetwork]);
 
   useEffect(() => {
     if (nativeTeamworkDevice || pairingVisible) return;
@@ -1630,7 +1642,7 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
           node => node.getClientRects().length && !node.closest("[hidden],[inert]"),
         );
         if (anyModal) return;
-        const candidates = paletteConversations
+        const candidates = readPaletteConversations()
           .filter(c => c.unread > 0 || c.attention > 0 || c.working)
           .sort((a, b) => {
             const pA = (a.attention > 0 ? 4 : 0) + (a.working ? 2 : 0) + (a.unread > 0 ? 1 : 0);
@@ -1649,7 +1661,7 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
       }
     };
     return addGlobalListener(window, "keydown", onKey);
-  }, [nativeTeamworkDevice, pairingVisible, isMacKey, paletteOpen, paletteConversations, selectPaletteConversation]);
+  }, [nativeTeamworkDevice, pairingVisible, isMacKey, paletteOpen, readPaletteConversations, selectPaletteConversation]);
 
   if (loading) return <div className="loading-screen"><BrandMark/><span><LoaderCircle className="spin" size={16}/>{t("正在打开 TaroBird…")}</span></div>;
   if (legacyReset) return <Suspense fallback={<div className="loading-screen" role="status"><LoaderCircle className="spin"/></div>}><LocalReset complete={() => location.reload()}/></Suspense>;
@@ -1769,14 +1781,28 @@ function HostAppSession({ Workspace, Pairing }: HostAppProps) {
         onCreated={(hostId, conversation) => { setChooseCreation(undefined); command(hostId, { kind: "select", conversationId: conversation.id }); }}
         close={() => setChooseCreation(undefined)}
       />
-    ) : chooseCreation && <CreationDialog title={t("选择运行主机")} close={() => setChooseCreation(undefined)}><p>{chooseCreation === "group" ? t("所选主机保存这个群组。创建后，可在群组设置中加入其他主机上已授权的 Bot。") : t("Bot、工作区和会话将保存在所选主机上。")}</p><div className="host-choices">{hosts.map((entry) => <button key={entry.host.id} disabled={!entry.connection || entry.connection.state.status !== "online" || (chooseCreation === "bot" || chooseCreation === "schedule") && entry.connection.state.user?.role !== "owner"} onClick={() => { command(entry.host.id, { kind: chooseCreation }); setChooseCreation(undefined); }}><Monitor size={20}/><span><strong>{entry.host.name}</strong><small>{(chooseCreation === "bot" || chooseCreation === "schedule") && entry.connection?.state.user?.role !== "owner" ? t("需要管理员权限") : hostConnectionLabel(entry)}</small></span></button>)}</div></CreationDialog>}
+    ) : chooseCreation && <CreationDialog title={t("选择运行主机")} close={() => setChooseCreation(undefined)}
+      closeLabel={chooseCreation === "schedule" ? t("取消新建定时任务") : undefined}>
+      <p>{chooseCreation === "schedule"
+        ? t("选择运行定时任务的主机。执行时，这台主机和 Bot 都需要在线。")
+        : chooseCreation === "group"
+          ? t("所选主机保存这个群组。创建后，可在群组设置中加入其他主机上已授权的 Bot。")
+          : t("Bot、工作区和会话将保存在所选主机上。")}</p>
+      <div className="host-choices">{hosts.map((entry) => {
+        const needsOwner = (chooseCreation === "bot" || chooseCreation === "schedule") && entry.connection?.state.user?.role !== "owner";
+        return <button key={entry.host.id} disabled={entry.connection?.state.status !== "online" || needsOwner}
+          onClick={() => { command(entry.host.id, { kind: chooseCreation }); setChooseCreation(undefined); }}>
+          <Monitor size={20}/><span><strong>{entry.host.name}</strong><small>{needsOwner ? t("需要管理员权限") : hostConnectionLabel(entry)}</small></span>
+        </button>;
+      })}</div>
+    </CreationDialog>}
     {managing && <PageLoadBoundary close={() => { setManaging(false); setInitialJoin(undefined); setNetworkInitialHostKey(undefined); setNetworkInitialHostDetails(false); networkNavigationGuard.current = undefined; }}><Suspense fallback={null}><NetworkManager entries={state.hosts} browserUnavailablePeers={state.browserUnavailablePeers} localHostKey={localHostKey} localHostStart={localStopped ? localStartControl : undefined} localHostStop={isElectron() && localHostKey && !localStopped ? localStopControl : undefined} initialJoin={initialJoin} initialHostKey={networkInitialHostKey} initialHostDetails={networkInitialHostDetails} close={() => { setManaging(false); setInitialJoin(undefined); setNetworkInitialHostKey(undefined); setNetworkInitialHostDetails(false); networkNavigationGuard.current = undefined; }} addHost={() => leaveNetworkPage(() => setPairing(true))} manageConnections={() => openConnections(navigate => leaveNetworkPage(navigate))} confirmDevice={(hostKey, mode = "invite") => { setNetworkDeviceMode(mode); setNetworkDeviceHostKey(hostKey); }} onChanged={() => { void pool.refreshNetwork(); }}/></Suspense></PageLoadBoundary>}
     {networkDeviceHost && <RuntimeHostContext.Provider value={networkDeviceHost.host.name}><Suspense fallback={null}><PreferencesPanel key={`${networkDeviceHost.host.registrationId}:${networkDeviceMode}`} connection={networkDeviceHost.connection!} preferences={preferences} update={setPreferences} initialSection="devices" initialPairingStep={networkDeviceMode === "manage" ? undefined : networkDeviceMode === "approve" ? 1 : 0} singleSection backLabel={t("返回设备与网络")} close={() => setNetworkDeviceHostKey(undefined)} forget={async () => { setNetworkDeviceHostKey(undefined); openConnections(navigate => leaveNetworkPage(navigate)); }} manageNetwork={(beforeLeave, hostKey) => {
       const navigate = () => { setNetworkDeviceHostKey(undefined); setNetworkInitialHostKey(hostKey ?? networkDeviceHost.host.publicKey); };
       if (beforeLeave) beforeLeave(navigate); else navigate();
     }} manageConnections={beforeLeave => openConnections(navigate => { const leave = () => { setNetworkDeviceHostKey(undefined); leaveNetworkPage(navigate); }; if (beforeLeave) beforeLeave(leave); else leave(); })}/></Suspense></RuntimeHostContext.Provider>}
     {boardSettingsHost && <RuntimeHostContext.Provider value={boardSettingsHost.host.name}><Suspense fallback={null}><ConnectionPanel key={boardSettingsHost.host.registrationId} connection={boardSettingsHost.connection!} close={() => setBoardConnectionSettings("")} backLabel={t("返回此设备的连接")}/></Suspense></RuntimeHostContext.Provider>}
-    {connections && <HostManager registry={registry} entries={state.hosts} pool={pool} close={() => { setConnections(false); connectionNavigationGuard.current = undefined; }} history={id => leaveConnectionPage(() => { setHistoryHostId(id); selectHost(id); })} settings={id => { const entry = allHosts.find(entry => entry.host.id === id); if (entry) setBoardConnectionSettings(entry.host.registrationId); }} add={() => leaveConnectionPage(() => setPairing(true))}/>}{!pairingVisible && hosts.length > 0 && !nativeTeamworkDevice && <QuickCommandPalette open={paletteOpen} close={() => setPaletteOpen(false)} multiHost={multiHost} conversations={paletteConversations} bots={paletteBots} actions={paletteActions} onSelectConversation={selectPaletteConversation} onSelectBot={selectPaletteBot}/>}</WorkbenchLibraryContext.Provider></BotMessageHostsContext.Provider></LocalHostKeyContext.Provider></SidebarOverviewContext.Provider>;
+    {connections && <HostManager registry={registry} entries={state.hosts} pool={pool} close={() => { setConnections(false); connectionNavigationGuard.current = undefined; }} history={id => leaveConnectionPage(() => { setHistoryHostId(id); selectHost(id); })} settings={id => { const entry = allHosts.find(entry => entry.host.id === id); if (entry) setBoardConnectionSettings(entry.host.registrationId); }} add={() => leaveConnectionPage(() => setPairing(true))}/>}{!pairingVisible && hosts.length > 0 && !nativeTeamworkDevice && paletteOpen && <QuickCommandPalette close={() => setPaletteOpen(false)} multiHost={multiHost} conversations={paletteConversations} bots={paletteBots} actions={paletteActions} onSelectConversation={selectPaletteConversation} onSelectBot={selectPaletteBot}/>}</WorkbenchLibraryContext.Provider></BotMessageHostsContext.Provider></LocalHostKeyContext.Provider></SidebarOverviewContext.Provider>;
 }
 
 function HostManager({ registry, entries, pool, close, add, settings, history }: { registry: HostRegistry; entries: ConnectedHost[]; pool: HostConnections; close: () => void; add: () => void; settings: (id:string) => void; history: (id:string) => void }) {

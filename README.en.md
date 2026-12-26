@@ -79,6 +79,8 @@ To get the next brief on your phone, [set up replies in your own direct chat](do
 
 [Setup screenshot, sample plan and instructions in Chinese](docs/polaris/11-user-guide.md#每日训练和采购清单)
 
+On desktop, press **⌘P** or **Ctrl+P** and enter `>tasks` to return to your list. If two agents share a name, search for the name and the number beside it. [Watch the 13-second demo in Chinese](assets/product/polaris-tasks/quick-command.gif?raw=1).
+
 ## Feishu, WeChat and voice
 
 By default, connected channels only import tasks. Choose explicit markers or local request detection for an authorized Feishu chat or direct messages to your WeChat bot. Feishu task lists import open items. Intake sends no replies and starts no agent work.

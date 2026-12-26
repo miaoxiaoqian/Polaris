@@ -1411,6 +1411,13 @@ recovery and the first page script budget.
   window activation so restored buttons do not acquire a pointer focus ring.
   Regression: browser `settings`, `persona-mobile-polish`, `attachment-composer`.
   [Settings return focus and verification](client/settings-focus-return-2026-10-13.md).
+  [Desktop command palette and host switching](polaris/10-testing.md#快捷命令与切换主机)
+  use `client/src/HostApp.tsx`, `QuickCommandPalette.tsx` and
+  `use-desktop-quick-shortcuts.ts`. Preserve selection by host registration
+  and object ID when activity changes the result order. Reuse the visible
+  workspace menu or classic selector. Browser coverage includes
+  `quick-command`, `keyboard-shortcuts`, `sidebar-layout` and `schedules`.
+  This navigation change uses the existing Host and CLI interfaces.
   `styles.css` disables the browser's native tap overlay at the document root,
   covering process details, recorded changes, nested controls and portaled dialogs.
   CSS pressed states, keyboard focus and text selection remain separate.

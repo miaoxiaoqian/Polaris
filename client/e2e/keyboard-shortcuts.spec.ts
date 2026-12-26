@@ -9,6 +9,7 @@ import { attachGateway } from "../../src/gateway/service.js";
 import { createCoreServiceRuntime } from "../../src/core/runtime.js";
 import { preparePairing } from "./fixtures/pairing-invite.js";
 import { waitForClientOnline } from "./fixtures/mobile.js";
+import { useClassicDesktop } from "./fixtures/settings.js";
 import { clickAppAction } from "./fixtures/desktop-actions.js";
 import { composerModelFixture } from "./fixtures/composer-model.js";
 import { microphone } from "./fixtures/microphone.js";
@@ -311,7 +312,7 @@ test("reconciles failed boot global shortcut restore (custom fallback to default
     const sideRow = settingsDialog.locator('[data-shortcut-id="toggle_side"]');
     await sideRow.getByRole("button", { name: "修改", exact: true }).click();
     await page.keyboard.press(`${modKey}+Shift+T`);
-    await expect(settingsDialog.locator(".shortcuts-feedback")).toContainText("唤出 TaroBird");
+    await expect(settingsDialog.locator(".shortcuts-feedback")).toContainText("唤出 Polaris 窗口");
     await page.keyboard.press("Escape");
     await expect(sideRow.locator(".shortcut-kbd")).toContainText("K");
 
@@ -479,7 +480,7 @@ test("detects and resolves overlap when boot global fallback collides with a pre
 });
 
 
-test("narrow desktop shortcuts work without taking focus into a hidden sidebar", async ({ page }, info) => {
+for (const layout of ["modern", "classic"]) test(`narrow ${layout} desktop shortcuts work without taking focus into a hidden sidebar`, async ({ page }, info) => {
   const f = await composerModelFixture(page);
   const other = await HubServer.start({ stateDir: info.outputPath("second-host"), origins: [f.hub.url] });
   try {
@@ -492,6 +493,7 @@ test("narrow desktop shortcuts work without taking focus into a hidden sidebar",
     await page.getByLabel("配对码", { exact: true }).waitFor({ state: "hidden" });
     await page.locator(`.host-workspace:not([hidden]) .sidebar .conversation-row[data-conversation-id="${f.direct.id}"]`).click();
     await expect(page.getByRole("heading", { name: f.direct.title, exact: true, level: 1 })).toBeVisible();
+    if (layout === "classic") await useClassicDesktop(page);
     // Install the Windows desktop bridge after browser pairing to keep the two
     // isolated connections on their real browser transport.
     await page.evaluate(() => {
@@ -513,11 +515,25 @@ test("narrow desktop shortcuts work without taking focus into a hidden sidebar",
     const model = page.locator(".composer-settings-menu");
     const teamwork = page.getByRole("region", { name: "Team work", exact: true });
 
+    // The simulated bridge is attached after pairing. Wait for the Windows
+    // binding to reach this workspace before sending its first shortcut.
+    await expect(sidebar.locator(".sidebar-find-shortcut")).toHaveText("CtrlK");
     await input.focus();
     await page.keyboard.press("Control+k");
     await expect(search).toBeFocused();
     await page.keyboard.press("Control+Shift+h");
-    await expect(hosts).toBeFocused();
+    if (layout === "classic") {
+      await expect(hosts).toBeFocused();
+    } else {
+      const options = page.locator(".workspace-menu .workspace-host-option");
+      await expect(options).toHaveCount(2);
+      await expect(options.first()).toBeFocused();
+      await page.keyboard.press("ArrowDown");
+      await expect(options.last()).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(options).toHaveCount(0);
+      await expect(workspace.locator(".workspace-trigger:visible")).toBeFocused();
+    }
 
     for (const toggleName of ["会话工作区", "查看对话详情"]) {
       const toggle = workspace.getByRole("button", { name: toggleName, exact: true });
@@ -552,6 +568,18 @@ test("narrow desktop shortcuts work without taking focus into a hidden sidebar",
       await expect(teamwork).toBeHidden();
       if (await toggle.getAttribute("aria-expanded") === "true") await toggle.click();
       await expect(sidebar).toBeVisible();
+    }
+
+    if (layout === "modern") {
+      await input.focus();
+      await page.keyboard.press("Control+Shift+h");
+      const options = page.locator(".workspace-menu .workspace-host-option");
+      await expect(options.first()).toBeFocused();
+      await page.keyboard.press("ArrowDown");
+      await expect(options.last()).toContainText("第二台测试主机");
+      await expect(options.last()).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(workspace.locator(".workspace-trigger:visible")).toHaveAccessibleName(/第二台测试主机/);
     }
   } finally { await f.dispose(); await other.close(); }
 });

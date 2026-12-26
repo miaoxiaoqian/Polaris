@@ -385,6 +385,7 @@ const androidLandscapeTest = test.extend<{
     const hub = await HubServer.start({ stateDir: root, origins: [new URL(url).origin] });
     try {
       await page.emulateMedia({ reducedMotion: 'reduce' });
+      await hub.profile.update({ name: 'Polaris Lab', revision: (await hub.profile.read()).revision });
       const openChat = async (title: string) => {
         await page.goto(url);
         await page.getByLabel('Hub 地址', { exact: true }).fill(hub.url);
@@ -634,6 +635,7 @@ for (const groupTitle of landscapeGroups) {
 
     if (groupTitle.length === 22 && browserName === 'chromium') {
       const session = await page.context().newCDPSession(page);
+      const fontSize = await page.evaluate(() => document.documentElement.style.fontSize);
       const swipe = async (towardsEnd: boolean) => {
         const { x, y, width, height } = (await toolbar.boundingBox())!;
         const start = towardsEnd ? x + width - 8 : x + 8;
@@ -645,6 +647,10 @@ for (const groupTitle of landscapeGroups) {
         await touch('touchEnd');
       };
       try {
+        // At the default size the three buttons can fit. Double the
+        // fixture's 14px base size to exercise a genuinely scrollable strip.
+        await page.evaluate(() => { document.documentElement.style.fontSize = "28px"; });
+        await checkHeader(topic.title, group.title);
         expect((await scroll()).end).toBeGreaterThan(0);
         await swipe(true);
         await expect.poll(async () => (await scroll()).end).toBeLessThanOrEqual(1);
@@ -655,6 +661,7 @@ for (const groupTitle of landscapeGroups) {
         expect(await centerHit(action('会话工作区'))).toBe(true);
         await expect(input).toBeFocused();
       } finally {
+        await page.evaluate(size => { document.documentElement.style.fontSize = size; }, fontSize);
         await session.detach();
       }
 
@@ -726,7 +733,7 @@ androidLandscapeTest('short Android landscape keeps group input reachable throug
     const input = shell.getByRole('textbox', { name: '消息', exact: true });
     const send = shell.getByRole('button', { name: '发送消息', exact: true });
     const historyStatus = shell.locator('.history-sync-status');
-    const offlineBanner = shell.locator('.offline-banner');
+    const offlineBanner = shell.locator('.conversation-notices .phone-connection-notice');
     const noticeError = shell.locator('.conversation-notices .error-banner');
     const draft = 'Draft before drop';
     const edited = draft + ' offline';
@@ -770,15 +777,20 @@ androidLandscapeTest('short Android landscape keeps group input reachable throug
     await page.context().setOffline(true);
     for (const peer of (hub as unknown as { clients: Set<{ ws: { terminate(): void } }> }).clients) peer.ws.terminate();
     await expect(offlineBanner).toBeAttached();
-    await expect(noticeError).toBeAttached();
+    // Routine reconnects share a single disclosure. Only an actionable error gets a second notice.
+    await expect(noticeError).toHaveCount(0);
     await expect(notice).toHaveAccessibleName(/会话提示 · (连接中|离线)/);
     await expect(notice).toBeInViewport({ ratio: 1 });
     await expect(offlineBanner).toBeHidden();
-    await expect(noticeError).toBeHidden();
+    await expect(offlineBanner.locator('summary')).toBeHidden();
     await checkComposer(118, draft);
     await notice.tap();
-    await expect(dialog.getByText(/已缓存的消息仍可阅读/)).toBeVisible();
-    await expect(dialog.getByRole('alert')).toBeVisible();
+    const connection = dialog.locator('.phone-connection-notice');
+    await expect(connection.locator('summary')).toBeVisible();
+    await connection.locator('summary').tap();
+    await expect(connection.getByText(/已缓存的消息仍可阅读/)).toBeVisible();
+    await expect(connection.getByRole('button', { name: '检查连接状态与线路', exact: true })).toBeVisible();
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
     await closeNotice();
     const editor = (await input.boundingBox())!;
     await input.tap({ position: { x: editor.width - 12, y: 16 } });

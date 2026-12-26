@@ -5,6 +5,7 @@ import { DesktopMenuPortalContext } from "./DesktopMenu.js";
 import { useDesktopUpdateState } from "./DesktopUpdates.js";
 import { isDesktop } from "./desktop-bridge.js";
 import { t, useLocale } from "./i18n.js";
+import { isMacKeyboard } from "./keyboard-shortcuts.js";
 import { SidebarOverviewContext } from "./SidebarLayoutSwitch.js";
 import type { SidebarLayout } from "./storage.js";
 import { WorkspaceMenu, workspaceStatusLabel, type WorkspaceHostEntry, type WorkspaceTool } from "./WorkspaceFooter.js";
@@ -60,7 +61,7 @@ export function DesktopRailFrame({
   const overview = useContext(SidebarOverviewContext);
   const chatting = !tasksActive && !superAgentActive && !adhd?.active;
   const locked = !!adhd?.active && adhd.disabled;
-  const mod = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent) ? "⌘" : "Ctrl+";
+  const mod = isMacKeyboard() ? "⌘" : "Ctrl+";
 
   return (
     <div className={`desktop-nav-rail-wrap${collapsed ? " is-collapsed" : ""}`}>
@@ -158,7 +159,7 @@ export function DesktopRailFooter({
   const updateState = useDesktopUpdateState();
   const updateReady = isDesktop() && updateState.phase === "ready";
   const statusLabel = workspaceStatusLabel(status);
-  const mod = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent) ? "⌘" : "Ctrl+";
+  const mod = isMacKeyboard() ? "⌘" : "Ctrl+";
   return (
     <div className="sidebar-footer desktop-rail-footer">
       <button
@@ -203,8 +204,8 @@ export function DesktopRailFooter({
         <button
           type="button"
           className="icon-button desktop-rail-settings"
-          aria-label="快捷命令面板"
-          title={`快捷命令 (${mod}P)`}
+          aria-label={t("快捷命令面板")}
+          title={t("快捷命令 ({0}P)", mod)}
           onClick={openCommandPalette}
         >
           <Command size={15} strokeWidth={1.75}/>

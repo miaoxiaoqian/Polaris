@@ -4,6 +4,7 @@ import { showDisconnectedBots } from "./fixtures/mobile.js";
 import { holdMessage } from "./fixtures/message-actions.js";
 import { clickAppAction } from "./fixtures/desktop-actions.js";
 import { microphone } from "./fixtures/microphone.js";
+import { closeSettings, useClassicDesktop } from "./fixtures/settings.js";
 import { test, expect, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -53,6 +54,7 @@ test("normal App pairs two hosts, isolates same IDs and drafts, retains uploads 
     }
     await microphone(page);
     await pair(page, a, "Mac mini");
+    await useClassicDesktop(page);
     await visible(page).getByRole("textbox", { name: "消息", exact: true }).fill("A 留下的草稿");
     await pair(page, b, "笔记本", true);
     await expect(visible(page).locator(".message-blocks")).toContainText("B 主机原文");
@@ -161,7 +163,9 @@ test("duplicate host labels remain distinguishable and offline local removal req
   const b = await HubServer.start({ stateDir: path.join(root, "b"), origins: [a.url] }); let aClosed = false;
   try {
     for (const hub of [a, b]) { await hub.store.db.run("INSERT INTO bots(id,name,secret_hash) VALUES('alpha','助手','fixture')"); await hub.store.createConversation("owner", ["alpha"], "同名对话", "chat"); }
-    await pair(page, a, "电脑 A"); await pair(page, b, "电脑 B", true);
+    await pair(page, a, "电脑 A");
+    await useClassicDesktop(page);
+    await pair(page, b, "电脑 B", true);
     await visible(page).getByRole("textbox", { name: "消息", exact: true }).fill("B 的离线移除保护草稿");
     if ((page.viewportSize()?.width ?? 1360) <= 760) await visible(page).locator('.mobile-home').getByRole('button', {name:'我的',exact:true}).click();
     await clickAppAction(page, "设备与网络", visible(page).getByRole("button", { name: "设备与网络", exact: true }).filter({visible:true}));
@@ -209,6 +213,7 @@ test("duplicate host labels remain distinguishable and offline local removal req
     await confirmation.getByRole("button", { name: "确认移除", exact: true }).click();
     await expect(manager.locator(".host-manager-row")).toHaveCount(1); await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "关闭设备与网络", exact: true }).click();
+    await closeSettings(page);
     await expect(visible(page).getByRole("textbox", { name: "消息", exact: true })).toHaveValue("B 的离线移除保护草稿");
     await visible(page).getByRole("button", { name: "发送消息", exact: true }).click();
     const conversation = (await b.store.conversations("owner"))[0]!;
@@ -223,6 +228,7 @@ test("the footer menu lists paired hosts and one click switches to another (mock
   const id = (hub: HubServer) => `hub_${createHash("sha256").update(Buffer.from(hub.auth.publicKey, "base64")).digest("hex")}`;
   try {
     await pair(page, a, "Mac mini");
+    await useClassicDesktop(page);
     // One host: the menu keeps its 「当前主机」 heading and has no host list.
     await visible(page).locator(".sidebar-footer .workspace-trigger").click();
     const menu = visible(page).locator(".workspace-menu");

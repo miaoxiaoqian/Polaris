@@ -10,6 +10,7 @@ import { ConversationFolders } from "../../src/hub/conversation-folders.js";
 import { HubServer } from "../../src/hub/server.js";
 import type { Block } from "../../src/client-protocol/index.js";
 import { clickAppAction } from "./fixtures/desktop-actions.js";
+import { useClassicDesktop } from "./fixtures/settings.js";
 import { openMobileHome, openMobileSearch } from "./fixtures/mobile.js";
 
 test.use({ serviceWorkers: "block" });
@@ -233,7 +234,7 @@ for (const outage of ["Bot", "host"] as const) {
       await expect(greenDots).toHaveCount(0);
       await expect(rows).toHaveCount(0);
       await expect(unread.locator(".sidebar-unread-total")).toHaveText("3");
-      await expect(page).toHaveTitle("(3) TaroBird");
+      await expect(page).toHaveTitle("(3) Polaris");
       await expect(hiddenMatches).toBeVisible();
       await setListOption(page, "按主机分组", false);
       await expect(hiddenMatches).toBeVisible();
@@ -273,6 +274,9 @@ async function pair(page: Page, hub: HubServer, name: string, add = false) {
   await hub.auth.approve(await page.getByLabel("配对码", { exact: true }).innerText(), "local-owner");
   await page.getByLabel("配对码", { exact: true }).waitFor({ state: "hidden" });
   await expect(workspace(page).locator('.connection-pill.online')).toBeAttached();
+  // This suite exercises classic list modes, host filters and group switches.
+  // The default host-first rail is covered in desktop-modern-layout.spec.ts.
+  if (!add) await useClassicDesktop(page);
 }
 
 test('desktop Bot and direct chat avatars show work without a presence dot', async ({ page }) => {
@@ -645,7 +649,7 @@ test('new messages rank Bots across combined, host-grouped and snapshot views', 
   try {
     for (const [id, name] of [['aa1', 'AA1'], ['gg1', 'GG1']])
       await a.store.db.run("INSERT INTO bots(id,name,secret_hash,online) VALUES(?,?,'fixture',1)", [id, name]);
-    const gg = await a.store.createConversation('owner', ['gg1'], 'TaroBird', 'gg');
+    const gg = await a.store.createConversation('owner', ['gg1'], 'Polaris', 'gg');
     const running = await a.store.publishBotMessage('gg1', { conversationId: gg.id, blocks: [{ type: 'text', text: '正在检查。'.repeat(100) }], status: 'streaming' });
     const aa = await a.store.createConversation('owner', ['aa1'], 'AGY 日常', 'aa');
     await a.store.publishBotMessage('aa1', { conversationId: aa.id, blocks: [{ type: 'text', text: '已完成旧任务' }] });

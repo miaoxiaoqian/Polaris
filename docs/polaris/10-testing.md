@@ -235,6 +235,24 @@ done
 - `ui.mjs` 验证草稿、弱网重试、恢复、收件和执行者离线或移除时的指派保护。长备注重新加载时已选的执行者不能被自动替换。`day-boundary.mjs` 对照上海与洛杉矶两个浏览器时区。默认推进测试页时间，设置 `QA_LIVE_DAY=1` 后等待真实的上海零点。分别检查「今天」和「逾期」的可见行与数量。
 - 可选的 `QA_OUT` 应指向仓库外的独立输出目录。失败截图可能含配对信息，分享前必须检查。
 
+## 快捷命令与切换主机
+
+在完成客户端构建的项目根目录运行下列浏览器检查。
+
+```bash
+npm --prefix client run test:e2e -- e2e/quick-command.spec.ts e2e/keyboard-shortcuts.spec.ts e2e/keyboard.spec.ts
+npm --prefix client run test:e2e -- e2e/desktop-modern-layout.spec.ts e2e/sidebar-layout.spec.ts e2e/host-source-badges.spec.ts e2e/model-brands.spec.ts
+npm --prefix client run test:e2e -- e2e/sidebar-resize.spec.ts e2e/multiple-hosts.spec.ts e2e/settings-language.spec.ts e2e/startup.spec.ts
+npm --prefix client run test:e2e -- e2e/host-workspace.spec.ts e2e/mobile-host-filter.spec.ts
+npm --prefix client run test:e2e -- e2e/schedules.spec.ts --grep "quick schedule"
+```
+
+1. 用两个同名助手分别创建「秋季计划」和「冬季计划」。选中后一行，再向这行发一条模拟回复让它排到首行。回车仍打开原对话。归档当前选项后回车不跳转，重新选择后才可进入。按名称和编号搜索时，核对结果、对话标题旁的编号和实际助手。
+2. 搜索 `>待办`。中文输入法正在选字时回车不执行，Tab 切到清除按钮后按回车只清空。用 Esc 退出后检查原草稿和焦点。切换到英文或日文，检查操作译名、原对话标题、深色模式和自定义新建对话快捷键。
+3. 测试两个临时主机使用相同的 Bot 名称和 ID。用 `＞定时` 打开新建表单。单主机直接核对运行位置，双主机先选执行位置。第一台继续编辑后确认放弃，两边都没有新增计划或对话。在第二台保存一次性示例，只有它有一条记录和一个结果对话。测试完毕关闭本地调度器并清理临时目录。
+4. 分别检查现代界面工作区菜单和经典侧栏选择器。经典布局的列表模式、来源标记和分组测试要先通过设置切换布局。用模拟的 Android 横屏软键盘验证普通和大字号的长群名、工具栏两端可达性，以及断线后继续编辑、重连后只发一条的行为。真实设备、桌面原生菜单和输入法仍需单独实测。
+5. 两台主机使用相同的对话和消息 ID。第一台上传附件时切到第二台，检查两边的草稿和附件。明确移除第一台后，从设备和设置界面返回聊天，再从第二台发送原草稿。模拟 Windows 桌面时先检查搜索框旁的快捷键已更新，再触发按键。
+
 ## 配色和侧栏
 
 ```bash

@@ -444,7 +444,7 @@ kbd{font:500 11px/1 var(--font-sans);color:var(--muted)}
 .conversation-header .header-title .header-heading-row>h1.desktop-chat-title{font-size:14px;font-weight:600}
 .desktop-chat-title>.chat-identity{gap:7px}
 /* The conversation title comes first: in a tight header the Bot name gives up its width before the title does. */
-.header-bot-name{flex:0 1000 auto;max-width:8em;min-width:0;padding:2px 6px;border-radius:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:var(--surface);color:var(--muted);font-size:12px;line-height:1.4;font-weight:500}
+.header-bot-name{flex:0 1000 auto;max-width:16em;min-width:0;padding:2px 6px;border-radius:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:var(--surface);color:var(--muted);font-size:12px;line-height:1.4;font-weight:500}
 .header-heading-row>.header-activity{flex-shrink:0;max-width:50%}
 .header-heading-row>.header-bot-name~.header-activity{max-width:none}
 .header-title>span{margin-top:1px;overflow:hidden;font-size:12px;line-height:1.4;white-space:nowrap;text-overflow:ellipsis;color:var(--muted)}

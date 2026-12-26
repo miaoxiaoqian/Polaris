@@ -5882,6 +5882,13 @@
       "note": "Reviewed all 16 decoded frames visually and with offline OCR. Verified GIF metadata."
     },
     {
+      "path": "assets/product/polaris-tasks/quick-command.gif",
+      "sha256": "f168ab855534c21b61c0b8d2b651cbf1c1f1240f7d09bee40da01e6d98ab7f5f",
+      "reviewer": "codex",
+      "method": "visual-review",
+      "note": "Reviewed all 13 decoded frames visually and with offline OCR. Verified GIF metadata."
+    },
+    {
       "path": "assets/product/polaris-tasks/weekly-schedule.gif",
       "sha256": "b1bb4332926ab145d5fedc38041e9b004ed5f5dc975a75f2de517020e6bf59d0",
       "reviewer": "codex",

@@ -13,6 +13,7 @@ type Options = {
   root: RefObject<HTMLElement | null>;
   composer: RefObject<HTMLTextAreaElement | null>;
   search: RefObject<HTMLInputElement | null>;
+  hostPicker?: RefObject<HTMLButtonElement | null>;
   collapsed: boolean;
   expand: () => void;
   create: () => void;
@@ -35,13 +36,22 @@ export function useDesktopQuickShortcuts(options: Options) {
   const enabled = options.enabled && supportsDesktopQuickShortcuts();
   const pending = useRef<SidebarFocus | null>(null);
   const sidebarControl = (action: SidebarFocus) => action === "focus_sidebar_search"
-    ? options.search.current : options.root.current?.querySelector<HTMLSelectElement>(".host-controls select");
+    ? options.search.current
+    : options.root.current?.querySelector<HTMLSelectElement>(".host-controls select") ?? options.hostPicker?.current;
+  const focusSidebar = (action: SidebarFocus) => {
+    const target = sidebarControl(action);
+    if (!target || target.disabled || target.closest("[hidden],[inert]") || !target.getClientRects().length) return;
+    target.focus({ preventScroll: true });
+    // The modern rail switches hosts in the workspace menu. The classic
+    // sidebar still uses its native host filter.
+    if (target === options.hostPicker?.current) target.click();
+  };
 
   // An explicit collapse hides the directory until the next React commit.
   useLayoutEffect(() => {
     const action = pending.current;
     pending.current = null;
-    if (action && enabled && !options.collapsed && !options.sidebarObscured) sidebarControl(action)?.focus();
+    if (action && enabled && !options.collapsed && !options.sidebarObscured) focusSidebar(action);
   }, [enabled, options.collapsed, options.sidebarObscured]);
 
   const handleKey = useEffectEvent((event: KeyboardEvent) => {
@@ -60,7 +70,7 @@ export function useDesktopQuickShortcuts(options: Options) {
         if (options.collapsed) {
           pending.current = action;
           options.expand();
-        } else target.focus();
+        } else focusSidebar(action);
         break;
       }
       case "new_conversation":

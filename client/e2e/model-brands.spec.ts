@@ -62,7 +62,7 @@ test("model logos follow real Gateway configuration updates on desktop and phone
     const markFor = (id: string) => desktop.locator(`[data-bot-name="${id}"] .bot-brand-icon:visible`).first();
     await desktop.emulateMedia({ colorScheme: "dark" });
     await desktop.evaluate(() => { document.documentElement.dataset.theme = "light"; });
-    await expect(markFor("gpt")).toHaveCSS("background-color", "rgb(0, 0, 0)");
+    await expect(markFor("gpt")).toHaveCSS("background-color", "rgb(107, 114, 128)");
     await expect(markFor("claude")).toHaveCSS("background-color", "rgb(217, 119, 87)");
     await expect(markFor("ds")).toHaveCSS("background-color", "rgb(77, 107, 254)");
     await expect(markFor("agy")).toHaveCSS("mask-image", "none");
@@ -79,7 +79,7 @@ test("model logos follow real Gateway configuration updates on desktop and phone
     }
     const lightKimi = await markFor("kimi").evaluate(el => getComputedStyle(el).backgroundImage);
     await desktop.evaluate(() => { document.documentElement.dataset.theme = "system"; });
-    await expect(markFor("gpt")).toHaveCSS("background-color", "rgb(255, 255, 255)");
+    await expect(markFor("gpt")).toHaveCSS("background-color", "rgb(154, 161, 176)");
     await expect(markFor("kimi")).not.toHaveCSS("background-image", lightKimi);
     await desktop.emulateMedia({ forcedColors: "active" });
     await expect(markFor("agy")).not.toHaveCSS("mask-image", "none");
