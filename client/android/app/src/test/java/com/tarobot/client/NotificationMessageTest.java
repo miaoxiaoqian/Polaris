@@ -5,6 +5,15 @@ import java.util.Map;
 import org.junit.Test;
 
 public class NotificationMessageTest {
+    @Test public void separatesThePublicTitleFromPrivateNamesAndFiles() {
+        Map<String, String> data = Map.of("kind", "answer", "body", "「TaroBird」 · TaroCub\n收到文件：TaroBird.txt");
+        assertEquals("Polaris", NotificationMessage.APP_TITLE);
+        assertEquals("「TaroBird」 · TaroCub", NotificationMessage.title(data, NotificationMessage.APP_TITLE));
+        assertEquals("收到文件：TaroBird.txt", NotificationMessage.body(data));
+        assertEquals("收到新消息，打开 Polaris 查看。", NotificationMessage.genericBody(data));
+        assertEquals("Polaris", NotificationMessage.title(Map.of(), NotificationMessage.APP_TITLE));
+    }
+
     @Test public void distinguishesCompletionFileErrorAndApproval() {
         assertEquals("Bot 已完成回复，点按查看。", NotificationMessage.body(Map.of("kind", "answer", "body", "Bot 已完成回复，点按查看。")));
         assertEquals("Bot 发来了文件，点按查看。", NotificationMessage.body(Map.of("kind", "answer", "body", "Bot 发来了文件，点按查看。")));
@@ -13,8 +22,8 @@ public class NotificationMessageTest {
         assertEquals("有一项操作等待你确认。", NotificationMessage.body(Map.of("kind", "action")));
     }
     @Test public void olderHubRemindersDoNotClaimCompletion() {
-        assertEquals("收到新消息，打开 TaroBird 查看。", NotificationMessage.body(Map.of("kind", "answer")));
-        assertEquals("收到新消息，打开 TaroBird 查看。", NotificationMessage.body(Map.of("kind", "answer", "body", "收到一条新回复或提醒。")));
+        assertEquals("收到新消息，打开 Polaris 查看。", NotificationMessage.body(Map.of("kind", "answer")));
+        assertEquals("收到新消息，打开 Polaris 查看。", NotificationMessage.body(Map.of("kind", "answer", "body", "收到一条新回复或提醒。")));
     }
     @Test public void conversationAndResultAreShownWithTheOriginalKind() {
         var reply = Map.of("kind", "answer", "body", "「发布准备」 · CC1\n回复完成：已修复侧栏并保留草稿。");
@@ -47,7 +56,7 @@ public class NotificationMessageTest {
         for (String body : new String[]{"「工作」\n回复完成：" + "x".repeat(201), "「工作」\n回复完成：第一行\n第二行", "「工作」\n回复完成：\u202E反向文字", "「工作」\n任务未完成：SECRET"}) {
             var data = Map.of("kind", "answer", "body", body);
             assertEquals("TaroBot", NotificationMessage.title(data, "TaroBot"));
-            assertEquals("收到新消息，打开 TaroBird 查看。", NotificationMessage.body(data));
+            assertEquals("收到新消息，打开 Polaris 查看。", NotificationMessage.body(data));
         }
         assertFalse(NotificationMessage.body(Map.of("kind", "error", "body", "「工作」\n回复完成：安装成功")).contains("成功"));
     }
@@ -55,6 +64,6 @@ public class NotificationMessageTest {
         for (String kind : new String[]{"answer", "action", "error", "unknown"}) {
             assertFalse(NotificationMessage.body(Map.of("kind", kind, "body", "SECRET: contract.docx and message content")).contains("SECRET"));
         }
-        assertEquals("收到新消息，打开 TaroBird 查看。", NotificationMessage.body(Map.of()));
+        assertEquals("收到新消息，打开 Polaris 查看。", NotificationMessage.body(Map.of()));
     }
 }

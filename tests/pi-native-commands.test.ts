@@ -834,7 +834,7 @@ describe("Pi native commands: failures and cancellation", () => {
     h.fail.navigateTree = new PiNativeBusyError("tree navigation");
     expect((await handled("/tree 6", context(h))).text).toBe("The session is busy. /tree needs it idle; send it again when the current reply has finished.");
     h.fail.reload = new PiNativeBridgeUnavailableError("reload");
-    expect((await handled("/reload", context(h))).text).toBe("The TaroBird bridge is not connected for this session, so /reload cannot run.");
+    expect((await handled("/reload", context(h))).text).toBe("The Polaris bridge is not connected for this session, so /reload cannot run.");
     h.fail.runUserBash = new PiNativeBusyError("bash");
     expect((await handled("!ls", context(h))).text).toContain("The session is busy. ! needs it idle");
   });

@@ -76,10 +76,10 @@ export class GoogleAuthorization {
         phase = "committing"; clearTimeout(timer);
         await this.vault.write(JSON.stringify({ refreshToken: token.refresh_token })); this.access = { token: token.access_token, until: Date.now() + token.expires_in * 1000 };
         phase = "finished";
-        respond(200, "TaroBird 已完成 Google 文档授权，可以关闭此窗口。", () => finish?.());
+        respond(200, "Polaris 已完成 Google 文档授权，可以关闭此窗口。", () => finish?.());
       }).catch(() => {
         if (phase === "finished") return;
-        phase = "finished"; respond(500, "Authorization failed. Return to TaroBird and retry.", () => fail?.(new Error("google_authorization_failed")));
+        phase = "finished"; respond(500, "Authorization failed. Return to Polaris and retry.", () => fail?.(new Error("google_authorization_failed")));
       });
     });
     await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", () => { server.off("error", reject); resolve(); }); });

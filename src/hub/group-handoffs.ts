@@ -253,7 +253,7 @@ export class HubGroupHandoffs {
       // A Hub-generated failure or a combined result isn't a message from
       // the last respondent. Keep the limited Bot context without impersonation.
       const speaker = !partial && responses.length === 1 && peer && outcome === "answered"
-        ? peer : { key: "system:group-questions", name: "TaroBird" };
+        ? peer : { key: "system:group-questions", name: "Polaris" };
       const lines = responses.map(r => r.outcome === "answered"
         ? `${r.name} 回复了 ${asker.name} 的提问 · ${r.name} answered ${asker.name}`
         : r.outcome === "timeout" ? `${asker.name} 等待 ${r.name} 回复超时 · ${asker.name} timed out waiting for ${r.name}`

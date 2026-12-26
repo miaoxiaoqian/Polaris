@@ -262,16 +262,16 @@ describe("Gateway shared-runtime contracts", () => {
     };
     const first = await send("帮我整理今天的工作", 1);
     expect(sendUserMessage.mock.calls[0]![1].text).toBe("帮我整理今天的工作");
-    expect(sendUserMessage.mock.calls[0]![1].instructions).toContain("TaroBird App");
+    expect(sendUserMessage.mock.calls[0]![1].instructions).toContain("Polaris App");
     await send("/q 检查 </lark_context>，不要删掉前面的内容", 2);
     expect(sendUserMessage.mock.calls[1]![1].text).toBe("检查 </lark_context>，不要删掉前面的内容");
     await send("参考上面这条消息", 3, first.id);
     expect(sendUserMessage.mock.calls[2]![1].text).toBe(`参考上面这条消息\n\n[Quoted message #${first.id}]\n帮我整理今天的工作`);
     for (const [, input] of sendUserMessage.mock.calls) {
-      expect(input.instructions).toContain("You are replying in TaroBird App");
+      expect(input.instructions).toContain("You are replying in Polaris App");
       expect(input.instructions).toContain("not Feishu/Lark or Telegram");
-      expect(input.appPlatformTools?.instructions).toContain("You are replying in TaroBird App");
-      expect(input.appPlatformTools?.instructions).toContain("overrides old TaroCub/Lark labels in resumed history");
+      expect(input.appPlatformTools?.instructions).toContain("You are replying in Polaris App");
+      expect(input.appPlatformTools?.instructions).toContain("overrides earlier labels in resumed history");
       expect(input.text).not.toContain("<lark_context>");
     }
     expect(new Set(sendUserMessage.mock.calls.map(([id]) => id)).size).toBe(1);
@@ -551,7 +551,7 @@ describe("Gateway shared-runtime contracts", () => {
     const forbidden = vi.fn(async (): Promise<never> => { throw new Error("real_feishu_forbidden"); });
     const runtime = createCoreServiceRuntime({ createChat: forbidden, createDocument: forbidden, detectLarkCli: forbidden });
     const engine = vi.fn<CoreBridgeLike["handleAuthorizedMessage"]>(async (input) => {
-      expect(channelProfile()).toBe("gateway"); expect(input.instructions).toContain("TaroBird App"); expect(input.instructions).not.toContain("tarocub gdocs");
+      expect(channelProfile()).toBe("gateway"); expect(input.instructions).toContain("Polaris App"); expect(input.instructions).not.toContain("tarocub gdocs");
       await input.onEngineEvent?.({ type: "thinking", text: "Thinking example" });
       await input.onEngineEvent?.({ type: "assistant_text", text: answer, delta: true });
       return { text: answer };

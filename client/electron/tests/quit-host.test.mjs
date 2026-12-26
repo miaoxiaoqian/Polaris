@@ -46,7 +46,7 @@ test('a running App-managed Host asks once with the working-Bot count, the remem
   assert.equal(f.dialogs.length, 1);
   const { parent, options } = f.dialogs[0];
   assert.equal(parent, f.window, 'a visible window owns the dialog');
-  assert.equal(options.type, 'question'); assert.equal(options.title, 'TaroBird');
+  assert.equal(options.type, 'question'); assert.equal(options.title, 'Polaris');
   assert.equal(options.message, '本机主机还在后台运行，要一起停止吗？');
   assert.equal(options.detail, '2 个 Bot 正在工作。只退出 App 时，Bot 继续工作，手机仍可连接这台电脑。停止主机会中断这 2 个任务。');
   assert.equal(options.checkboxLabel, '记住我的选择，不再询问'); assert.equal(options.checkboxChecked, false);

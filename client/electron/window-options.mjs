@@ -4,8 +4,8 @@ import { secureWebPreferences } from './security.mjs';
 // Keep the controls compact independently of the 48px app header.
 export const WINDOWS_CAPTION_HEIGHT = 32;
 
-/** BrowserWindow constructor options for the main TaroBird desktop window. */
-export function desktopWindowOptions({ title = 'TaroBird', preload, session, production = false, platform = process.platform, icon }) {
+/** BrowserWindow constructor options for the main Polaris desktop window. */
+export function desktopWindowOptions({ title = 'Polaris', preload, session, production = false, platform = process.platform, icon }) {
   // Electron's y is the top of the 14px controls, not the legacy Tauri anchor.
   // Centre them at y=24, alongside the 48px desktop conversation header.
   return {

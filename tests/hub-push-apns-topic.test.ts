@@ -10,7 +10,8 @@ const apns = vi.hoisted(() => ({ tokenTopics: new Map<string, string>(), request
 vi.mock("node:http2", async (original) => ({
   ...await original<typeof import("node:http2")>(),
   connect: () => {
-    const session = Object.assign(new EventEmitter(), { setTimeout() {}, unref() {}, destroy() { this.emit("close"); } });
+    const session = new EventEmitter();
+    Object.assign(session, { setTimeout() {}, unref() {}, destroy() { session.emit("close"); } });
     return Object.assign(session, { request(headers: Record<string, string>) {
       const stream = new EventEmitter();
       return Object.assign(stream, { close() { stream.emit("close"); }, end(body: string) {
@@ -129,10 +130,11 @@ test("a Hub without APNs advertises no topics and rejects an explicit APNs topic
   } finally { await hub.close(); }
 });
 
-test("TaroBird is the visible APNs title while legacy payload and device topics stay compatible", async () => {
+test("Polaris is the visible APNs title while legacy payload and device topics stay compatible", async () => {
   const send = createPushSender(apnsConfig({ topics: [CURRENT] }) as never);
-  expect(await send({ provider: "apns", token: currentToken, topic: CURRENT } as never, payload)).toBe("sent");
-  expect(apns.bodies[0]!.aps.alert.title).toBe("TaroBird");
+  const notice = { ...payload, body: "TaroBird roadmap" };
+  expect(await send({ provider: "apns", token: currentToken, topic: CURRENT } as never, notice)).toBe("sent");
+  expect(apns.bodies[0]).toMatchObject({ ...notice, aps: { alert: { title: "Polaris", body: notice.body } } });
   expect(apns.bodies[0]!.title).toBe("TaroCub");
   expect(apns.requests).toEqual([{ topic: CURRENT, token: currentToken }]);
 });

@@ -47,7 +47,7 @@ async function credential(filename: string) {
 export async function runManagedRelayCli(argv: string[]): Promise<void> {
   const { values } = parseArgs({ args: argv, options: { config: { type: "string" }, help: { type: "boolean", short: "h" } } });
   if (values.help || !values.config) {
-    console.log("TaroBird managed TLS relay\n  tarobird relay managed --config <managed-relay.json>");
+    console.log("Polaris managed TLS relay\n  polaris relay managed --config <managed-relay.json>");
     return;
   }
   const config = configSchema.parse(JSON.parse(await readFile(values.config, "utf8")));
@@ -83,7 +83,7 @@ export async function runManagedRelayCli(argv: string[]): Promise<void> {
         maxConnections: config.maxConnections, maxConnectionsPerHost: config.maxConnectionsPerHost, tls,
         onBytes: (id, up, down) => usage.count(id, up, down), onWarning,
       });
-      console.log(`TaroBird managed relay listening: public=${relay.status.publicPort}, tunnel=${relay.status.tunnelPort}`);
+      console.log(`Polaris managed relay listening: public=${relay.status.publicPort}, tunnel=${relay.status.tunnelPort}`);
       try {
         await runManagedControl({
           origin: new URL(config.controlOrigin), token, keys: new Map(keys), nodeId: config.nodeId, stateDirectory,

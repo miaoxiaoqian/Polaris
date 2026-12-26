@@ -82,7 +82,7 @@ export async function piManagedSearchServer(
       command: plan.command, args: [...plan.args], env: childEnv,
       // Pi's default exposure hides MCP tools behind codemode; search has to be callable directly.
       exposure: "direct",
-      description: "Web search and page extraction provided by TaroBird.",
+      description: "Web search and page extraction provided by Polaris.",
     },
   };
 }

@@ -35,8 +35,8 @@ export async function renderAntigravityLocalCommandReply(
           "",
           "Antigravity's built-in `/automation` sidecar runs only inside the Antigravity desktop app and is not exposed over ACP.",
           "",
-          "In TaroBird, use native durable schedules instead (each run executes automatically on the Host without keeping a chat open):",
-          `- **TaroBird recurring schedule**: send \`/cron add 0 9 * * * ${samplePrompt}\` (or \`/cron list\` to view existing jobs), or open the App's **Schedules** panel.`,
+          "In Polaris, use native durable schedules instead (each run executes automatically on the Host without keeping a chat open):",
+          `- **Polaris recurring schedule**: send \`/cron add 0 9 * * * ${samplePrompt}\` (or \`/cron list\` to view existing jobs), or open the App's **Schedules** panel.`,
           `- **In-session Antigravity timer**: send \`/schedule ${samplePrompt}\` for a timer inside this active session.`,
         ].join("\n")
       : [
@@ -44,8 +44,8 @@ export async function renderAntigravityLocalCommandReply(
           "",
           "Antigravity 内置的 `/automation` 侧车调度仅在 Antigravity 桌面端应用中运行，ACP 协议未对外开放该命令。",
           "",
-          "在 TaroBird 中可直接使用原生持久化定时任务（由 Host 自动按时执行，无需保持对话打开）：",
-          `- **TaroBird 定时任务（推荐）**：发送 \`/cron add 0 9 * * * ${samplePrompt}\`（查看现有任务用 \`/cron list\`），或直接在 App 的「定时任务」面板创建与启停。`,
+          "在 Polaris 中可直接使用原生持久化定时任务（由 Host 自动按时执行，无需保持对话打开）：",
+          `- **Polaris 定时任务（推荐）**：发送 \`/cron add 0 9 * * * ${samplePrompt}\`（查看现有任务用 \`/cron list\`），或直接在 App 的「定时任务」面板创建与启停。`,
           `- **当前会话内定时**：发送 \`/schedule ${samplePrompt}\` 使用 Antigravity 原生会话内定时器。`,
         ].join("\n"),
   };

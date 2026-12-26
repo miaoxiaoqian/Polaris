@@ -38,7 +38,7 @@ for (const [platform, width, theme] of [["android", 390, "light"], ["ios", 390, 
     await expect(toggle(page, "显示消息详情")).toHaveAttribute("aria-checked", "false");
     await expect.poll(() => page.evaluate(() => window.readinessFixture.connection.state.notifications.preferences.showPreview)).toBe(false);
     const desktop = ["macos", "windows"].includes(platform);
-    await expect(page.getByText(desktop ? "使用其他应用时接收系统通知；点按通知回到对应对话。完全退出 TaroBird 后不再提醒。" : "离开 TaroBird 或锁屏后接收系统通知；点按通知回到对应对话。", { exact: true })).toBeVisible();
+    await expect(page.getByText(desktop ? "使用其他应用时接收系统通知；点按通知回到对应对话。完全退出 Polaris 后不再提醒。" : "离开 Polaris 或锁屏后接收系统通知；点按通知回到对应对话。", { exact: true })).toBeVisible();
     await page.locator(".settings-group-heading").first().click();
     await page.screenshot({ path: info.outputPath(`${platform}-${width}-${theme}.png`), fullPage: true });
   });
@@ -112,7 +112,7 @@ for (const platform of ["macos", "windows"]) test(`blocked desktop permission gi
   expect(await page.evaluate(() => window.readinessFixture.nativeState.calls)).not.toContain("permission-request");
   await expect(page.getByRole("alert")).toContainText("系统通知已关闭");
   const recovery = page.locator(".notification-permission-help");
-  await expect(recovery).toContainText(platform === "macos" ? "系统设置 → 通知 → TaroBird" : "Windows 设置 → 系统 → 通知（Windows 10 为「通知和操作」），在列表中找到 TaroBird");
+  await expect(recovery).toContainText(platform === "macos" ? "系统设置 → 通知 → Polaris" : "Windows 设置 → 系统 → 通知（Windows 10 为「通知和操作」），在列表中找到 Polaris");
   await expect(recovery).toContainText("返回此页重新开启消息提醒");
   await expect(toggle(page, "消息提醒")).toHaveAttribute("aria-checked", "false");
   await page.screenshot({ path: info.outputPath(`${platform}-permission-recovery.png`), fullPage: true });
@@ -157,9 +157,9 @@ test("a delayed system-settings receipt does not become a false failure and late
   await page.getByRole("button", { name: "声音与锁屏设置", exact: true }).click();
   await page.clock.runFor(10_001);
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await expect(page.getByText("也可手动打开系统设置，选择「通知 → TaroBird」。", { exact: true })).toBeVisible();
+  await expect(page.getByText("也可手动打开系统设置，选择「通知 → Polaris」。", { exact: true })).toBeVisible();
   await page.evaluate(() => window.readinessFixture.fixture.systemReleases.splice(0).forEach((release: () => void) => release()));
-  await expect(page.getByText("也可手动打开系统设置，选择「通知 → TaroBird」。", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("也可手动打开系统设置，选择「通知 → Polaris」。", { exact: true })).toHaveCount(0);
   await expect(toggle(page, "消息提醒")).toHaveAttribute("aria-checked", "false");
 });
 
@@ -200,11 +200,11 @@ for (const locale of ["zh", "en"] as const) test(`Windows registers an unregiste
   await page.evaluate(() => { const n = window.readinessFixture.nativeState; n.permission = "prompt"; n.afterRequest = "granted"; });
   await toggle(page, zh ? "消息提醒" : "Message alerts").click();
   await expect(toggle(page, zh ? "消息提醒" : "Message alerts")).toHaveAttribute("aria-checked", "true");
-  expect(await permissionCalls(page)).toEqual([{ request: false }, { request: true, confirmation: { body: zh ? "这是一条 TaroBird 测试通知，用于检查通知显示。" : "This is a TaroBird test notification to check notification display." } }, { request: false }]);
+  expect(await permissionCalls(page)).toEqual([{ request: false }, { request: true, confirmation: { body: zh ? "这是一条 Polaris 测试通知，用于检查通知显示。" : "This is a Polaris test notification to check notification display." } }, { request: false }]);
   expect((await page.evaluate(() => window.readinessFixture.fixture.writes)).map((w: any) => w.body.enabled)).toEqual([true]);
   await expect(page.getByText(zh ? "接收条件已就绪" : "Receiving requirements are ready", { exact: true })).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await expect(page.getByText(zh ? "打开 Windows 通知设置后，在列表中选择 TaroBird。TaroBird 发出第一条通知后才会出现在该列表中。" : "Open Windows notification settings, then select TaroBird in the list. TaroBird appears there only after its first notification.", { exact: true })).toBeVisible();
+  await expect(page.getByText(zh ? "打开 Windows 通知设置后，在列表中选择 Polaris。Polaris 发出第一条通知后才会出现在该列表中。" : "Open Windows notification settings, then select Polaris in the list. Polaris appears there only after its first notification.", { exact: true })).toBeVisible();
 });
 
 test("macOS permission requests are unchanged: no confirmation text and no Windows diagnostics", async ({ page }) => {
@@ -273,7 +273,7 @@ for (const platform of ["macos", "ios", "android"]) test(`${platform} readiness 
 });
 
 for (const [setting, text, settings] of [
-  ["disabled_for_application", "Windows 已关闭 TaroBird 的通知。请在「设置 → 系统 → 通知」的列表中打开 TaroBird。", true],
+  ["disabled_for_application", "Windows 已关闭 Polaris 的通知。请在「设置 → 系统 → 通知」的列表中打开 Polaris。", true],
   ["disabled_for_user", "Windows 的通知总开关已关闭。请先在「设置 → 系统 → 通知」中打开。", true],
   ["disabled_by_group_policy", "此电脑的管理策略禁用了通知，无法开启。", false],
 ] as const) test(`Windows ${setting} is explained without a second request or a confirmation toast`, async ({ page }) => {
@@ -294,7 +294,7 @@ for (const locale of ["zh", "en"] as const) test(`a missing Windows shortcut is 
   await open(page, `platform=windows&enabled=false&lang=${locale}`);
   await page.evaluate(() => { const n = window.readinessFixture.nativeState; n.permission = "prompt"; n.afterRequest = "granted"; n.readError = "native_notification_install_required"; n.diagnostics = { schema: 1, appId: "com.tarobot.client", identity: "missing", receipt: "missing", steps: {} }; });
   await toggle(page, zh ? "消息提醒" : "Message alerts").click();
-  await expect(page.getByRole("alert")).toHaveText(zh ? "未找到 TaroBird 的开始菜单快捷方式，Windows 需要它来显示通知。" : "TaroBird's Start Menu shortcut is missing. Windows needs it to show notifications.");
+  await expect(page.getByRole("alert")).toHaveText(zh ? "未找到 Polaris 的开始菜单快捷方式，Windows 需要它来显示通知。" : "Polaris's Start Menu shortcut is missing. Windows needs it to show notifications.");
   expect(await desktopCommands(page)).not.toContain("desktop_notification_shortcut");
   expect(await page.evaluate(() => window.readinessFixture.fixture.writes)).toEqual([]);
   await page.screenshot({ path: info.outputPath(`windows-shortcut-${locale}.png`), fullPage: true });
@@ -320,7 +320,7 @@ for (const width of [1000, 360]) test(`a Windows notification failure shows its 
   await page.getByRole("button", { name: "复制诊断信息", exact: true }).click();
   await expect(page.locator(".notification-diagnostics [role=status]")).toHaveText("诊断信息已复制");
   const copied = await page.evaluate(() => (window as any).copiedDiagnostics);
-  expect(JSON.parse(copied)).toMatchObject({ app: "TaroBird", version: expect.stringMatching(/^\d+\.\d+\.\d+$/), appId: "com.tarobot.client", failure: { stage: "setting", code: "0x803E0105" }, os: "10.0.22631" });
+  expect(JSON.parse(copied)).toMatchObject({ app: "Polaris", version: expect.stringMatching(/^\d+\.\d+\.\d+$/), appId: "com.tarobot.client", failure: { stage: "setting", code: "0x803E0105" }, os: "10.0.22631" });
   expect(copied).not.toMatch(/[A-Za-z]:\\|\/Users\/|\.lnk/);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath(`windows-diagnostics-${width}.png`), fullPage: true });
@@ -328,8 +328,8 @@ for (const width of [1000, 360]) test(`a Windows notification failure shows its 
 
 test("Windows failure messages keep the HRESULT in both languages", async ({ page }) => {
   for (const [error, failure, zh, en] of [
-    ["native_notification_identity_unresolved", "0x80070490", "Windows 无法把通知关联到 TaroBird（代码 0x80070490）。请重新安装 TaroBird，并保留开始菜单快捷方式。", "Windows couldn't link notifications to TaroBird (code 0x80070490). Reinstall TaroBird and keep the Start Menu shortcut."],
-    ["native_notification_permission_failed", "0x80004005", "无法完成 Windows 通知登记（代码 0x80004005）。", "Couldn't register TaroBird for Windows notifications (code 0x80004005)."],
+    ["native_notification_identity_unresolved", "0x80070490", "Windows 无法把通知关联到 Polaris（代码 0x80070490）。请重新安装 Polaris，并保留开始菜单快捷方式。", "Windows couldn't link notifications to Polaris (code 0x80070490). Reinstall Polaris and keep the Start Menu shortcut."],
+    ["native_notification_permission_failed", "0x80004005", "无法完成 Windows 通知登记（代码 0x80004005）。", "Couldn't register Polaris for Windows notifications (code 0x80004005)."],
   ] as const) for (const locale of ["zh", "en"] as const) {
     await open(page, `platform=windows&enabled=false&lang=${locale}&requestError=${error}`);
     await page.evaluate(code => { const n = window.readinessFixture.nativeState; n.permission = "prompt"; n.diagnostics = { schema: 1, appId: "com.tarobot.client", setting: "unregistered", registration: "failed", failure: { stage: "confirm", code }, steps: { setting: "0x80070490", confirm: code } }; }, failure);
@@ -350,7 +350,7 @@ for (const locale of ["zh", "en"] as const) test(`Windows readiness re-registers
   expect((await permissionCalls(page)).every((args: any) => !args.request)).toBe(true);
   await page.getByRole("button", { name: zh ? "重新启用通知" : "Re-enable notifications", exact: true }).click();
   await expect(page.getByText(zh ? "接收条件已就绪" : "Receiving requirements are ready", { exact: true })).toBeVisible();
-  expect((await permissionCalls(page)).filter((args: any) => args.request)).toEqual([{ request: true, confirmation: { body: zh ? "这是一条 TaroBird 测试通知，用于检查通知显示。" : "This is a TaroBird test notification to check notification display." } }]);
+  expect((await permissionCalls(page)).filter((args: any) => args.request)).toEqual([{ request: true, confirmation: { body: zh ? "这是一条 Polaris 测试通知，用于检查通知显示。" : "This is a Polaris test notification to check notification display." } }]);
   expect(await page.evaluate(() => window.readinessFixture.fixture.writes)).toEqual([]);
 });
 
@@ -361,7 +361,7 @@ test("Windows readiness offers the shortcut repair and reports a refused creatio
   await expect(page.getByText("未找到开始菜单快捷方式", { exact: true })).toBeVisible();
   expect(await desktopCommands(page)).not.toContain("desktop_notification_shortcut");
   await page.getByRole("button", { name: "创建快捷方式并开启", exact: true }).click();
-  await expect(page.locator(".notification-readiness").getByRole("alert")).toHaveText("无法创建开始菜单快捷方式。请重新安装 TaroBird，并保留开始菜单快捷方式。");
+  await expect(page.locator(".notification-readiness").getByRole("alert")).toHaveText("无法创建开始菜单快捷方式。请重新安装 Polaris，并保留开始菜单快捷方式。");
   expect((await permissionCalls(page)).filter((args: any) => args.request)).toEqual([]);
   await page.evaluate(() => { window.readinessFixture.nativeState.shortcutFail = false; });
   await page.getByRole("button", { name: "创建快捷方式并开启", exact: true }).click();

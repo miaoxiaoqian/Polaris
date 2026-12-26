@@ -216,7 +216,7 @@ function createConnection(socket: Socket, handler: PiBridgeHandler): PiBridgeCon
         try {
           const decision = await handler.approve(request.data, signal);
           return decision?.allow === true ? { allow: true } : { allow: false, ...(typeof decision?.reason === "string" && decision.reason ? { reason: decision.reason.slice(0, 2000) } : {}) };
-        } catch { return { allow: false, reason: "TaroBird could not decide this approval, so the tool was not run." }; }
+        } catch { return { allow: false, reason: "Polaris could not decide this approval, so the tool was not run." }; }
       }
       case "tool": {
         const call = toolSchema.safeParse(payload);

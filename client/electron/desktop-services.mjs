@@ -260,7 +260,7 @@ export class DesktopServices {
         const url = externalURL(args.url);
         try { await shell.openExternal(url); }
         catch {
-          if (active() && !w.isDestroyed()) await this.electron.dialog.showMessageBox(w, { type: 'error', title: 'TaroBird',
+          if (active() && !w.isDestroyed()) await this.electron.dialog.showMessageBox(w, { type: 'error', title: 'Polaris',
             message: pickElectronCopy(resolveElectronLocale({ app }), {
               zh: '无法在浏览器中打开链接，请复制链接后重试。',
               en: 'Could not open this link in your browser. Copy the link and try again.',

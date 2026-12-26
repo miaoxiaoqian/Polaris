@@ -80,7 +80,7 @@ describe("createBridgeDependencies with the Gateway worker options", () => {
       // original asserted Lark contract lines (src/lark/agent-instructions.ts, retired
       // with the adapter); the remaining caller syncs the App contract instead.
       expect(updated).toContain("<!-- TaroCub Kimi system instructions: start -->");
-      expect(updated).toContain("You are replying in TaroBird App (desktop/mobile)");
+      expect(updated).toContain("You are replying in Polaris App (desktop/mobile)");
       expect(updated).not.toContain("9222/9223 only for a named skill");
       await (bridge as any).adapter.destroy();
     } finally {

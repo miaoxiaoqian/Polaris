@@ -68,7 +68,7 @@ export class RouteMonitor {
       const outage = state[routeKey] ??= { since: this.now(), hub: false, feishu: false };
       if (this.now() - outage.since < FAILURE_THRESHOLD_MS) continue;
       const id = `route_${createHash("sha256").update(`${routeKey}:${outage.since}`).digest("hex")}`;
-      const alert: RouteAlert = { id, route: route.name, ...(route.label ? { label: route.label } : {}), url: route.url, since: outage.since, text: `TaroBird：${route.label ?? route.name}（${route.url.slice(0, 300)}） 线路已连续故障超过 5 分钟。请检查网络、证书和中转服务；可用线路上的会话仍会自动同步。` };
+      const alert: RouteAlert = { id, route: route.name, ...(route.label ? { label: route.label } : {}), url: route.url, since: outage.since, text: `Polaris：${route.label ?? route.name}（${route.url.slice(0, 300)}） 线路已连续故障超过 5 分钟。请检查网络、证书和中转服务；可用线路上的会话仍会自动同步。` };
       if (!outage.hub) {
         await this.store.publishBotMessage(this.config.botId, { id, conversationId: this.config.conversationId, blocks: [{ type: "text", text: alert.text }], status: "error", version: 1 });
         outage.hub = true; await persist(); await this.store.audit("route.failed", "hub", { route: route.name, url: route.url, since: outage.since });

@@ -655,7 +655,7 @@ export async function runHostCli(argv: string[]): Promise<void> {
     try { return await waitForHostIdle(directory, waitMs, abort.signal); }
     catch (error) { if (abort.signal.aborted && error instanceof Error) Object.assign(error, { exitCode: 130 }); throw error; }
   };
-  const newerDatabaseMessage = (issue: DesktopStartIssue) => `主机未启动：数据库（schema ${issue.schema}）来自更新版本的 TaroBird，当前运行时只支持 ${issue.minHubSchema}-${issue.maxHubSchema}。数据库未修改。请先更新 TaroBird，再启动主机。`;
+  const newerDatabaseMessage = (issue: DesktopStartIssue) => `主机未启动：数据库（schema ${issue.schema}）来自更新版本的 Polaris，当前运行时只支持 ${issue.minHubSchema}-${issue.maxHubSchema}。数据库未修改。请先更新 Polaris，再启动主机。`;
   const startCompatible = async (explicitStart = false) => {
     const selected = await resolveHostRuntime(directory, entrypoint);
     await assertWindowsRuntimeAdmission(selected.entrypoint);

@@ -31,7 +31,7 @@ applyScreenRtcFieldTrials(app.commandLine);
 protocol.registerSchemesAsPrivileged(SCHEMES);
 async function failStartup(error) {
   const code = error instanceof Error ? error.message.slice(0, 512) : 'desktop_start_failed';
-  console.error('TaroBird desktop startup:', code);
+  console.error('Polaris desktop startup:', code);
   await app.whenReady();
   await dialog.showMessageBox({ type: 'error', title: 'Polaris', message: '桌面启动未完成 / Desktop startup failed', detail: code });
   app.exit(1);
@@ -43,7 +43,7 @@ if (metadata.format !== 1 || !['development', 'production'].includes(metadata.mo
 const production = metadata.mode === 'production';
 if (production && !validProductionLaunch(process.argv, app.isPackaged)) {
   // Do not route this through failStartup: whenReady could start CDP first.
-  console.error('TaroBird desktop startup: invalid_production_launch'); app.exit(64); return;
+  console.error('Polaris desktop startup: invalid_production_launch'); app.exit(64); return;
 }
 const addon = createRequire(import.meta.url)(path.join(process.resourcesPath, 'native', 'tarobot-desktop-native.node'));
 // The native notification delegate must exist before AppKit finishes launching.
@@ -117,7 +117,7 @@ else {
     // its document; it captures nothing until the Host starts a session.
     // The ticket resolves the canonical Host directory below hostStateDir the
     // same way the native core does (`<id>/host`, or an existing legacy Host).
-    screenService = new ScreenService({ electron, addon, stateDir: paths.stateDir, log: code => console.warn('TaroBird screen:', code),
+    screenService = new ScreenService({ electron, addon, stateDir: paths.stateDir, log: code => console.warn('Polaris screen:', code),
       hostControl: { ticket: desktopId => desktopScreenTicket(paths.hostStateDir, desktopId) },
       captureHost: hooks => new ScreenCaptureHost({ electron, identify: addon.screenSurfaceMonitor, createSurface: addon.ScreenSurfaceSource && ((options, wake) => new addon.ScreenSurfaceSource(options, wake)),
         root: path.join(application, 'screen-capture'), preload: path.join(application, 'screen-capture-preload.cjs'),
@@ -151,7 +151,7 @@ else {
       } catch { /* Keep the bundle icon if the optional Dock image is unavailable. */ }
     }
     autostart ??= new DesktopAutostart(app, { production, addon });
-    void autostart.repairLegacy().catch(() => console.warn('TaroBird desktop: autostart_repair_failed'));
+    void autostart.repairLegacy().catch(() => console.warn('Polaris desktop: autostart_repair_failed'));
     return lifecycle.start();
   }).then(() => screenService.start()).catch(error => {
     // Cmd+Q while the first document loads cancels navigation. It is a normal

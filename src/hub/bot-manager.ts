@@ -816,7 +816,7 @@ export class BotManager {
   serviceStatus(botId: string): { text: string } {
     const child = this.children.get(botId);
     const status = child?.pid ? `PID: ${child.pid}${child.connected ? "" : "\n进程通信已断开，正在等待退出。"}` : this.cliRespawnWait.has(botId) ? "正在等待引擎 CLI 安装完成后自动重启。" : this.timers.has(botId) ? (this.failures.get(botId)?.length ?? 0) > 3 ? "近期连续异常退出，正在慢速重试（间隔 1–5 分钟）。也可查看日志后点击空闲后重启。" : "正在等待自动重启。" : "进程尚未运行，可点击空闲后重启。";
-    return { text: [`TaroBird Hub 管理的独立 Bot`, status, this.logs.get(botId)?.text() ?? ""].filter(Boolean).join("\n") };
+    return { text: [`Polaris Hub 管理的独立 Bot`, status, this.logs.get(botId)?.text() ?? ""].filter(Boolean).join("\n") };
   }
   /** True while this Bot's active worker is waiting to restart when idle, so the
    * Hub holds new queued deliveries for the replacement process instead of dispatching

@@ -104,7 +104,9 @@ it("keeps an immediately approved command in its original card while the send re
     request: { engine: "claude", toolName: "Bash", toolInput: { command: "echo approval-fixture" } } });
   let card!: Message;
   await until(async () => { card = (await hub.store.snapshot("owner", conversation.id)).messages.find(message => buttons(message).length > 0)!; return !!card; });
-  const allow = buttons(card).find(button => button.value?.decision === "allow_once")!;
+  const allow = buttons(card).find(({ value }) =>
+    value && typeof value === "object" && !Array.isArray(value) && value.decision === "allow_once");
+  if (!allow) throw new Error("Expected a one-time approval button");
   const submitted = tap(card, allow, "approval_receipt_submit");
   await new Promise(resolve => setTimeout(resolve, 50));
   releaseReceipt();
@@ -791,10 +793,12 @@ it.each([
         return response?.response.response.mcp_response.result;
       };
       await until(async () => !!controlResult("replay") && !!controlResult("artifact") && !!controlResult("changed"));
-      expect(controlResult("changed").isError).toBe(true);
-      expect(controlResult("artifact").isError).toBeUndefined();
-      expect(controlResult("artifact").content[0].text).toContain("Queued");
-      expect(controlResult("replay")).toEqual(controlResult("artifact"));
+      expect(controlResult("changed")).toMatchObject({ isError: true });
+      const artifactResult = controlResult("artifact");
+      if (!artifactResult) throw new Error("Missing artifact response");
+      expect(artifactResult.isError).toBeUndefined();
+      expect(artifactResult.content[0].text).toContain("Queued");
+      expect(controlResult("replay")).toEqual(artifactResult);
       expect(readInputs).toHaveLength(0);
       expect((await replies()).flatMap(message => message.blocks).filter(block => block.type === "file")).toHaveLength(0);
       // The terminal frame carries no fabricated model answer. The file is
@@ -804,7 +808,7 @@ it.each([
       const completed = appRun ? await appRun : await snapshot();
       rpc("late", args);
       await until(async () => !!controlResult("late"));
-      expect(controlResult("late").isError).toBe(true);
+      expect(controlResult("late")).toMatchObject({ isError: true });
       const originalFiles = (await replies()).flatMap(message => message.blocks)
         .filter(block => block.type === "file");
       if (missing) {
@@ -1269,7 +1273,7 @@ it("scheduled long answers retain Gateway instructions and never use overflow do
   const answer = "定时任务结果".repeat(9000) + "\nCRON-END";
   const forbidden = vi.fn(async (): Promise<never> => { throw new Error("feishu_cli_forbidden"); });
   const runtime = createCoreServiceRuntime({ createDocument: forbidden, createChat: forbidden, detectLarkCli: forbidden });
-  gateway = await attachGateway({ ...options(), runtime, bridge: { handleAuthorizedMessage: async (input) => { expect(channelProfile()).toBe("gateway"); expect(input.instructions).toContain("TaroBird App"); expect(input.instructions).not.toContain("tarocub gdocs"); return { text: answer }; } } });
+  gateway = await attachGateway({ ...options(), runtime, bridge: { handleAuthorizedMessage: async (input) => { expect(channelProfile()).toBe("gateway"); expect(input.instructions).toContain("Polaris App"); expect(input.instructions).not.toContain("tarocub gdocs"); return { text: answer }; } } });
   const conversation = await hub.store.createConversation("owner", ["alpha"], "Scheduled answer", "create"); const store = new CronStore(stateDir);
   const job = await store.add({ channel: "lark", chatId: 1, userId: 2, chatType: "private", cronExpr: "0 9 * * *", prompt: "Long result", larkChatId: conversation.id, conversationKey: `lark:${conversation.id}`, deliveryMode: "agent" });
   // A lost/invalid card must fall back to native text, never a Feishu document.

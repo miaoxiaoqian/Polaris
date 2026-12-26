@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { capabilityGroupStatus, filterCapabilityGroups, groupCapabilities } from "../client/src/capability-groups.js";
+import { capabilityGroupStatus, capabilitySourceLabel, filterCapabilityGroups, groupCapabilities } from "../client/src/capability-groups.js";
 import type { BotCapability } from "../src/client-protocol/capabilities.js";
 
 const entry = (id: string, overrides: Partial<BotCapability> = {}): BotCapability => ({
@@ -63,4 +63,17 @@ it("preserves visually similar Unicode names without normalization", () => {
   const groups = groupCapabilities([entry("one", { name: "report" }), entry("two", { name: "report\u200b" }),
     entry("three", { name: "caf\u00e9" }), entry("four", { name: "cafe\u0301" })]);
   expect(groups).toHaveLength(4);
+});
+
+it("finds the visible bridge name without changing source identities or user paths", () => {
+  const bridge = Object.freeze(entry("managed", { kind: "mcp", scope: "bridge", source: "TaroBird / Pi" }));
+  const path = entry("path", { source: "TaroBird / Pi" });
+  const groups = groupCapabilities([bridge, path]);
+  expect(capabilitySourceLabel(bridge)).toBe("Polaris / Pi");
+  expect(capabilitySourceLabel(path)).toBe("TaroBird / Pi");
+  const matched = filterCapabilityGroups(groups, " polaris / pi ", "");
+  expect(matched).toHaveLength(1);
+  expect(matched[0]?.entries[0]).toBe(bridge);
+  expect(bridge.source).toBe("TaroBird / Pi");
+  expect(filterCapabilityGroups(groups, "tarobird / pi", "bridge")[0]?.entries[0]).toBe(bridge);
 });

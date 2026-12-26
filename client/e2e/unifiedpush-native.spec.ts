@@ -249,5 +249,5 @@ test("Android host removal clears delivered notifications for only the removed h
 test("UnifiedPushSettings explains missing notification permission clearly", async ({ page }) => {
   await page.evaluate(() => { window.unifiedNativeFixture.firebase.permission = "denied"; window.unifiedNativeFixture.render(0); });
   await page.getByRole("button", { name: "连接分发器", exact: true }).click();
-  await expect(page.getByRole("alert")).toHaveText("通知权限未开启，请在系统设置中允许 TaroBird 通知。");
+  await expect(page.getByRole("alert")).toHaveText("通知权限未开启，请在系统设置中允许 Polaris 通知。");
 });

@@ -12,7 +12,7 @@ import { localeIntlTag, t, useLocale } from "./i18n.js";
 import type { HubConnection, Bot } from "./connection.js";
 import { IntegrationRecommendations } from "./IntegrationRecommendations.js";
 import type { CapabilityHelpRequest } from "./CapabilityHelpDialog.js";
-import { capabilityGroupStatus, filterCapabilityGroups, groupCapabilities, type CapabilityStateFilter } from "./capability-groups.js";
+import { capabilityGroupStatus, capabilitySourceLabel, filterCapabilityGroups, groupCapabilities, type CapabilityStateFilter } from "./capability-groups.js";
 import "./capabilities.css";
 
 type Kind = BotCapability["kind"];
@@ -205,7 +205,7 @@ export function CapabilitiesPanel({ connection, bots, initialBot, close, help }:
                   const hint = multiple ? `${detail}-hint` : `${detail}-source-${sourceIndex}-hint`;
                   return <div className={multiple ? "capability-source" : undefined} key={sourceEntry.id} role={multiple ? "group" : undefined} aria-labelledby={multiple ? sourcePath : undefined}>
                     {multiple && <>
-                      <code id={sourcePath} className="capability-source-path">{sourceEntry.source}</code>
+                      <code id={sourcePath} className="capability-source-path">{capabilitySourceLabel(sourceEntry)}</code>
                       <div className="capability-source-heading"><span>{scopeNames[sourceEntry.scope]}</span><span className={`capability-status ${sourceEntry.status}`}>{statusNames[sourceEntry.status]}</span></div>
                       {descriptions.size > 1 && sourceEntry.description && <p className="capability-description">{sourceEntry.description}</p>}
                     </>}
@@ -214,7 +214,7 @@ export function CapabilitiesPanel({ connection, bots, initialBot, close, help }:
                       <div><dt>{t("实际状态")}</dt><dd>{t("未确认")}</dd></div>
                       <div><dt>{t("来源范围")}</dt><dd>{scopeNames[sourceEntry.scope]}</dd></div>
                       {sourceEntry.transport && <div><dt>{t("连接方式")}</dt><dd>{transportNames[sourceEntry.transport]}{sourceEntry.transport !== "unknown" && ` · ${sourceEntry.transport}`}</dd></div>}
-                      <div><dt>{t("配置来源")}</dt><dd><code>{sourceEntry.source}</code></dd></div>
+                      <div><dt>{t("配置来源")}</dt><dd><code>{capabilitySourceLabel(sourceEntry)}</code></dd></div>
                     </dl>}
                     {(!multiple || canHelp) && <div className="capability-next">
                       {!multiple && <p><strong>{t("建议下一步")}</strong>{nextStep(sourceEntry)}</p>}

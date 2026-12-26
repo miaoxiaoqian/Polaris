@@ -193,8 +193,8 @@ function renderCoreErrorText(
     return hostT(locale, "错误：无法启动引擎，DeepSeek Harness 启动超时（{0} 秒）。首次冷启动或包含较慢的 MCP 连接时可能需要更长时间；请稍后重试，或检查已配置的 MCP 服务器是否卡住。", seconds);
   }
   if (error instanceof OmpProtocolVersionError) return !isChineseLocale(locale)
-    ? "Error: engine could not start because this oh-my-pi (omp) RPC protocol version is not supported. Update TaroBird or oh-my-pi on the host, then retry."
-    : "错误：无法启动引擎，当前主机上的 oh-my-pi (omp) RPC 协议版本不受支持。请更新主机上的 TaroBird 或 oh-my-pi 后重试。";
+    ? "Error: engine could not start because this oh-my-pi (omp) RPC protocol version is not supported. Update Polaris or oh-my-pi on the host, then retry."
+    : "错误：无法启动引擎，当前主机上的 oh-my-pi (omp) RPC 协议版本不受支持。请更新主机上的 Polaris 或 oh-my-pi 后重试。";
   if (error instanceof OmpFrameError) return !isChineseLocale(locale)
     ? "Error: engine runtime failed because an oh-my-pi (omp) RPC frame was malformed or interrupted. The conversation is preserved; retry or check the omp version on the host."
     : "错误：引擎运行失败，oh-my-pi (omp) RPC 通信帧损坏或中断。原会话已保留，请重试或检查主机上的 omp 版本。";

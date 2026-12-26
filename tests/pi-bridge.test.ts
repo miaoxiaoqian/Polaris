@@ -352,7 +352,7 @@ describe("Pi bridge approval gate", () => {
 
     throwing.connection.close();
     await throwing.connection.closed;
-    await vi.waitFor(async () => expect(await toolCall(throwing.pi, "bash")).toEqual({ block: true, reason: "TaroBird approval is unavailable, so the tool was not run." }));
+    await vi.waitFor(async () => expect(await toolCall(throwing.pi, "bash")).toEqual({ block: true, reason: "Polaris approval is unavailable, so the tool was not run." }));
   });
 
   it("keeps an opened gate open after the Host disconnects", async () => {

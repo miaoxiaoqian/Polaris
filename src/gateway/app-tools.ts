@@ -106,7 +106,7 @@ const toolVersionV14 = hash(JSON.stringify(workbenchDefinitionsV14));
 // v15 adds app_canvas_agent for Infinite Canvas tabs in the active user turn; v1-v14 stay frozen.
 const canvasAgentDefinition: AppPlatformTools["definitions"][number] = {
   name: "app_canvas_agent",
-  description: "Read or edit the user's connected Infinite Canvas tab in this conversation via TaroBird Host Canvas Agent (protocol v12). Pass tool (one of the 13 Infinite Canvas tools or canvas_list_tools), optional arguments, and optional projectId. Requires an active user turn.",
+  description: "Read or edit the user's connected Infinite Canvas tab in this conversation via Polaris Host Canvas Agent (protocol v12). Pass tool (one of the 13 Infinite Canvas tools or canvas_list_tools), optional arguments, and optional projectId. Requires an active user turn.",
   inputSchema: {
     type: "object",
     properties: {
@@ -129,7 +129,7 @@ const toolVersionV15 = hash(JSON.stringify(workbenchDefinitionsV15)), minimalToo
 // v16 adds app_plugin_agent for any user-authorized live plugin tab in this conversation; v1-v15 stay frozen.
 const pluginAgentDefinition: AppPlatformTools["definitions"][number] = {
   name: "app_plugin_agent",
-  description: "Inspect or invoke live tools on user-authorized plugin tabs connected to this conversation (e.g. tarobird.arcade live RAM/profile control) via TaroBird Host. Pass action ('list_sessions', 'list_tools', or 'call_tool'), optional pluginId/tabId, and for call_tool pass tool and arguments. Requires an active user turn.",
+  description: "Inspect or invoke live tools on user-authorized plugin tabs connected to this conversation (e.g. tarobird.arcade live RAM/profile control) via Polaris Host. Pass action ('list_sessions', 'list_tools', or 'call_tool'), optional pluginId/tabId, and for call_tool pass tool and arguments. Requires an active user turn.",
   inputSchema: {
     type: "object",
     properties: {

@@ -236,8 +236,8 @@ export default async function tarobirdOmpBridge(pi: OmpExtensionApi): Promise<vo
     if (reply.ok && isRecord(reply.result) && reply.result.allow === true) return undefined;
     if (!reply.ok && reply.reason === "aborted") return { block: true, reason: "Cancelled before approval." };
     if (reply.ok && isRecord(reply.result) && reply.result.allow === false) {
-      return { block: true, reason: typeof reply.result.reason === "string" && reply.result.reason ? reply.result.reason : "Denied in TaroBird." };
+      return { block: true, reason: typeof reply.result.reason === "string" && reply.result.reason ? reply.result.reason : "Denied in Polaris." };
     }
-    return { block: true, reason: "TaroBird approval is unavailable, so the tool was not run." };
+    return { block: true, reason: "Polaris approval is unavailable, so the tool was not run." };
   });
 }

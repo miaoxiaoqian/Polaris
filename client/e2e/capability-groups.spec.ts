@@ -8,7 +8,7 @@ import { setLocale } from '/src/i18n.ts';
 import '/src/styles.css'; import '/src/brand-theme.css'; import '/src/palette-tokens.css';
 import '/src/mobile-im.css'; import '/src/mobile-shell.css'; import '/src/viewport.css';
 const skill=(id,name,source,status='discovered',description='整理资料并核对来源。',scope='plugin')=>({id,kind:'skill',name,source,status,description,scope});
-const entries=[skill('report-a','report','plugin:alpha/skills/report/SKILL.md'),skill('report-b','report','plugin:beta/skills/report/SKILL.md','disabled','生成季度财务报告。'),skill('web','vercel-react-best-practices','user/web/SKILL.md','discovered','网页开发。','user'),skill('native','vercel-react-native-skills','user/native/SKILL.md','discovered','手机应用开发。','user'), ...['a','b'].map(id=>({id:'mcp-'+id,kind:'mcp',name:'search',source:'plugin:'+id+'/.mcp.json',scope:'plugin',status:'configured',description:'',transport:'stdio'}))];
+const entries=[skill('report-a','report','plugin:alpha/skills/report/SKILL.md'),skill('report-b','report','plugin:beta/skills/report/SKILL.md','disabled','生成季度财务报告。'),skill('web','vercel-react-best-practices','user/web/SKILL.md','discovered','网页开发。','user'),skill('native','vercel-react-native-skills','user/native/SKILL.md','discovered','手机应用开发。','user'), ...['a','b'].map(id=>({id:'mcp-'+id,kind:'mcp',name:'search',source:id==='a'?'TaroBird / Pi':'plugin:'+id+'/.mcp.json',scope:id==='a'?'bridge':'plugin',status:'configured',description:'',transport:'stdio'}))];
 const f=window.capabilityGroups={entries,requests:[],closed:0,setLocale,skill};
 const data=()=>({generatedAt:new Date().toISOString(),engine:'claude',workspace:'/test/workspace',runtime:'unverified',coverage:'partial',entries:f.entries,sources:[],warnings:['runtime_unverified','partial_catalog']});
 createRoot(document.getElementById('root')).render(React.createElement(CapabilitiesPanel,{connection:{identity:{hubPublicKey:'test-host'},state:{status:'online'},subscribe:()=>()=>{},http:async()=>data()},bots:[{id:'alpha',name:'研究助手',engine:'claude',model:'',effort:'',online:1}],initialBot:'alpha',close:()=>f.closed++,help:r=>f.requests.push(r)}));
@@ -75,6 +75,16 @@ for (const screen of [
     await page.getByLabel('能力来源', { exact: true }).selectOption('');
     await page.getByRole('button', { name: /^MCP/ }).click();
     await expect(page.locator('.capability-card')).toHaveCount(2);
+    await search.fill('Polaris / Pi');
+    const bridge = page.locator('.capability-card');
+    await expect(bridge).toHaveCount(1);
+    await bridge.locator('.capability-summary').click();
+    await expect(bridge.getByText('Polaris / Pi', { exact: true })).toBeVisible();
+    await bridge.getByRole('button', { name: '让 Bot 检查', exact: true }).click();
+    expect(await page.evaluate(() => (window as any).capabilityGroups.requests.at(-1))).toEqual({
+      botId: 'alpha', kind: 'mcp', name: 'search', source: 'TaroBird / Pi', intent: 'check',
+    });
+    await search.fill('');
     await page.getByRole('button', { name: /^Skills/ }).click();
     for (const [locale, theme] of [['zh','light'],['en','dark']]) {
       await page.evaluate(([locale,theme]) => { (window as any).capabilityGroups.setLocale(locale); document.documentElement.dataset.theme=theme; }, [locale,theme]);

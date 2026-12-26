@@ -277,9 +277,9 @@ export class RelayCertMonitor {
   private async safeHostName(): Promise<string> {
     try {
       const name = (await this.options.getHostName()).trim();
-      return name ? name.slice(0, 64) : "TaroBird host";
+      return name ? name.slice(0, 64) : "Polaris host";
     } catch {
-      return "TaroBird host";
+      return "Polaris host";
     }
   }
 

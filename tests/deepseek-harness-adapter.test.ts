@@ -414,8 +414,8 @@ describe("DeepSeekHarnessAdapter", () => {
         const text = prompt.content[0]!.text;
         await finishTurn(gateway, sessionId, turnNumber, (turnNumber - 1) * 4, "done"); await turn;
         expect(prompt.sessionId).toBe(sessionId);
-        expect(text).toContain("You are replying in TaroBird App");
-        expect(text).toContain("overrides old TaroCub/Lark labels in resumed history");
+        expect(text).toContain("You are replying in Polaris App");
+        expect(text).toContain("overrides earlier labels in resumed history");
         expect(text).not.toContain("TaroCub Search MCP");
         expect(text).not.toContain("Lark Docs/Calendar");
         expect(text).toContain(native ? "Deliver via app_send_file" : "Deliver via [send-file:/absolute/path]");
@@ -876,7 +876,7 @@ describe("DeepSeekHarnessAdapter", () => {
     };
     const text = prompt.content[0]?.text ?? "";
     expect(text).toContain("<private_bridge_instructions>");
-    expect(text).toContain("You are replying in TaroBird App");
+    expect(text).toContain("You are replying in Polaris App");
     expect(text).toContain("Login: the selected skill's declared browser/profile wins");
     expect(text).toContain("CDP/9222/9223) unless the user named that port or browser");
     expect(text).toContain("blocked/dynamic pages use an available browser or Scrapling");

@@ -12,6 +12,14 @@ The public source repository is [miaoxiaoqian/Polaris](https://github.com/miaoxi
 See [repository migration](repository-migration.md).
 New product names do not imply a connection to Feishu or Telegram.
 
+Notification captions are presentation text. Keep the existing payload title
+discriminator when sending or validating a notice, including desktop bridges.
+Translate system templates before inserting names and message text. The shared
+permission descriptions and file inventory reasons also serve as lookup keys
+on installed clients. The bridge source contributes to the capability ID and
+inspection requests, so use a separate label when rendering and filtering.
+For new CLI enrollments, default to Polaris CLI. Keep existing device names.
+
 Keep data directories, Bot workspaces and current application installations in
 place. A future package migration requires an explicit release scope and upgrade
 checks. See the [historical artifact verification guide](client/artifact-branding-2026-11-05.md).

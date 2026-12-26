@@ -24,7 +24,7 @@ test("refreshed optional-adapter config buttons survive SDK dedup but keep histo
       const { revision: _, ...old } = a[i]!; expect(isCoreConfigCardActionValue(old)).toBe(true);
     }
     const rendered = await withChannelProfile("gateway", () => renderCoreConfigCard(input));
-    expect(JSON.stringify(rendered)).toContain("TaroBird settings");
+    expect(JSON.stringify(rendered)).toContain("Polaris settings");
     const app = callbacks(rendered);
     expect(app.every(action => action.revision === undefined)).toBe(true);
   } finally { await rm(stateDir, { recursive: true, force: true }); }

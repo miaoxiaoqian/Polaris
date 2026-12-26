@@ -76,6 +76,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       writeFileSync(path.join(root, 'release-version.json'), JSON.stringify(next, null, 2) + '\n');
     } else if (!['check', 'sync'].includes(mode) || kind) throw new Error('Usage: release-version.mjs check|sync|bump major|minor|patch');
     const value = syncVersions(root, mode !== 'check');
-    console.log(`TaroBird ${value.version} (${value.status}); App/CLI versions agree; iOS build ${value.iosBuild}, Android code ${value.androidVersionCode}. No release was published.`);
+    console.log(`Polaris ${value.version} (${value.status}). App/CLI versions agree. iOS build ${value.iosBuild}, Android code ${value.androidVersionCode}. No release was published.`);
   } catch (error) { console.error(error.status !== undefined ? 'Cannot read the complete Git version snapshot.' : error.message); process.exitCode = 1; }
 }

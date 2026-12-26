@@ -18,7 +18,7 @@ function defineCommand(command: string, en: string, zh: string, ja: string): Cor
 
 /** Canonical command panel. Aliases stay out so the native picker remains useful. */
 export const CORE_SLASH_COMMANDS: readonly CoreSlashCommandDefinition[] = [
-  defineCommand("help", "Show TaroBird help and command groups", "查看 TaroBird 帮助与命令分类", "TaroBird のヘルプとコマンド一覧を表示"),
+  defineCommand("help", "Show Polaris help and command groups", "查看 Polaris 帮助与命令分类", "Polaris のヘルプとコマンド一覧を表示"),
   defineCommand("status", "Show engine, session, and runtime status", "查看引擎、会话与运行状态", "エンジン、セッション、実行状態を表示"),
   defineCommand("usage", "Show token usage and cost for this bot", "查看当前 Bot 的用量与成本", "この Bot のトークン使用量とコストを表示"),
   defineCommand("btw", "Ask a side question without changing the session", "旁问一个不影响当前会话的问题", "セッションを変更せずに補足質問をする"),

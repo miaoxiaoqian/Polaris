@@ -14,7 +14,7 @@ it("initializes Kimi workspace instructions with the Gateway profile before the 
     const { bridge } = await createGatewayBridge({ HOME: home, TAROCUB_INSTANCE: "alpha", CODEX_TELEGRAM_STATE_DIR: state });
     try {
       const instructions = await readFile(path.join(state, "workspace", ".kimi-code", "agents", "agent.md"), "utf8");
-      expect(instructions).toContain("You are replying in TaroBird App"); expect(instructions).not.toContain("tarocub gdocs");
+      expect(instructions).toContain("You are replying in Polaris App"); expect(instructions).not.toContain("tarocub gdocs");
       expect(instructions).not.toContain("Lark Docs/Calendar"); expect(instructions).not.toContain("Lark cards do not render LaTeX");
     } finally { await bridge.destroy?.(); }
   } finally { await rm(home, { recursive: true, force: true }); }

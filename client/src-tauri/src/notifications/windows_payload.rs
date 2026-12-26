@@ -84,7 +84,7 @@ pub fn toast_xml(notice: &Notice) -> Result<String, String> {
 pub fn confirmation_xml(body: &str) -> Result<String, String> {
     let length = body.encode_utf16().count();
     if length == 0 || length > 200 || body.trim().is_empty() { return Err("invalid_notification".into()); }
-    Ok(format!("<toast activationType=\"protocol\" launch=\"{READY_URL}\"><visual><binding template=\"ToastGeneric\"><text>TaroBird</text><text>{}</text></binding></visual></toast>", xml_text(body)))
+    Ok(format!("<toast activationType=\"protocol\" launch=\"{READY_URL}\"><visual><binding template=\"ToastGeneric\"><text>Polaris</text><text>{}</text></binding></visual></toast>", xml_text(body)))
 }
 pub fn host_group(host: &str) -> Result<&str, String> {
     if !super::state::valid_host(host) { return Err("invalid_notification_host".into()); }
@@ -133,7 +133,7 @@ mod tests {
     fn toast_is_escaped_and_only_uses_protocol_activation() {
         let mut notice = notice(); notice.body = "<action arguments=\"evil\"> & 中文\0".into();
         let xml = toast_xml(&notice).unwrap();
-        assert!(xml.contains("<text>TaroBird</text>"));
+        assert!(xml.contains("<text>Polaris</text>"));
         assert!(xml.contains("activationType=\"protocol\""));
         assert!(xml.contains("message=message&amp;host=hub_"));
         assert!(xml.contains("&lt;action arguments=&quot;evil&quot;&gt; &amp; 中文�"));
@@ -144,13 +144,13 @@ mod tests {
         let mut notice = notice(); notice.body = "「A & <B>」 · CC1\n回复完成：已修复。".into();
         let xml = toast_xml(&notice).unwrap();
         assert!(xml.contains("<text>「A &amp; &lt;B&gt;」 · CC1</text><text>回复完成：已修复。</text>"));
-        assert!(!xml.contains("<text>TaroBird</text>"));
+        assert!(!xml.contains("<text>Polaris</text>"));
     }
     #[test]
     fn confirmation_toast_is_escaped_bounded_and_only_focuses() {
         let xml = confirmation_xml("通知已开启 <b>&</b>").unwrap();
         assert!(xml.contains("launch=\"tarocub://notification/ready\""));
-        assert!(xml.contains("<text>TaroBird</text><text>通知已开启 &lt;b&gt;&amp;&lt;/b&gt;</text>"));
+        assert!(xml.contains("<text>Polaris</text><text>通知已开启 &lt;b&gt;&amp;&lt;/b&gt;</text>"));
         assert!(!xml.contains("<action") && !xml.contains("<b>"));
         assert!(confirmation_xml(&"字".repeat(200)).is_ok());
         for bad in [String::new(), "  ".into(), "a".repeat(201), "😀".repeat(101)] { assert!(confirmation_xml(&bad).is_err(), "{bad}"); }

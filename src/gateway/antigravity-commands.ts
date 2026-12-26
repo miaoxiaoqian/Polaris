@@ -57,8 +57,8 @@ export const ANTIGRAVITY_APP_COMMANDS: readonly CoreSlashCommandDefinition[] = [
   ),
   command(
     "automation",
-    "Map scheduled automation requests to TaroBird /cron schedules or Antigravity /schedule",
-    "将定时自动化需求映射到 TaroBird 原生 /cron 定时任务或 /schedule",
+    "Map scheduled automation requests to Polaris /cron schedules or Antigravity /schedule",
+    "将定时自动化需求映射到 Polaris 原生 /cron 定时任务或 /schedule",
   ),
   command(
     "schedule",

@@ -13,7 +13,7 @@ export function installRendererRecovery(window, { app, dialog, entry, quitting =
     if (recoveryShown || !alive()) return;
     recoveryShown = true;
     const loc = resolveElectronLocale({ app });
-    await dialog.showMessageBox(window, { type: 'error', title: 'TaroBird',
+    await dialog.showMessageBox(window, { type: 'error', title: 'Polaris',
       message: pickElectronCopy(loc, { zh: '更新恢复尚未完成。', en: 'The update could not be recovered.', ja: 'アップデートの復旧を完了できませんでした。' }),
       detail: pickElectronCopy(loc, {
         zh: '应用文件状态尚未确认，请联系支持恢复应用后再打开。请保留应用数据和恢复备份。',
@@ -32,12 +32,12 @@ export function installRendererRecovery(window, { app, dialog, entry, quitting =
       while (attempts.length && now() - attempts[0] >= 60000) attempts.shift();
       if (attempts.length >= 3) {
         const loc = resolveElectronLocale({ app });
-        const { response } = await dialog.showMessageBox(window, { type: 'error', title: 'TaroBird',
+        const { response } = await dialog.showMessageBox(window, { type: 'error', title: 'Polaris',
           message: pickElectronCopy(loc, { zh: '窗口连续发生异常。', en: 'The window stopped responding repeatedly.', ja: 'ウィンドウの応答停止が繰り返し発生しました。' }),
           detail: pickElectronCopy(loc, {
             zh: '可以重新加载窗口，或退出后再打开。已保存的草稿和消息会保留。',
-            en: 'Reload the window, or quit and open TaroBird again. Saved drafts and messages are kept.',
-            ja: 'ウィンドウを再読み込みするか、TaroBird を終了して開き直してください。保存済みの下書きやメッセージは保持されます。',
+            en: 'Reload the window, or quit and open Polaris again. Saved drafts and messages are kept.',
+            ja: 'ウィンドウを再読み込みするか、Polaris を終了して開き直してください。保存済みの下書きやメッセージは保持されます。',
           }),
           buttons: pickElectronCopy(loc, {
             zh: ['重新加载窗口', '退出'],
@@ -68,7 +68,7 @@ export function installRendererRecovery(window, { app, dialog, entry, quitting =
     if (asking || working || !alive() || updating()) return;
     asking = true;
     const loc = resolveElectronLocale({ app });
-    void dialog.showMessageBox(window, { type: 'warning', title: 'TaroBird',
+    void dialog.showMessageBox(window, { type: 'warning', title: 'Polaris',
       message: pickElectronCopy(loc, { zh: '窗口暂时没有响应。', en: 'The window is not responding.', ja: 'ウィンドウが応答していません。' }),
       detail: pickElectronCopy(loc, {
         zh: '可以继续等待或重新加载。重新加载可能丢失尚未保存的输入。',

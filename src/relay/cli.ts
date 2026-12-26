@@ -27,10 +27,10 @@ export async function runRelayCli(argv: string[]): Promise<void> {
     await runRelayUpdate(args.values.config, { lockHeld: args.values["lock-held"], recoverOnly: args.values["recover-only"], beforeStart: args.values["before-start"] });
     return;
   }
-  if (args.values.help || !args.values.config) { console.log("TaroBird TLS passthrough relay\n  tarobot relay --config <relay.json>\n  tarobird relay managed --config <managed-relay.json>\n  tarobot relay screen-udp-check <VPS IPv4 or name> <tunnel port>\nRequires a dedicated tunnel CA, server certificate and allowed Mac client fingerprint.\nThe Hub domain certificate and private key must remain on the Mac."); return; }
+  if (args.values.help || !args.values.config) { console.log("Polaris TLS passthrough relay\n  polaris relay --config <relay.json>\n  polaris relay managed --config <managed-relay.json>\n  polaris relay screen-udp-check <VPS IPv4 or name> <tunnel port>\nRequires a dedicated tunnel CA, server certificate and allowed Mac client fingerprint.\nThe Hub domain certificate and private key must remain on the Mac."); return; }
   const config = relayServerSchema.parse(JSON.parse(await readFile(args.values.config, "utf8")));
   const relay = await RelayServer.start({ ...config, tls: await loadRelayTls(config.tls), onWarning: (code) => console.error(`Relay: ${code}`) });
-  console.log(`TaroBird relay ready: public=${relay.status.publicPort}, tunnel=${relay.status.tunnelPort}`);
+  console.log(`Polaris relay ready: public=${relay.status.publicPort}, tunnel=${relay.status.tunnelPort}`);
   let shutdown: (() => void) | undefined;
   try { await new Promise<void>((resolve) => { shutdown = resolve; process.once("SIGINT", resolve); process.once("SIGTERM", resolve); }); }
   finally { if (shutdown) { process.off("SIGINT", shutdown); process.off("SIGTERM", shutdown); } await relay.close(); }

@@ -92,7 +92,7 @@ impl Notice {
                 return (heading.to_string(), detail.to_string());
             }
         }
-        ("TaroBird".to_string(), self.body.clone())
+        ("Polaris".to_string(), self.body.clone())
     }
 }
 
@@ -266,7 +266,7 @@ mod tests {
         for body in ["Bot 已完成回复，点按查看。", "first\nsecond", "「工作」\n ", "「工作」\n一\n二", "「工作\u{202e}」\n内容"] {
             notice.body = body.into();
             let (title, shown) = notice.display();
-            assert_eq!((title.as_str(), shown.as_str()), ("TaroBird", body));
+            assert_eq!((title.as_str(), shown.as_str()), ("Polaris", body));
         }
     }
     #[test]

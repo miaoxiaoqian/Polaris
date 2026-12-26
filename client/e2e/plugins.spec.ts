@@ -43,6 +43,12 @@ test.describe("Plugin System E2E Regressions (#101)", () => {
       const modal = page.locator(".settings-content > section:not([hidden]):has(> .plugins-view)");
       await expect(modal).toBeVisible();
       await expect(modal.locator('[data-plugin-id="community.focus-timer"]')).toHaveCount(0);
+      const search = modal.getByRole("searchbox");
+      await search.fill("  pOLaris  ");
+      for (const id of ["tarobird.infinite-canvas", "tarobird.quick-scratchpad"]) {
+        await expect(modal.locator(`[data-plugin-id="${id}"] .plugin-card-byline`)).toContainText("Polaris");
+      }
+      await search.fill("");
 
       await modal.getByRole("button", { name: "第三方社区", exact: true }).click();
       await expect(modal.locator(".plugins-off-banner")).toBeVisible();
@@ -910,10 +916,10 @@ test("Issue #101 acceptance: Official vs Third-party sections, card size/capabil
 
     const canvasCard = officialSection.locator('[data-plugin-id="tarobird.infinite-canvas"]');
     await expect(canvasCard).toBeVisible();
-    await expect(canvasCard.locator(".plugin-card-byline")).toContainText(/TaroBird · v1\.0\.0 · .*(KB|MB|B)/);
+    await expect(canvasCard.locator(".plugin-card-byline")).toContainText(/Polaris · v1\.0\.0 · .*(KB|MB|B)/);
     await expect(canvasCard.locator(".plugin-card-capabilities")).toContainText("工作台画布扩展");
     const scratchCard = officialSection.locator('[data-plugin-id="tarobird.quick-scratchpad"]');
-    await expect(scratchCard.locator(".plugin-card-byline")).toContainText(/TaroBird · v1\.0\.1 · .*(KB|B)/);
+    await expect(scratchCard.locator(".plugin-card-byline")).toContainText(/Polaris · v1\.0\.1 · .*(KB|B)/);
     await expect(scratchCard.locator(".plugin-card-capabilities")).toContainText("写入剪贴板");
     await maybeShot(page, "desktop-zh-plugins.png");
 

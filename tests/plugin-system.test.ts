@@ -1149,11 +1149,15 @@ describe("Plugin Marketplace categorization, filtering and local folder selectio
     expect(pluginMarketplaceCategory(notes)).toBe("productivity");
     expect(pluginMarketplaceCategory(community)).toBe("community");
 
-    expect(pluginPublisherLabel(canvas)).toBe("TaroBird");
+    expect(pluginPublisherLabel(canvas)).toBe("Polaris");
     expect(pluginPublisherLabel(community)).toBe("example");
-    expect(pluginPublisherLabel(canvas, "local-dev")).not.toBe("TaroBird");
+    expect(pluginPublisherLabel(canvas, "local-dev")).not.toBe("Polaris");
+    expect(pluginPublisherLabel({ ...community, source: { ...community.source, repository: "TaroBird/demo" } })).toBe("TaroBird");
 
     expect(matchesPluginMarketplaceQuery(canvas, "无限画布")).toBe(true);
+    expect(matchesPluginMarketplaceQuery(canvas, "  PoLaris  ")).toBe(true);
+    expect(matchesPluginMarketplaceQuery(notes, "Polaris")).toBe(true);
+    expect(matchesPluginMarketplaceQuery(community, "Polaris")).toBe(false);
     expect(matchesPluginMarketplaceQuery(canvas, "tarobird")).toBe(true);
     expect(matchesPluginMarketplaceQuery(canvas, "官方")).toBe(true);
     expect(matchesPluginMarketplaceQuery(canvas, "官方插件")).toBe(true);

@@ -11,7 +11,7 @@ type Fixture = {
   setNoticePreferences(value: { enabled?: boolean; showPreview?: boolean; replyCompleted?: boolean; mutedBots?: string[] }): void; notifyCurrent(): Promise<void>;
   permissionError(error: string, locale: "zh" | "en"): void;
   requestPermissionError(error: string): void; mountSettings(locale: "zh" | "en"): void;
-  snapshot(): { targets: { hostId: string; messageId: string }[]; commands: { hostId: string; messageId: string }[]; errors: string[]; calls: { command: string; args?: any }[]; pending: any; result: string; lastError: string; observers: number };
+  snapshot(): { targets: { hostId: string; messageId: string }[]; commands: { hostId: string; conversationId: string; messageId: string }[]; errors: string[]; calls: { command: string; args?: any }[]; pending: any; result: string; lastError: string; observers: number };
 };
 declare global { interface Window { desktopNotificationFixture: Fixture } }
 let server: ViteDevServer;
@@ -224,20 +224,32 @@ test("a held old ACK cannot block or consume a newer click", async ({ page }) =>
   await page.evaluate(() => window.desktopNotificationFixture.release("desktop_notification_ack"));
   await expect.poll(async () => (await snapshot(page)).pending).toBeNull();
 });
-test("real HostApp scopes notification navigation by host even with identical conversation and message IDs", async ({ page }) => {
+for (const layout of ["modern", "classic"] as const) test(`real HostApp scopes notification navigation by host even with identical conversation and message IDs (${layout})`, async ({ page }) => {
   await page.evaluate(() => window.desktopNotificationFixture.mountHost());
   await expect(page.getByRole("button", { name: "添加主机", exact: true })).toBeVisible();
   await expect.poll(() => peeks(page)).toBeGreaterThan(0);
-  const hostFilter = page.locator(".host-workspace:not([hidden])").getByLabel("筛选运行主机", { exact: true });
-  await hostFilter.selectOption({ label: "Host a" });
-  await expect(hostFilter).toHaveValue(`hub_${"a".repeat(64)}`);
+  const workspace = page.locator(".host-workspace:not([hidden])");
+  const hostFilter = workspace.getByLabel("筛选运行主机", { exact: true });
+  const active = workspace.getByTestId("active-notification-host");
+  if (layout === "classic") {
+    await workspace.getByRole("button", { name: "使用经典布局", exact: true }).click();
+    await hostFilter.selectOption({ label: "Host a" });
+    await expect(hostFilter).toHaveValue(`hub_${"a".repeat(64)}`);
+  } else {
+    await expect(hostFilter).toHaveCount(0);
+    await workspace.getByRole("button", { name: "切换到 Host b", exact: true }).click();
+    await expect(active).toHaveText("Host b");
+  }
   for (const host of ["a", "b"]) {
     await page.evaluate((host) => window.desktopNotificationFixture.activate(host), host);
     await expect.poll(async () => (await snapshot(page)).commands.at(-1)?.hostId).toBe(`hub_${host.repeat(64)}`);
     await expect.poll(async () => (await snapshot(page)).pending).toBeNull();
-    await expect.soft(hostFilter).toHaveValue(host === "a" ? `hub_${host.repeat(64)}` : "");
+    await expect(active).toHaveText(`Host ${host}`);
+    if (layout === "classic") await expect(hostFilter).toHaveValue(host === "a" ? `hub_${host.repeat(64)}` : "");
   }
-  expect((await snapshot(page)).commands.map((c) => c.messageId)).toEqual(["message", "message"]);
+  expect((await snapshot(page)).commands).toMatchObject(["a", "b"].map(host => ({
+    hostId: `hub_${host.repeat(64)}`, conversationId: "chat", messageId: "message",
+  })));
 });
 test("real HostApp defers a temporarily unavailable host and consumes after it becomes ready", async ({ page }) => {
   await page.evaluate(() => { const f = window.desktopNotificationFixture; f.activate(); return f.mountHost(false); });

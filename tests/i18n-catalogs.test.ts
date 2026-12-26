@@ -99,9 +99,9 @@ describe("English fallback for missing keys or unsupported non-Chinese locales",
   });
 
   it("normalizes BCP-47 tags in gateway help and native command guidance", () => {
-    expect(renderGatewayHelp("codex", "ja-JP")).toContain("**TaroBird App ヘルプ**");
-    expect(renderGatewayHelp("codex", "zh-CN")).toContain("**TaroBird App 使用帮助**");
-    expect(renderGatewayHelp("codex", "fr-FR")).toContain("**TaroBird App help**");
+    expect(renderGatewayHelp("codex", "ja-JP")).toContain("**Polaris App ヘルプ**");
+    expect(renderGatewayHelp("codex", "zh-CN")).toContain("**Polaris App 使用帮助**");
+    expect(renderGatewayHelp("codex", "fr-FR")).toContain("**Polaris App help**");
     expect(gatewayNativeCommandHelp("group", "ja-JP")).toContain("会話一覧からグループ");
     expect(gatewayNativeCommandHelp("group", "zh-CN")).toContain("在会话列表创建群组和话题");
   });
@@ -123,6 +123,20 @@ describe("App UI translation catalogs", () => {
 });
 
 describe("Host message catalogs and core Japanese support", () => {
+  it("identifies Polaris in help and group notices without renaming user content", () => {
+    for (const locale of ["zh", "en", "ja"] as const) {
+      const help = renderGatewayHelp("antigravity", locale);
+      expect(help).toContain("Polaris");
+      expect(help).toContain("/cron");
+      expect(help).not.toMatch(/TaroBird|TaroCub/);
+      const joined = hostT(locale, "**{0}** 这个群已经接入 Polaris。\n\n{1}\n{2}", "TaroBird", "TaroCub.txt", "Alpha");
+      expect(joined).toContain("**TaroBird**");
+      expect(joined).toContain("Polaris");
+      expect(joined).toContain("TaroCub.txt\nAlpha");
+      if (locale !== "zh") expect(joined).not.toContain("这个群已经接入");
+    }
+  });
+
   it("keeps HOST_EN and HOST_JA 100% aligned with matching placeholders", () => {
     const enKeys = Object.keys(HOST_EN);
     const jaKeys = Object.keys(HOST_JA);

@@ -99,7 +99,7 @@ export class DesktopNotifications {
         if (args.documentId !== this.#linuxDocumentId) return null;
         const notice = args.notice;
         const instance = new this.Notification({
-          title: 'TaroBird',
+          title: 'Polaris',
           body: notice.body,
           ...(this.icon ? { icon: this.icon } : {}),
         });

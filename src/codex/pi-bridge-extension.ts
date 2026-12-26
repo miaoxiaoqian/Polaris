@@ -427,10 +427,10 @@ export default async function tarobirdPiBridge(pi: PiApi): Promise<void> {
     if (reply.ok && isRecord(reply.result) && reply.result.allow === true) return undefined;
     if (!reply.ok && reply.reason === "aborted") return { block: true, reason: "Cancelled before approval." };
     if (reply.ok && isRecord(reply.result) && reply.result.allow === false) {
-      return { block: true, reason: typeof reply.result.reason === "string" && reply.result.reason ? reply.result.reason : "Denied in TaroBird." };
+      return { block: true, reason: typeof reply.result.reason === "string" && reply.result.reason ? reply.result.reason : "Denied in Polaris." };
     }
     // Fail closed: no answer is never an approval.
-    return { block: true, reason: "TaroBird approval is unavailable, so the tool was not run." };
+    return { block: true, reason: "Polaris approval is unavailable, so the tool was not run." };
   });
 
   pi.on("session_start", (event: any, ctx: any) => {
@@ -450,7 +450,7 @@ export default async function tarobirdPiBridge(pi: PiApi): Promise<void> {
   // `/tarobird-bridge <one-time id>`; an id it did not issue claims nothing, so typing the
   // command or a model emitting it has no effect.
   pi.registerCommand(PI_BRIDGE_COMMAND, {
-    description: "TaroBird host control (internal)",
+    description: "Polaris host control (internal)",
     handler: async (args: string, ctx: any) => {
       const id = String(args ?? "").trim();
       if (!UUID.test(id)) return;

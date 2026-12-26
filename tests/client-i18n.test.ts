@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { formatList, hostRequestLocale, setLocale, t } from "../client/src/i18n.js";
+import { permissionOptions } from "../src/state/permission-options.js";
 import { CAPABILITIES, REQUEST_LOCALES_CAPABILITY, SERVER_CAPABILITIES } from "../src/client-protocol/index.js";
 
 afterEach(() => { setLocale("zh"); vi.unstubAllGlobals(); });
@@ -37,4 +38,22 @@ it.each([
   setLocale(locale);
   expect(t("请了 1 个帮手")).toBe(singular);
   expect(t("请了 {0} 个帮手", 2)).toBe(plural);
+});
+
+it.each(["zh", "en", "ja"] as const)("translates the shared approval and file inventory keys in %s", locale => {
+  vi.stubGlobal("document", { documentElement: { lang: "zh-CN" } });
+  setLocale(locale);
+  const descriptions = [
+    permissionOptions("pi").find(choice => choice.id === "normal")!.description,
+    permissionOptions("omp").find(choice => choice.id === "normal")!.description,
+    ...permissionOptions("custom-acp").map(choice => choice.description),
+    "TaroBird 或工具管理的临时目录",
+  ];
+  for (const key of descriptions) {
+    expect(t(key)).toContain("Polaris");
+    expect(t(key)).not.toMatch(/TaroBird|TaroCub/);
+    if (locale === "en") expect(t(key)).not.toMatch(/\p{Script=Han}/u);
+    if (locale === "ja") expect(t(key)).toMatch(/[ぁ-んァ-ン]/u);
+  }
+  expect(t("请了 {0} 个帮手", "TaroBird")).toContain("TaroBird");
 });

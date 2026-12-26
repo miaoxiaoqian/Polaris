@@ -67,7 +67,7 @@ it("enrolls one persistent host controller under concurrency and never adopts a 
   const root = await host();
   const [first, second] = await Promise.all([client(root), client(root)]);
   expect(first.deviceId).toBe(second.deviceId);
-  expect((await root.hub.store.devices("owner")).map(device => device.name)).toEqual(["TaroBird CLI"]);
+  expect((await root.hub.store.devices("owner")).map(device => device.name)).toEqual(["Polaris CLI"]);
   expect(await root.hub.store.db.serial(() => root.hub.auth.originalDeviceScopesInTransaction())).toEqual(new Map([[first.deviceId, "host"]]));
   const keyFile = path.join(root.directory, "cli/identity.json"), saved = await readFile(keyFile, "utf8");
   if (process.platform !== "win32") expect((await stat(keyFile)).mode & 0o777).toBe(0o600);

@@ -115,7 +115,7 @@ test('the registration confirmation activation is an accepted Windows launch arg
   assert.equal(validProductionLaunch(['C:\\TaroBird\\tarocub-client.exe', 'tarocub://notification/ready'], true, 'win32'), true);
 });
 
-test('Teamwork Linux notification click yields only the exact scoped workflow and run target', async () => {
+test('Linux notification clicks preserve the exact workflow or conversation target', async () => {
   const shown = [], emitted = [];
   class Notification {
     static isSupported() { return true; }
@@ -129,8 +129,9 @@ test('Teamwork Linux notification click yields only the exact scoped workflow an
     const documentId = await notifications.request('desktop_notification_context', {});
     const hostId = `hub_${'a'.repeat(64)}`;
     const teamwork = { ownerId: 'owner', workflowId: 'workflow', runId: 'run', nodeId: 'node' };
-    const notice = { id: 'notice', title: 'TaroCub', body: 'Team work needs your attention.', kind: 'action', at: 1, hostId, teamwork };
+    const notice = { id: 'notice', title: 'TaroCub', body: 'TaroBird.txt needs your attention.', kind: 'action', at: 1, hostId, teamwork };
     for (const bad of [
+      { ...notice, title: 'Polaris' },
       { ...notice, conversationId: 'chat', messageId: 'message' },
       { ...notice, teamwork: { ...teamwork, ownerId: '' } },
       { ...notice, teamwork: { ...teamwork, nodeId: '../other' } },
@@ -140,13 +141,20 @@ test('Teamwork Linux notification click yields only the exact scoped workflow an
     }
     await notifications.request('desktop_notification_show', { documentId, notice });
     assert.equal(shown.length, 1);
-    assert.deepEqual(shown[0].options, { title: 'TaroBird', body: notice.body });
+    assert.deepEqual(shown[0].options, { title: 'Polaris', body: notice.body });
     shown[0].listeners.click();
     assert.deepEqual(emitted, [['tarocub-notification-action', null]]);
     const action = await notifications.request('desktop_notification_peek', {});
     assert.deepEqual(action.target, { hostId, teamwork });
     await notifications.request('desktop_notification_clear', { documentId, hostId });
     assert.equal(await notifications.request('desktop_notification_peek', {}), null);
+
+    const target = { hostId, conversationId: 'chat', messageId: 'message' };
+    const reply = { id: 'reply', title: 'TaroCub', body: 'TaroCub.txt', kind: 'answer', at: 2, ...target };
+    await notifications.request('desktop_notification_show', { documentId, notice: reply });
+    assert.deepEqual(shown[1].options, { title: 'Polaris', body: reply.body });
+    shown[1].listeners.click();
+    assert.deepEqual((await notifications.request('desktop_notification_peek', {})).target, target);
   } finally { notifications.dispose(); }
 });
 

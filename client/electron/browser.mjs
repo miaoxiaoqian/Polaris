@@ -788,7 +788,7 @@ export class WorkbenchBrowser {
    * opened like a link from a live page there (never a new scope or an App page). */
   static async #openForExtension(session, url, active) {
     const target = classifyURL(url);
-    if (target.kind !== 'web') throw new Error('TaroBird can open only web pages for extensions');
+    if (target.kind !== 'web') throw new Error('Polaris can open only web pages for extensions');
     for (const owner of instances) {
       if (owner.#disposed || owner.#quitting) continue;
       const opener = [...owner.#tabs.values()].find(tab => owner.#live(tab) && tab.contents.session === session && !tab.revoked && !resetting.has(tab.scope.host));
@@ -898,7 +898,7 @@ export class WorkbenchBrowser {
       en: 'Their Tabs stay and each page reloads from its address. Cancel keeps compatibility mode off and these pages as they are.',
       ja: 'タブは保持され、各ページは元のアドレスから再読み込みされます。キャンセルすると互換モードはオフのまま、ページもそのまま維持されます。',
     }));
-    const { response } = await owner.electron.dialog.showMessageBox(target, { type: 'warning', title: 'TaroBird',
+    const { response } = await owner.electron.dialog.showMessageBox(target, { type: 'warning', title: 'Polaris',
       message: pickElectronCopy(loc, {
         zh: '重新加载这些网页以开启兼容模式吗？',
         en: 'Reload these web pages to turn on compatibility mode?',
@@ -1042,7 +1042,7 @@ export class WorkbenchBrowser {
   #confirmLeave(tab) {
     if (!this.window.isVisible()) this.window.show();
     const loc = this.locale;
-    const result = this.electron.dialog.showMessageBoxSync(this.window, { type: 'question', title: 'TaroBird',
+    const result = this.electron.dialog.showMessageBoxSync(this.window, { type: 'question', title: 'Polaris',
       message: pickElectronCopy(loc, { zh: '离开这个网页吗？', en: 'Leave this web page?', ja: 'この Web ページから移動しますか？' }),
       detail: `${tab.title || tab.url}\n${pickElectronCopy(loc, {
         zh: '你在这个网页中填写的内容可能不会保存。',
@@ -1222,16 +1222,16 @@ export class WorkbenchBrowser {
     const loc = this.locale, label = permissionLabel(permission, details, loc);
     const ask = this.#prompts.then(async () => {
       if (this.#disposed || this.#tabs.get(tab.id) !== tab) return false;
-      const { response } = await this.electron.dialog.showMessageBox(this.window, { type: 'question', title: 'TaroBird',
+      const { response } = await this.electron.dialog.showMessageBox(this.window, { type: 'question', title: 'Polaris',
         message: pickElectronCopy(loc, {
           zh: `${origin} 想使用你的${label}`,
           en: `${origin} wants to use your ${label}`,
           ja: `${origin} が${label}へのアクセスを求めています`,
         }),
         detail: `${tab.title || tab.url}\n${pickElectronCopy(loc, {
-          zh: '仅对这个工作台作用域中的该网站有效，退出 TaroBird 后失效。',
-          en: 'This applies to this site in this workbench scope until TaroBird quits.',
-          ja: 'この Workbench スコープ内のこのサイトにのみ適用され、TaroBird を終了すると失効します。',
+          zh: '仅对这个工作台作用域中的该网站有效，退出 Polaris 后失效。',
+          en: 'This applies to this site in this workbench scope until Polaris quits.',
+          ja: 'この Workbench スコープ内のこのサイトにのみ適用され、Polaris を終了すると失効します。',
         })}`,
         buttons: pickElectronCopy(loc, { zh: ['拒绝', '允许'], en: ['Block', 'Allow'], ja: ['拒否', '許可'] }), defaultId: 0, cancelId: 0, noLink: true });
       return response === 1;
@@ -1261,7 +1261,7 @@ export class WorkbenchBrowser {
     if (this.now() - (tab.externalAt ?? 0) < 3000) { this.blocked(tab, 'external', 'rate_limited', raw); return false; }
     tab.externalAt = this.now();
     const loc = this.locale, scheme = new URL(target.url).protocol.slice(0, -1);
-    const ask = this.#prompts.then(async () => (await this.electron.dialog.showMessageBox(this.window, { type: 'question', title: 'TaroBird',
+    const ask = this.#prompts.then(async () => (await this.electron.dialog.showMessageBox(this.window, { type: 'question', title: 'Polaris',
       message: pickElectronCopy(loc, {
         zh: `用其他应用打开这个 ${scheme} 链接吗？`,
         en: `Open this ${scheme} link with another app?`,
@@ -1308,7 +1308,7 @@ export class WorkbenchBrowser {
     if (args.action === 'download_reveal') { this.electron.shell.showItemInFolder(entry.path); return this.#receipt(args, undefined, 'ok'); }
     if (executableName(entry.path)) {
       const loc = resolveElectronLocale({ locale: args.locale, english: args.english, app: this.electron.app });
-      const { response } = await this.electron.dialog.showMessageBox(this.window, { type: 'warning', title: 'TaroBird',
+      const { response } = await this.electron.dialog.showMessageBox(this.window, { type: 'warning', title: 'Polaris',
         message: pickElectronCopy(loc, {
           zh: '这个文件可能运行程序或修改系统。请仅在确认来源可信时打开。',
           en: 'This file can run programs or change your system. Open only if you trust its source.',
@@ -1678,12 +1678,12 @@ export class WorkbenchBrowser {
       ja: `• 進行中のダウンロード ${downloads} 件がキャンセルされます`,
     }));
     const quit = purpose === 'quit';
-    const { response } = await this.electron.dialog.showMessageBox(this.window, { type: 'warning', title: 'TaroBird',
+    const { response } = await this.electron.dialog.showMessageBox(this.window, { type: 'warning', title: 'Polaris',
       message: quit
         ? pickElectronCopy(loc, {
-            zh: '退出 TaroBird 吗？有网页可能还有未保存的内容。',
-            en: 'Quit TaroBird? Some web pages may have unsaved changes.',
-            ja: 'TaroBird を終了しますか？未保存の変更がある Web ページがあります。',
+            zh: '退出 Polaris 吗？有网页可能还有未保存的内容。',
+            en: 'Quit Polaris? Some web pages may have unsaved changes.',
+            ja: 'Polaris を終了しますか？未保存の変更がある Web ページがあります。',
           })
         : pickElectronCopy(loc, {
             zh: '关闭这些网页吗？有网页可能还有未保存的内容。',

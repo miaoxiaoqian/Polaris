@@ -2,6 +2,8 @@ import type { PluginManifest } from "../../src/client-protocol/plugins.js";
 import type { InstalledPluginRecord, PluginCatalogEntry } from "./plugin-registry.js";
 import { t } from "./i18n.js";
 
+const OFFICIAL_PUBLISHER = "Polaris";
+
 export type MarketplaceTab = "discover" | "installed" | "developer";
 export type MarketplaceCategory = "all" | "workbench" | "productivity" | "community";
 
@@ -16,7 +18,7 @@ export function pluginPublisherLabel(
   sourceKind?: InstalledPluginRecord["sourceKind"],
 ): string {
   if (sourceKind === "local-dev") return t("本地开发");
-  if (manifest.official) return "TaroBird";
+  if (manifest.official) return OFFICIAL_PUBLISHER;
   return manifest.source.repository.split("/")[0] || manifest.source.repository;
 }
 
@@ -34,7 +36,7 @@ export function matchesPluginMarketplaceQuery(
     manifest.description,
     manifest.descriptionZh ?? "",
     manifest.source.repository,
-    manifest.official ? "tarobird official 官方 官方插件 official plugins" : "community third-party 第三方 第三方插件 third-party plugins",
+    manifest.official ? `${OFFICIAL_PUBLISHER} official tarobird official 官方 官方插件 official plugins` : "community third-party 第三方 第三方插件 third-party plugins",
     ...manifest.capabilities,
     ...extraTerms,
   ].some((value) => value.toLowerCase().includes(needle));

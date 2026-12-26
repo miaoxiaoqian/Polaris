@@ -74,7 +74,7 @@ export const QUOTA_CLAUDE_UNVERIFIABLE_TEXT: Text = ["Claude Code 的凭据来�
 export const QUOTA_KIMI_API_KEY_TEXT: Text = ["当前仅配置了 API Key，未登录 Kimi For Coding 套餐账号，无套餐额度可读取。", "Only an API key is configured without a Kimi For Coding subscription login, so no plan quota is available."];
 export const QUOTA_KIMI_NOT_CODING_PLAN_TEXT: Text = ["当前账号不是 Kimi For Coding 套餐账号（服务端返回 404），不提供编程套餐额度。", "This account is not a Kimi For Coding subscription account (404), so coding plan quotas are not available."];
 export const QUOTA_PI_UNSUPPORTED_TEXT: Text = ["当前供应商不提供可读取的账号额度（Pi 仅统计本会话 token 与费用）。", "This provider does not provide account quotas (Pi only tracks local session tokens and cost)."];
-export const QUOTA_OPENCODE_UNSUPPORTED_TEXT: Text = ["OpenCode 不提供统一的账号额度接口（TaroBird 会记录每次对话实际返回的 token 与费用）。", "OpenCode does not expose a unified account quota endpoint (TaroBird records actual per-turn tokens and reported cost)."];
+export const QUOTA_OPENCODE_UNSUPPORTED_TEXT: Text = ["OpenCode 不提供统一的账号额度接口（Polaris 会记录每次对话实际返回的 token 与费用）。", "OpenCode does not expose a unified account quota endpoint (Polaris records actual per-turn tokens and reported cost)."];
 export const QUOTA_EXPIRED_TEXT: Text = ["已过期，需重新读取", "Expired; refresh required"];
 const ENGINE_NAMES: Record<QuotaEngine, string> = { codex: "Codex", claude: "Claude Code", antigravity: "Antigravity", kimi: "Kimi", deepseek: "DeepSeek", pi: "Pi", omp: "oh-my-pi (omp)", opencode: "OpenCode" };
 

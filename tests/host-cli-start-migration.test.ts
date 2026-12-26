@@ -59,7 +59,7 @@ it("explains a database from a newer version and exits non-zero without enrollin
   vi.spyOn(desktop, "desktopHost").mockImplementation(async action => (action === "status" ? { available: true, running: false }
     : { available: true, running: false, hostEnabled: false, startIssue: { code: "schema_incompatible", schema: 27, minHubSchema: 1, maxHubSchema: 26 } }) as never);
   const failure = runHostCli(["start", "--state-dir", f.directory]);
-  await expect(failure).rejects.toThrow("来自更新版本的 TaroBird");
+  await expect(failure).rejects.toThrow("来自更新版本的 Polaris");
   await expect(failure).rejects.toThrow("数据库未修改");
   expect(LocalHostClient.connect).not.toHaveBeenCalled();
   expect(f.output).not.toHaveBeenCalled();

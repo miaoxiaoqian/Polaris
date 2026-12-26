@@ -108,7 +108,7 @@ export class DesktopFiles {
       if (command === 'reveal_saved_file') { this.shell.showItemInFolder(args.path); return null; }
       if (executable.test(args.path.trim())) {
         const loc = resolveElectronLocale({ locale: args.locale, english: args.english });
-        const result = await this.dialog.showMessageBox(this.window, { type: 'warning', title: 'TaroBird',
+        const result = await this.dialog.showMessageBox(this.window, { type: 'warning', title: 'Polaris',
           message: pickElectronCopy(loc, {
             zh: '这个附件可能运行程序或修改系统。请仅在确认来源可信时打开。',
             en: 'This file can run programs or change your system. Open only if you trust its source.',

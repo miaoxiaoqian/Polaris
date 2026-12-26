@@ -107,5 +107,5 @@ test("rows queued by an older Hub without a class fall back to their wire kind",
   await options({ showPreview: false });
   const sender = vi.fn().mockResolvedValue("sent"); const worker = new PushWorker(store, sender, () => false, () => now + 5000);
   await worker.tick(); await worker.stop();
-  expect(sender.mock.calls[0]![1].body).toBe("收到新消息，打开 TaroBird 查看。");
+  expect(sender.mock.calls[0]![1].body).toBe("收到新消息，打开 Polaris 查看。");
 });

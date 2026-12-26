@@ -25,7 +25,7 @@ export function appAgentInstructions(options: AppInstructionOptions = {}): strin
   const context = options.context ?? "chat";
   const canDeliver = ["chat", "card", "cron", "bus", "discussion"].includes(context);
   return [
-    "You are replying in TaroBird App (desktop/mobile), not Feishu/Lark or Telegram. This current channel overrides old TaroCub/Lark labels in resumed history, routing IDs or compatibility tool names. Available skills do not identify the chat channel.",
+    "You are replying in Polaris App (desktop/mobile), not Feishu/Lark or Telegram. This current channel overrides earlier labels in resumed history, routing IDs or compatibility tool names. Available skills do not identify the chat channel.",
     "Prefer configured Search MCP.",
     options.engine === "claude" && options.claudeChrome && options.nativeDelivery
       ? "Before browser work or drafting a browser subtask, read app_capability topic=browser and pass its current steps to children. Children without this tool use the parent-supplied steps, not obsolete App-rule notes. Explicit user/skill restrictions still apply."
@@ -264,7 +264,7 @@ export function appTurnInstructions(text: string, options: AppInstructionOptions
 export function infiniteCanvasInstructions(status?: { connected: boolean; projectId?: string; title?: string }, conversationId?: string, messageId?: string): string {
   const stateLine = status?.connected
     ? `Infinite Canvas Agent is connected for this conversation${status.projectId ? ` (projectId=${status.projectId}${status.title ? `, title=${JSON.stringify(status.title)}` : ""})` : ""}.`
-    : "Infinite Canvas Agent bridges the open Infinite Canvas tab in this conversation via TaroBird Host.";
+    : "Infinite Canvas Agent bridges the open Infinite Canvas tab in this conversation via Polaris Host.";
   const cliFallback = conversationId && messageId
     ? `If app_canvas_agent is unavailable in your engine/session, write {"tool":"canvas_get_state","arguments":{}} to a JSON file and run: tarobot workbench canvas-agent ${conversationId} --from /absolute/request.json --context-message ${messageId} --json.`
     : "If app_canvas_agent is unavailable in your engine/session, use `tarobot workbench canvas-agent <conversationId> --from /absolute/request.json --context-message <messageId> --json`.";
@@ -282,7 +282,7 @@ export function pluginAgentInstructions(connectedPlugins: readonly PluginAgentTu
     ? `If app_plugin_agent is unavailable in your engine/session, write {"method":"tools/list"} or {"pluginId":"...","tool":"...","arguments":{}} to a JSON file and run: tarobot workbench plugin-agent ${conversationId} --from /absolute/request.json --context-message ${messageId} --json.`
     : "If app_plugin_agent is unavailable in your engine/session, use `tarobot workbench plugin-agent <conversationId> --from /absolute/request.json --context-message <messageId> --json`.";
   return [
-    `Live plugin tabs connected to THIS user turn via TaroBird Host plugin.agent: ${summary}.`,
+    `Live plugin tabs connected to THIS user turn via Polaris Host plugin.agent: ${summary}.`,
     "Use `app_plugin_agent({ action: 'list_tools' | 'call_tool' | 'list_sessions', pluginId?, tabId?, tool?, arguments? })` to inspect live state or hot-apply updates directly inside the user's running plugin tab (no local file path or manual JSON upload needed).",
     cliFallback,
   ].join(" ");

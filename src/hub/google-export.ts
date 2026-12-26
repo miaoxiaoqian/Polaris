@@ -29,7 +29,7 @@ export async function exportGoogleDocument(store: HubStore, directory: string, u
     });
     if (receipt?.documentId) result = await docs.update(receipt.documentId, text);
     else {
-      result = await docs.create(`TaroBird · ${new Date(message.createdAt).toISOString().slice(0, 10)}`, text, async (documentId) => { await save({ status: "writing", documentId }); });
+      result = await docs.create(`Polaris · ${new Date(message.createdAt).toISOString().slice(0, 10)}`, text, async (documentId) => { await save({ status: "writing", documentId }); });
     }
     await save({ status: "complete", documentId: result.documentId });
     await store.audit("gdocs.exported", userId, { messageId: message.id, documentId: result.documentId }); return result;

@@ -61,7 +61,7 @@ async function controllerIdentity(directory: string, hubPublicKey: string, enrol
       await new JsonStore<Identity>(pendingFile).write(value); pending = true;
     }
     validateIdentity(value, hubPublicKey);
-    const controller = pairingSchema.parse({ deviceId: value.deviceId, publicKey: value.publicKey, name: "TaroBird CLI", platform: process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : "web" });
+    const controller = pairingSchema.parse({ deviceId: value.deviceId, publicKey: value.publicKey, name: "Polaris CLI", platform: process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : "web" });
     // Enrollment runs in the existing process, never through a second writable
     // database connection that could migrate an older live Hub underneath it.
     const result = await inspectHubService(directory, "enroll-controller", { controller, expectedPublicKey: hubPublicKey });

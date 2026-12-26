@@ -8,7 +8,7 @@ export const DEEPSEEK_DESKTOP_SOURCE_UNAVAILABLE = "deepseek_desktop_source_unav
 
 export class DeepSeekDesktopSourceError extends Error {
   constructor() {
-    super("DeepSeek Harness Desktop configuration is unavailable. Open DeepSeek Harness Desktop on this Host to initialize its profile. For a separate Desktop DSH_HOME, set TAROBOT_DSH_DESKTOP_HOME on the TaroBird Host.");
+    super("DeepSeek Harness Desktop configuration is unavailable. Open DeepSeek Harness Desktop on this Host to initialize its profile. For a separate Desktop DSH_HOME, set TAROBOT_DSH_DESKTOP_HOME on the Polaris Host.");
   }
 }
 

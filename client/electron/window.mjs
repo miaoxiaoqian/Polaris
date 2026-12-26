@@ -18,10 +18,10 @@ export async function createDesktopWindow({ assets, preload, nativeConfig, parti
   if (await desktopSession.protocol.isProtocolHandled('tarobot-widget')) desktopSession.protocol.unhandle('tarobot-widget');
   desktopSession.protocol.handle('tarobot', assetHandler(assets, url => net.fetch(url)));
   desktopSession.protocol.handle('tarobot-widget', assetHandler(assets, url => net.fetch(url), { widget: true }));
-  const title = 'TaroBird';
-  const window = new BrowserWindow(desktopWindowOptions({ title, preload, session: desktopSession, production, icon }));
+  const options = desktopWindowOptions({ preload, session: desktopSession, production, icon });
+  const window = new BrowserWindow(options);
   secureContents(window.webContents);
-  window.webContents.on('page-title-updated', event => { event.preventDefault(); window.setTitle(title); });
+  window.webContents.on('page-title-updated', event => { event.preventDefault(); window.setTitle(options.title); });
   const services = new DesktopServices(window, electron, { addon, screenService, launchLinks, badgeChanged, trayActivityChanged, migration, autostart, setGlobalShortcut, updater, restart, reveal, devTools: !production, cloudAccountOrigin, icon, quitHost });
   const owner = new NativeOwner(window.webContents, nativeConfig, { controller: true, services, beforeNativeStart: reason => {
     // Focus/online recovery sends Host commands automatically. Refuse those

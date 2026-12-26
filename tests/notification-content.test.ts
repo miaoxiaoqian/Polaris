@@ -7,6 +7,15 @@ import { getLocale, setLocale } from "../client/src/i18n.js";
 
 afterEach(() => { setLocale("zh"); vi.unstubAllGlobals(); });
 
+test("only the alert copy identifies Polaris, preserving chat names and message text", () => {
+  expect(genericNotificationBody("message")).toBe("收到新消息，打开 Polaris 查看。");
+  expect(genericNotificationBody("message", "en")).toBe("New message. Open Polaris to view.");
+  expect(genericNotificationBody("message", "ja")).toBe("新しいメッセージがあります。Polaris を開いて確認。");
+  const message: Message = { ...base, blocks: [{ type: "text", text: "TaroBird.txt" }] };
+  expect(notificationPreview(message, "TaroBird", "TaroCub", "answer", false))
+    .toBe("「TaroBird」 · TaroCub\n回复完成：TaroBird.txt");
+});
+
 const base: Message = { id: "reply", conversationId: "chat", authorId: "alpha", authorType: "bot", status: "complete", createdAt: 1, version: 1, blocks: [] };
 const file = { type: "file" as const, attachmentId: "att", name: "contract.pdf", mime: "application/pdf", size: 1 };
 const run = (phase: string) => ({ type: "card" as const, elements: [{ type: "markdown" as const, text: "Result text" }], extra: { nativeRun: { version: 1, id: "run", phase, revision: 1, startedAt: 1, updatedAt: 2, count: 0, completed: 0, failed: 0, truncated: false } } });

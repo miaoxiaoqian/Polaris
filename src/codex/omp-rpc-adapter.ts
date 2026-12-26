@@ -1058,7 +1058,7 @@ export class OmpRpcAdapter implements CodexAdapter {
     if (this.destroyed || worker.closed) throw destroyedError();
     if (gate && !worker.bridge?.isOpen) {
       throw new Error(
-        "omp tool approval is unavailable for this session (the TaroBird approval bridge did not connect), so the turn was not started. Start a new conversation or restart the Bot to connect it again. Native access (bypass) also starts the turn, but then omp runs tools without asking.",
+        "omp tool approval is unavailable for this session (the Polaris approval bridge did not connect), so the turn was not started. Start a new conversation or restart the Bot to connect it again. Native access (bypass) also starts the turn, but then omp runs tools without asking.",
       );
     }
     const hostKey = JSON.stringify(hostToolNames);

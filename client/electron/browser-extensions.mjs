@@ -209,7 +209,7 @@ export class BrowserExtensions {
   // Per App window, bumped when its browser is disposed: an options request
   // still waiting for it never opens a window afterwards.
   #windowGenerations = new Map();
-  constructor(root, electron, { changed = () => {}, warnings = process, limits = EXTENSION_LIMITS, openTab = async () => { throw new Error('No TaroBird window can open this page'); },
+  constructor(root, electron, { changed = () => {}, warnings = process, limits = EXTENSION_LIMITS, openTab = async () => { throw new Error('No Polaris window can open this page'); },
     drain = async () => ({ ok: false, reason: 'unavailable', release() {} }) } = {}) {
     this.#root = root; this.#electron = electron; this.#changed = changed; this.#warnings = warnings; this.#limits = limits; this.#drain = drain;
     this.#bridge = new ExtensionBridge(root, { extensionAllowed: (session, id) => this.#allowedIn(session, id), openTab });
@@ -465,7 +465,7 @@ chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: rules.map(rule 
     return { ...entry, report, loaded: sessions, optionsAvailable, ...(this.#errors.has(entry.id) ? { error: this.#errors.get(entry.id) } : {}) };
   }
   async #confirm(window, loc, message, detail, action) {
-    const { response } = await this.#electron.dialog.showMessageBox(window, { type: 'question', title: 'TaroBird', message, detail,
+    const { response } = await this.#electron.dialog.showMessageBox(window, { type: 'question', title: 'Polaris', message, detail,
       buttons: [pickElectronCopy(loc, { zh: '取消', en: 'Cancel', ja: 'キャンセル' }), action], defaultId: 0, cancelId: 0, noLink: true });
     return response === 1;
   }
@@ -547,9 +547,9 @@ chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: rules.map(rule 
             ja: '有効にすると、拡張機能の広告ブロックやリクエスト制御ルールが機能するようになります。',
           }),
           pickElectronCopy(loc, {
-            zh: '代价：你添加的扩展（其后台脚本和设置页）将能连接本机和局域网中的服务，包括 TaroBird 主机。网页本身访问本机服务仍会被 TaroBird 的策略规则拦截。',
-            en: 'Trade-off: extensions you added (their background scripts and settings pages) will be able to connect to services on this computer and your local network, including the TaroBird Host. Webpages themselves stay blocked from this computer’s local services by TaroBird’s policy rules.',
-            ja: '注意点：追加した拡張機能（バックグラウンドスクリプトおよび設定ページ）は、この端末やローカルネットワーク上のサービス（TaroBird Host を含む）に接続できるようになります。Web ページ自体は引き続き TaroBird のポリシールールによりローカルサービスへのアクセスが遮断されます。',
+            zh: '代价：你添加的扩展（其后台脚本和设置页）将能连接本机和局域网中的服务，包括 Polaris 主机。网页本身访问本机服务仍会被 Polaris 的策略规则拦截。',
+            en: 'Trade-off: extensions you added (their background scripts and settings pages) will be able to connect to services on this computer and your local network, including the Polaris Host. Webpages themselves stay blocked from this computer’s local services by Polaris’s policy rules.',
+            ja: '注意点：追加した拡張機能（バックグラウンドスクリプトおよび設定ページ）は、この端末やローカルネットワーク上のサービス（Polaris Host を含む）に接続できるようになります。Web ページ自体は引き続き Polaris のポリシールールによりローカルサービスへのアクセスが遮断されます。',
           }),
           pickElectronCopy(loc, {
             zh: `生效时，${where}中已打开的网页会重新加载；可能有未保存内容的网页会先列出。`,
@@ -756,16 +756,16 @@ chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: rules.map(rule 
             : '',
         report.features.some(item => item.status === 'not_enforced')
           ? pickElectronCopy(loc, {
-              zh: '此扩展的网络拦截功能在当前 TaroBird 中不生效（可为某个浏览器开启兼容模式）；部分扩展仍可隐藏页面元素。',
-              en: 'Its network blocking does not take effect in TaroBird unless you turn on compatibility mode for a browser; some extensions can still hide page elements.',
-              ja: 'ブラウザの互換モードを有効にしない限り、この拡張機能のネットワーク遮断は TaroBird では機能しません（一部の拡張機能はページ要素の非表示のみ動作する場合があります）。',
+              zh: '此扩展的网络拦截功能在当前 Polaris 中不生效（可为某个浏览器开启兼容模式）；部分扩展仍可隐藏页面元素。',
+              en: 'Its network blocking does not take effect in Polaris unless you turn on compatibility mode for a browser; some extensions can still hide page elements.',
+              ja: 'ブラウザの互換モードを有効にしない限り、この拡張機能のネットワーク遮断は Polaris では機能しません（一部の拡張機能はページ要素の非表示のみ動作する場合があります）。',
             })
           : '',
         unavailable
           ? pickElectronCopy(loc, {
-              zh: `${unavailable} 项声明的功能在 TaroBird 中不可用，详见扩展列表。`,
-              en: `${unavailable} declared feature(s) are not available in TaroBird. Details are listed in Extensions.`,
-              ja: `宣言された機能のうち ${unavailable} 件は TaroBird で利用できません。詳細は拡張機能一覧をご覧ください。`,
+              zh: `${unavailable} 项声明的功能在 Polaris 中不可用，详见扩展列表。`,
+              en: `${unavailable} declared feature(s) are not available in Polaris. Details are listed in Extensions.`,
+              ja: `宣言された機能のうち ${unavailable} 件は Polaris で利用できません。詳細は拡張機能一覧をご覧ください。`,
             })
           : '',
         downgraded
@@ -814,9 +814,9 @@ chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: rules.map(rule 
         }), [
           signature === 'none'
             ? pickElectronCopy(loc, {
-                zh: `它将不再有已验证的${sigName}签名：TaroBird 无法确认新文件的来源。`,
-                en: `Its ${sigName} signature will no longer be verified: TaroBird cannot confirm who made the new files.`,
-                ja: `検証済みの${sigName}署名は失われ、TaroBird は新しいファイルの作成元を確認できなくなります。`,
+                zh: `它将不再有已验证的${sigName}签名：Polaris 无法确认新文件的来源。`,
+                en: `Its ${sigName} signature will no longer be verified: Polaris cannot confirm who made the new files.`,
+                ja: `検証済みの${sigName}署名は失われ、Polaris は新しいファイルの作成元を確認できなくなります。`,
               })
             : pickElectronCopy(loc, {
                 zh: '它将不再有 Chrome 应用商店验证，只验证开发者签名。',
@@ -824,9 +824,9 @@ chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: rules.map(rule 
                 ja: 'Chrome ウェブストアによる検証は失われ、開発者署名のみが検証されます。',
               }),
           pickElectronCopy(loc, {
-            zh: '新安装包沿用此扩展的 ID 和已保存数据（它在 TaroBird 网页中的存储），并可读取和更改这些数据。',
-            en: 'The new package keeps this extension’s ID and saved data (its storage in TaroBird pages) and can read and change that data.',
-            ja: '新しいパッケージはこの拡張機能の ID と保存済みデータ（TaroBird ページ内のストレージ）を引き継ぎ、それらを読み取り・変更できます。',
+            zh: '新安装包沿用此扩展的 ID 和已保存数据（它在 Polaris 网页中的存储），并可读取和更改这些数据。',
+            en: 'The new package keeps this extension’s ID and saved data (its storage in Polaris pages) and can read and change that data.',
+            ja: '新しいパッケージはこの拡張機能の ID と保存済みデータ（Polaris ページ内のストレージ）を引き継ぎ、それらを読み取り・変更できます。',
           }),
           existing.scope === 'all'
             ? pickElectronCopy(loc, {

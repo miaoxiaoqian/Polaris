@@ -36,7 +36,14 @@ window.addEventListener = ((name: string, fn: EventListener, options?: any) => {
 window.removeEventListener = ((name: string, fn: EventListener, options?: any) => { observed.get(name)?.delete(fn); remove(name, fn, options); }) as typeof window.removeEventListener;
 function Probe({ shell }: WorkspaceProps) {
   useEffect(() => { if (shell?.command) { commands.push({ hostId: shell.host.id, ...shell.command }); shell.consumed(shell.command.serial); } }, [shell?.command]);
-  return <>{shell?.controls}<button onClick={shell?.addHost}>添加主机</button><p>{shell?.host.name}</p></>;
+  if (!shell) return null;
+  return <>
+    {shell.controls}
+    <button onClick={shell.addHost}>添加主机</button>
+    <button onClick={() => shell.updatePreferences({ ...shell.preferences, desktopLayout: "classic" })}>使用经典布局</button>
+    {shell.hostSwitch?.hosts.map(host => <button key={host.id} onClick={() => shell.hostSwitch?.select(host.id)}>切换到 {host.name}</button>)}
+    <p data-testid="active-notification-host">{shell.host.name}</p>
+  </>;
 }
 const fixture = {
   start() { stop = installPushActions(); },

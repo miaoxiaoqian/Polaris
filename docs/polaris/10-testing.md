@@ -257,6 +257,25 @@ npm --prefix client run test:e2e -- e2e/schedules.spec.ts --grep "quick schedule
 4. 分别检查现代界面工作区菜单和经典侧栏选择器。经典布局的列表模式、来源标记和分组测试要先通过设置切换布局。用模拟的 Android 横屏软键盘验证普通和大字号的长群名、工具栏两端可达性，以及断线后继续编辑、重连后只发一条的行为。真实设备、桌面原生菜单和输入法仍需单独实测。
 5. 两台主机使用相同的对话和消息 ID。第一台上传附件时切到第二台，检查两边的草稿和附件。明确移除第一台后，从设备和设置界面返回聊天，再从第二台发送原草稿。模拟 Windows 桌面时先检查搜索框旁的快捷键已更新，再触发按键。
 
+## 插件查找、工具来源和通知
+
+在装好根目录和客户端依赖的临时检出目录执行。官方目录测试会用到固定版本的画布包。准备包需要访问上游代码库与包源，构建脚本会校验版本、许可和校验和。先构建主机，再构建插件和客户端，确保开发服务器也能读到生成的致谢文件。
+
+```bash
+npm run build
+node scripts/build-infinite-canvas-plugin.mjs
+npm --prefix client run build
+npm --prefix client run test:e2e -- e2e/capability-groups.spec.ts e2e/capabilities.spec.ts e2e/capability-help.spec.ts e2e/capability-help-lifecycle.spec.ts e2e/capability-recovery.spec.ts
+npm --prefix client run test:e2e -- e2e/official-plugin-catalog.spec.ts e2e/plugins.spec.ts e2e/plugins-follow-device.spec.ts e2e/plugin-side-panel-session.spec.ts e2e/local-plugin-file.spec.ts
+npm --prefix client run test:e2e -- e2e/notification-readiness.spec.ts e2e/notification-design.spec.ts e2e/unifiedpush-native.spec.ts e2e/system-push-native.spec.ts
+npm --prefix client run test:e2e -- e2e/desktop-notifications.spec.ts e2e/host-push.spec.ts e2e/settings-notifications.spec.ts
+```
+
+1. 搜索 `Polaris` 和带空格、大小写混合的写法，核对官方目录结果和原有安装状态。用第三方和本地插件作对照，确认发布者没有被改写。检查离线缓存、手动更新、回退及无效包被拒绝。
+2. 为同一 Bot 准备两个来源的同名工具。用 `Polaris / Pi` 搜索，展开并预览检查请求，核对原始配置来源。关闭预览后不应新增聊天消息。再检查另一来源的同名工具仍能单独找到。
+3. 用两台临时主机发出对话 ID、消息 ID 都相同的模拟通知。检查点击目标、确认回执、删除、断线和免打扰。关闭预览后，核对默认标题及锁屏摘要，正文不能泄露。检查经典侧栏与现代工作区两种布局。
+4. 在隔离配置下登记 CLI 设备，修改设备名后重新连接。核对设备 ID、配对记录和自定义名称。分别查看新旧 CLI 启动入口的帮助。桌面回调、推送提供方和手机系统在这些用例中由本地测试替身提供，真实投递需要单独确认。
+
 ## 配色和侧栏
 
 ```bash

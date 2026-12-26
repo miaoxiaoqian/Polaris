@@ -892,7 +892,7 @@ async function applySchema(database: sqlite3.Database): Promise<void> {
   const versionRow = await get<UserVersionRow>(database, "PRAGMA user_version");
   const currentVersion = versionRow?.user_version ?? 0;
   if (currentVersion > KANBAN_SCHEMA_VERSION) {
-    throw new Error(`Kanban database schema ${currentVersion} is newer than supported ${KANBAN_SCHEMA_VERSION}; upgrade TaroCub`);
+    throw new Error(`Kanban database schema ${currentVersion} is newer than supported ${KANBAN_SCHEMA_VERSION}; upgrade Polaris`);
   }
   if (currentVersion < 1) {
     await exec(database, SCHEMA_SQL);
@@ -1442,7 +1442,7 @@ export class SqliteKanbanRepository {
       }
       if ((existingVersion?.user_version ?? 0) > KANBAN_SCHEMA_VERSION) {
         throw new Error(
-          `Kanban database schema ${existingVersion!.user_version} is newer than supported ${KANBAN_SCHEMA_VERSION}; upgrade TaroCub`,
+          `Kanban database schema ${existingVersion!.user_version} is newer than supported ${KANBAN_SCHEMA_VERSION}; upgrade Polaris`,
         );
       }
       await configureDatabase(database, true);

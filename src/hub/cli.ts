@@ -107,7 +107,7 @@ export async function runHubCli(argv: string[]): Promise<void> {
   if (command && !args.values.help) await guardHostDirectory(directory, command === "service" && ["stop", "installer-stop", "status", "logs"].includes(subcommand ?? "") || command === "relay" && subcommand === "status");
   if (command === "relay" && subcommand === "status") { const { inspectHubService } = await import("./service.js"); const status = await inspectHubService(directory); console.log(JSON.stringify(status.running ? status.relay ?? { configured: false, online: false } : { running: false }, null, 2)); return; }
   if (command === "service" && subcommand) { const result = await hubServiceCommand(subcommand, directory, fileURLToPath(new URL("../index.js", import.meta.url))); console.log(typeof result === "string" ? result : JSON.stringify(result, null, 2)); return; }
-  if (args.values.help || !command) { console.log("TaroBird Hub\n  hub run [--state-dir <dir>] [--port <port>]\n  hub service start | stop | restart | status | logs\n  hub devices list | approve <code> | revoke <deviceId>\n  hub bots register <id> --key-file <path> [--name <displayName>]\n  hub export <directory>\n  hub backup <database-path>\n  hub backup <new-directory> --full (Hub and managed Bots must be stopped)\n  hub restore <backup-directory> --state-dir <original-directory> (must not exist)\n  hub gc\n  hub storage (read-only space diagnostics)\n  hub compact (explicit offline conversion to incremental reclamation)\n\nOffline maintenance requires --state-dir <existing-host-directory>; it never initializes a host.\nDefault bind: 127.0.0.1:8788. Remote listeners require TLS. Public HTTPS requires exposure: public in config.json."); return; }
+  if (args.values.help || !command) { console.log("Polaris Hub\n  hub run [--state-dir <dir>] [--port <port>]\n  hub service start | stop | restart | status | logs\n  hub devices list | approve <code> | revoke <deviceId>\n  hub bots register <id> --key-file <path> [--name <displayName>]\n  hub export <directory>\n  hub backup <database-path>\n  hub backup <new-directory> --full (Hub and managed Bots must be stopped)\n  hub restore <backup-directory> --state-dir <original-directory> (must not exist)\n  hub gc\n  hub storage (read-only space diagnostics)\n  hub compact (explicit offline conversion to incremental reclamation)\n\nOffline maintenance requires --state-dir <existing-host-directory>; it never initializes a host.\nDefault bind: 127.0.0.1:8788. Remote listeners require TLS. Public HTTPS requires exposure: public in config.json."); return; }
   if (args.values.full && command !== "backup") throw new Error("--full is only supported with hub backup");
   if (!["run", "service", "relay"].includes(command) && !args.values["state-dir"]?.trim()) throw new Error("Offline hub maintenance requires explicit --state-dir; use tarobot init to create a host.");
   if (command === "restore") {
@@ -144,7 +144,7 @@ export async function runHubCli(argv: string[]): Promise<void> {
     const relay = await RelayTunnels.load({ ...runtimeConfig, relays: custom }, (code) => console.error(`[${new Date().toISOString()}] Hub relay: ${code}`), relaySources);
     const lock = await acquireInstanceLock(directory).catch(error => { if (error instanceof Error && error.message.startsWith("Instance lock already held")) Object.assign(error, { exitCode: 78 }); throw error; });
     let packageRoot = path.dirname(fileURLToPath(import.meta.url));
-    while (!await stat(path.join(packageRoot, "package.json")).then(() => true, () => false)) { const parent = path.dirname(packageRoot); if (parent === packageRoot) throw new Error("TaroBird package root not found"); packageRoot = parent; }
+    while (!await stat(path.join(packageRoot, "package.json")).then(() => true, () => false)) { const parent = path.dirname(packageRoot); if (parent === packageRoot) throw new Error("Polaris package root not found"); packageRoot = parent; }
     const hub = await HubServer.start({ relaySources, screenUdpRelay: {
       endpoint: routeId => relay.screenUdpTunnel(routeId)?.screenUdpEndpoint,
       lease: routeId => relay.screenUdpLease(routeId),
@@ -199,7 +199,7 @@ export async function runHubCli(argv: string[]): Promise<void> {
     refreshManaged();
     const routeMonitor = config.routeMonitor ? new RouteMonitor(hub.store, config.routeMonitor, hub.auth.publicKey, (botId, alert) => hub.notifyRouteAlert(botId, alert), undefined, undefined, (code) => console.error(`[${new Date().toISOString()}] Hub: ${code}`)) : undefined;
     routeMonitor?.start();
-    console.log(`[${new Date().toISOString()}] TaroBird Hub listening at ${hub.urls.join(", ")}; instances: ${hub.instanceUrl}; edge-proxy: ${hub.edgeListenerError ? "unavailable" : hub.edgeUrl}`);
+    console.log(`[${new Date().toISOString()}] Polaris Hub listening at ${hub.urls.join(", ")}; instances: ${hub.instanceUrl}; edge-proxy: ${hub.edgeListenerError ? "unavailable" : hub.edgeUrl}`);
     const maintenance = new HubMaintenance(hub.store, directory, config.eventHistory), maintenanceSchedule: HubMaintenanceSchedule = {}; let maintenanceTask: Promise<void> | undefined;
     const tick = setInterval(() => {
       const now = Date.now();

@@ -7,7 +7,7 @@ import { localDesktopControllersInTransaction } from "./local-controller.js";
 export const HOST_PROFILE_KEY = "host-profile:v1";
 export function defaultHostName(): string {
   const name = hostNameSchema.safeParse(hostname());
-  return name.success ? name.data : "TaroBird host";
+  return name.success ? name.data : "Polaris host";
 }
 
 /** The host owns this name. Client aliases and later OS hostname changes cannot

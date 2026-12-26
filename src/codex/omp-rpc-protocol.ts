@@ -428,7 +428,7 @@ export function selectOmpProtocolVersion(ready: OmpReadyFrame): {
   const supported = advertised.filter((v): v is 1 | 2 => v === 1 || v === 2);
   if (supported.length === 0) {
     throw new OmpProtocolVersionError(
-      `Unsupported omp RPC protocol version (advertised: ${JSON.stringify(advertised.length ? advertised : ready.protocolVersion)}; TaroBird supports v1 and v2). Update TaroBird or omp.`,
+      `Unsupported omp RPC protocol version (advertised: ${JSON.stringify(advertised.length ? advertised : ready.protocolVersion)}; Polaris supports v1 and v2). Update Polaris or omp.`,
       ready.protocolVersion,
       OMP_SUPPORTED_PROTOCOL_VERSIONS,
     );

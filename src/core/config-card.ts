@@ -79,7 +79,7 @@ export async function renderCoreConfigCard(input: CoreConfigCardContext): Promis
   const codexDefaults = cfg.engine === "codex" ? await loadCodexUserDefaults() : undefined;
   const labels = {
     ...coreConfigLabels(input.locale),
-    ...(channelProfile() === "gateway" ? { title: hostT(input.locale, "TaroBird 配置面板") } : {}),
+    ...(channelProfile() === "gateway" ? { title: hostT(input.locale, "Polaris 配置面板") } : {}),
   };
   const approvalMode = cfg.engine === "kimi"
     ? renderApprovalModeStatus(

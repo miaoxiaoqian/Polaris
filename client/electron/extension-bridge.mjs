@@ -286,7 +286,7 @@ export class ExtensionBridge {
   }
 
   async #call(session, id, method, args) {
-    if (!CALLS.has(method) || !this.#allowed(session, id)) throw new Error('Not available in TaroBird');
+    if (!CALLS.has(method) || !this.#allowed(session, id)) throw new Error('Not available in Polaris');
     const permissions = new Set(this.#manifest(session, id).permissions ?? []);
     const [first, second] = args;
     switch (method) {
@@ -364,9 +364,9 @@ export class ExtensionBridge {
       case 'disable': scoped(first).enabled = false; return;
       case 'isEnabled': return (typeof first === 'number' ? state.tabs.get(first)?.enabled : undefined) ?? state.global.enabled;
       case 'getUserSettings': return { isOnToolbar: false };
-      case 'openPopup': throw new Error('TaroBird does not show extension popups');
+      case 'openPopup': throw new Error('Polaris does not show extension popups');
     }
-    throw new Error('Not available in TaroBird');
+    throw new Error('Not available in Polaris');
   }
 
   /** Items for the page context menu; `click` reports contextMenus.onClicked. */

@@ -42,7 +42,7 @@ final class TaroCubNotifications {
         // Preview text remains plain and bounded; navigation uses only the
         // validated host/conversation/message IDs, never text or remote URLs.
         String body = NotificationMessage.body(data);
-        String appName = context.getString(R.string.app_name);
+        String appName = NotificationMessage.APP_TITLE;
         android.app.Notification redacted = new NotificationCompat.Builder(context, MessageNotificationChannel.ID)
             .setSmallIcon(R.drawable.ic_notification).setContentTitle(appName).setContentText(NotificationMessage.genericBody(data)).build();
         NotificationCompat.Builder notification = new NotificationCompat.Builder(context, MessageNotificationChannel.ID).setSmallIcon(R.drawable.ic_notification).setContentTitle(NotificationMessage.title(data, appName)).setContentText(body).setStyle(new NotificationCompat.BigTextStyle().bigText(body)).setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(redacted).setContentIntent(tap).setAutoCancel(true).setOnlyAlertOnce(true).setPriority(NotificationCompat.PRIORITY_HIGH);

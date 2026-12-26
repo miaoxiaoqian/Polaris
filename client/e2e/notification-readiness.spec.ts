@@ -31,7 +31,7 @@ test("Android silent notifications show channel alerts and open settings without
  await expect(page.getByLabel("勿扰开始", { exact: true })).toHaveValue("21:30");
  await page.evaluate(() => { window.readinessFixture.nativeState.settingsFail = true; });
  await page.getByRole("button", { name: "声音与振动设置", exact: true }).click();
- await expect(page.getByText("无法打开系统设置，请在手机设置中进入 TaroBird 的通知设置。", { exact: true })).toBeVisible();
+ await expect(page.getByText("无法打开系统设置，请在手机设置中进入 Polaris 的通知设置。", { exact: true })).toBeVisible();
 });
 for (const setting of ["sound", "vibration", "legacy", "missing"]) test(`Android channel alert status stays precise: ${setting}`, async ({ page }) => {
  await open(page, "?platform=android&permission=granted");
@@ -222,7 +222,7 @@ test("Android enable rejects when OS app notifications are disabled and shows sy
  await open(page, "?platform=android&permission=granted&enabled=false");
  await page.evaluate(() => { window.readinessFixture.nativeState.appEnabled = false; });
  await page.getByRole("switch", { name: "消息提醒", exact: true }).click();
- await expect(page.getByText("系统通知已关闭。请在系统设置中允许 TaroBird 通知。", { exact: true })).toBeVisible();
+ await expect(page.getByText("系统通知已关闭。请在系统设置中允许 Polaris 通知。", { exact: true })).toBeVisible();
  const recovery = page.locator(".notification-permission-help").getByRole("button", { name: "前往系统设置", exact: true });
  await expect(recovery).toBeVisible();
  await recovery.click();

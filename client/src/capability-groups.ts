@@ -19,6 +19,14 @@ export function groupCapabilities(entries: readonly BotCapability[]): Capability
   return [...groups.values()];
 }
 
+/** Bridge source names contribute to stable Host IDs. Keep the original value
+ * for inspection requests and only translate the built-in display prefix. */
+export function capabilitySourceLabel(entry: BotCapability): string {
+  return entry.kind === "mcp" && entry.scope === "bridge"
+    ? entry.source.replace(/^TaroBird \/ /, "Polaris / ")
+    : entry.source;
+}
+
 /** Match each source before grouping: a matching name on one source must not
  * combine with a matching state/scope on another to invent a result. The full
  * sources remain attached so filtering cannot relabel the whole Skill. */
@@ -26,7 +34,8 @@ export function filterCapabilityGroups(groups: readonly CapabilityGroup[], query
   const needle = query.trim().toLocaleLowerCase();
   return groups.flatMap(group => {
     const entries = group.entries.filter(entry => (!scope || entry.scope === scope)
-      && (!needle || `${entry.name} ${entry.description} ${entry.source}`.toLocaleLowerCase().includes(needle))
+      && (!needle || `${entry.name} ${entry.description} ${entry.source}`.toLocaleLowerCase().includes(needle)
+        || (entry.scope === "bridge" && capabilitySourceLabel(entry).toLocaleLowerCase().includes(needle)))
       && (state === "all" || (entry.status === "disabled") === (state === "disabled")));
     return entries.length ? [{ ...group, entries }] : [];
   });

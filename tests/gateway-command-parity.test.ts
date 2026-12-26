@@ -56,9 +56,9 @@ it("gives native help and engine restart guidance without changing Feishu access
       return replies.map((m) => blocksText(m.blocks)).join("\n");
     };
     for (const alias of ["/help", "/start"]) {
-      const text = await send(alias); expect(text).toContain("TaroBird App"); expect(text).toContain("/cron"); expect(text).toContain("/fast"); expect(text).not.toContain("im:message"); expect(text).not.toContain("lark doctor");
+      const text = await send(alias); expect(text).toContain("Polaris App"); expect(text).toContain("/cron"); expect(text).toContain("/fast"); expect(text).not.toContain("im:message"); expect(text).not.toContain("lark doctor");
     }
-    const status = await send("/status"); expect(status).toContain("TaroBird App"); expect(status).not.toContain("Lark CLI");
+    const status = await send("/status"); expect(status).toContain("Polaris App"); expect(status).not.toContain("Lark CLI");
     expect(await send("/usage")).toContain("暂无用量数据");
     const usage = new UsageStore(stateDir);
     for (let i = 0; i < 5; i++) await usage.recordUnmetered();

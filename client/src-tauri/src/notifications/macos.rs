@@ -194,7 +194,7 @@ mod tests {
         let notice: Notice = serde_json::from_value(serde_json::json!({"id":"one","hostId":format!("hub_{}", "a".repeat(64)),"conversationId":"chat","messageId":"message","title":"TaroCub","body":"收到新回复","kind":"answer","at":1})).unwrap();
         let plain = content(&notice).unwrap();
         assert_eq!(target_from_content(&plain), Some(notice.target()));
-        assert_eq!(plain.title().to_string(), "TaroBird");
+        assert_eq!(plain.title().to_string(), "Polaris");
         assert_eq!(plain.body().to_string(), "收到新回复");
         assert!(plain.sound().is_some());
         let copy = plain.copy(); assert_eq!(target_from_content(&copy), Some(notice.target()));
@@ -214,7 +214,7 @@ mod tests {
             notice.validate().unwrap();
             let copy = content(&notice).unwrap().copy();
             assert_eq!(target_from_content(&copy), Some(notice.target()));
-            assert_eq!(copy.title().to_string(), "TaroBird");
+            assert_eq!(copy.title().to_string(), "Polaris");
         }
     }
     #[test]

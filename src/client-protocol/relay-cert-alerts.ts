@@ -67,7 +67,7 @@ function sanitizeHeaderSegment(value: string, maxLength: number): string {
     .replace(/[「」]/g, "")
     .replace(/\s+/g, " ")
     .trim();
-  return clipUtf16(cleaned || "TaroBird", maxLength);
+  return clipUtf16(cleaned || "Polaris", maxLength);
 }
 
 /** Format an ISO-8601 expiry timestamp into a readable local date/time string.

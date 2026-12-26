@@ -34,7 +34,7 @@ afterEach(async () => { vi.restoreAllMocks(); for (const directory of roots.spli
 it("start explains a database from a newer version before starting anything", async () => {
   const f = await hostAtSchema(30);
   const failure = runHostCli(["start", "--state-dir", f.directory]);
-  await expect(failure).rejects.toThrow("来自更新版本的 TaroBird");
+  await expect(failure).rejects.toThrow("来自更新版本的 Polaris");
   await expect(failure).rejects.toThrow("数据库未修改");
   expect(f.host.mock.calls.map(call => call[0])).toEqual(["status"]);
   expect(LocalHostClient.connect).not.toHaveBeenCalled();
@@ -43,7 +43,7 @@ it("start explains a database from a newer version before starting anything", as
 
 it("restart explains a database from a newer version and does not stop the host", async () => {
   const f = await hostAtSchema(30);
-  await expect(runHostCli(["restart", "--force", "--state-dir", f.directory])).rejects.toThrow("来自更新版本的 TaroBird");
+  await expect(runHostCli(["restart", "--force", "--state-dir", f.directory])).rejects.toThrow("来自更新版本的 Polaris");
   expect(f.host).not.toHaveBeenCalled();
 });
 

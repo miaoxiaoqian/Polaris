@@ -115,7 +115,7 @@ function createConnection(socket: Socket, handler: OmpBridgeHandler): OmpBridgeC
         ? { allow: true }
         : { allow: false, ...(typeof decision?.reason === "string" && decision.reason ? { reason: decision.reason.slice(0, 2000) } : {}) };
     } catch {
-      return { allow: false, reason: "TaroBird could not decide this approval, so the tool was not run." };
+      return { allow: false, reason: "Polaris could not decide this approval, so the tool was not run." };
     }
   };
   const pipe = new NativeAppPipe(socket, socket, serve, () => resolveClosed());

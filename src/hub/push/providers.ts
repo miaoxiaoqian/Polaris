@@ -146,7 +146,7 @@ export function createPushSender(config: PushConfig, request: typeof fetch = fet
             if (status === 403 && apnsToken === token) apnsToken = undefined;
             finish(status === 200 ? "sent" : status === 400 && /DeviceTokenNotForTopic/.test(body) ? "rejected" : status === 410 || status === 400 && /BadDeviceToken/.test(body) ? "gone" : "retry");
           });
-          try { stream.end(JSON.stringify({ aps: { alert: { title: "TaroBird", body: payload.body }, sound: "default" }, ...payload })); }
+          try { stream.end(JSON.stringify({ aps: { alert: { title: "Polaris", body: payload.body }, sound: "default" }, ...payload })); }
           catch { cancel(); }
         });
         if (apnsAuthenticated.has(session)) return await result;

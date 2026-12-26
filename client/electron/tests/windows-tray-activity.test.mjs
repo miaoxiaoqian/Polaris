@@ -56,7 +56,7 @@ async function fixture(platform = 'win32') {
   return { app, tray, window, menus, tips, calls, lifecycle, service, owner, event, webContents, command, call, powerMonitor };
 }
 
-const idleMenu = ['Open TaroBird', 'separator', 'Quit'];
+const idleMenu = ['Open Polaris', 'separator', 'Quit'];
 const menuLabels = menu => menu.map(item => item.label ?? item.type);
 
 test('Windows tray keeps exact routes and sharing controls while the main window is minimized', async () => {
@@ -73,6 +73,7 @@ test('Windows tray keeps exact routes and sharing controls while the main window
     assert.equal(f.menus.length, built, 'the same activity does not rebuild the native menu');
     f.lifecycle.setSharing([{ deviceName: 'screen viewer', audio: true, controlling: false }]);
     assert.deepEqual(menuLabels(f.menus.at(-1)).slice(0, 4), ['Sharing screen & sound with screen viewer (viewing)', 'Stop screen sharing', 'separator', 'Working']);
+    assert.equal(f.tips.at(-1), 'Polaris · sharing screen & sound');
     const before = f.tips.length;
     const current = f.menus.at(-1);
     current[1].click();

@@ -12,6 +12,7 @@ import {
 import { pluginManifestSchema } from "../../src/client-protocol/plugins.js";
 import { HubServer } from "../../src/hub/server.js";
 import { preparePairing } from "./fixtures/pairing-invite.js";
+import { openStartPage } from "./fixtures/side-panel.js";
 import { mobileHome, openWorkspacePage } from "./fixtures/mobile.js";
 
 function createTestMinisignKeypair() {
@@ -286,7 +287,7 @@ test.describe("Official Plugin Catalog Discovery & Updates (#385)", () => {
         if (!guest) return null;
         return guest.evaluate(() => document.getElementById("plugin-root")?.textContent ?? "").catch(() => null);
       }, { timeout: 10_000 }).toBe("Weather Card v1.0.0");
-      await page.locator("aside.conversation-side-panel.plugin-side-panel").getByRole("button", { name: "关闭侧边面板", exact: true }).click();
+      await page.getByRole("complementary", { name: "天气卡片", exact: true }).getByRole("button", { name: "关闭插件面板", exact: true }).click();
 
       // 3. Publish catalog v2 (new plugin Unit Helper + Weather Card update to v1.1.0) against the SAME running App & Host!
       publishCatalog(2, [weatherV2, unitHelper, futureClientPlugin]);
@@ -326,20 +327,20 @@ test.describe("Official Plugin Catalog Discovery & Updates (#385)", () => {
       await expect(modal.locator('[data-plugin-id="tarobird.unit-helper"]').first()).toBeVisible();
       await expect(weatherCard).toContainText("v1.1.0");
 
-      // 7. Stop fixture server (offline), reload entire page, launch installed Weather Card directly from header BEFORE opening Plugin Center,
+      // 7. Stop fixture server (offline), reload entire page, launch installed Weather Card from the start page BEFORE opening Plugin Center,
       //    then reopen Plugin Center -> last verified catalog stays usable & installed v1.1.0 stays runnable!
       await closeFixture();
       await page.reload();
       await expect(page.getByRole("heading", { name: "插件目录验收", level: 1 })).toBeVisible({ timeout: 20_000 });
 
-      // Direct launch from header without opening Plugin Center first (verifies cache-only Hub minisign re-verification).
-      await page.locator(".conversation-header .plugin-panel-trigger").first().click();
+      // Open the verified copy from the start page before visiting the catalog.
+      await (await openStartPage(page)).getByRole("button", { name: "天气卡片", exact: true }).click();
       await expect.poll(async () => {
         const guest = page.frames().find((f) => f.url() === "about:srcdoc");
         if (!guest) return null;
         return guest.evaluate(() => document.getElementById("plugin-root")?.textContent ?? "").catch(() => null);
       }, { timeout: 10_000 }).toBe("Weather Card v1.1.0");
-      await page.locator("aside.conversation-side-panel.plugin-side-panel").getByRole("button", { name: "关闭侧边面板", exact: true }).click();
+      await page.getByRole("complementary", { name: "天气卡片", exact: true }).getByRole("button", { name: "关闭插件面板", exact: true }).click();
 
       await openWorkspacePage(page, "插件市场");
       await expect(modal).toBeVisible();
@@ -522,12 +523,12 @@ test.describe("Official Plugin Catalog Discovery & Updates (#385)", () => {
         expect(res.catalogVersion).toBe(v);
       }
 
-      // 4. Stop remote fixture server (offline), reload page, and launch committed v1.0.0 directly from header!
+      // 4. Stop remote fixture server (offline), reload page, and launch committed v1.0.0 from the start page.
       await closeFixture();
       await page.reload();
       await expect(page.getByRole("heading", { name: "持久目录验收", level: 1 })).toBeVisible({ timeout: 20_000 });
 
-      await page.locator(".conversation-header .plugin-panel-trigger").first().click();
+      await (await openStartPage(page)).getByRole("button", { name: "持久天气", exact: true }).click();
       await expect.poll(async () => {
         const guest = page.frames().find((f) => f.url() === "about:srcdoc");
         if (!guest) return null;
@@ -694,12 +695,14 @@ test("an installed plugin shows its own icon in the side panel, Workbench and ph
     await desktop.screenshot({ path: info.outputPath("workbench-tab.png") });
     await desktop.getByRole("button", { name: "侧边栏", exact: true }).click();
 
-    // Side panel header: the plugin's icon, since its panel declares none.
-    const header = desktop.locator(".conversation-header");
-    await header.getByRole("button", { name: "天气", exact: true }).click();
-    const sidePanel = desktop.locator("aside.conversation-side-panel.plugin-side-panel");
-    await expect(sidePanel.locator(".plugin-side-panel-title")).toContainText("天气");
-    await expect(glyph(sidePanel.locator(".plugin-side-panel-title"))).toHaveClass(/lucide-cloud-sun/);
+    // The contribution inherits the plugin icon on its tile and active tab.
+    const tile = (await openStartPage(desktop)).getByRole("button", { name: "天气", exact: true });
+    await expect(glyph(tile)).toHaveClass(/lucide-cloud-sun/);
+    await tile.click();
+    const sidePanel = desktop.getByRole("complementary", { name: "天气", exact: true });
+    const weatherTab = sidePanel.getByRole("tab", { name: "天气", exact: true });
+    await expect(weatherTab).toHaveAttribute("aria-selected", "true");
+    await expect(glyph(weatherTab)).toHaveClass(/lucide-cloud-sun/);
     await sidePanel.screenshot({ path: info.outputPath("side-panel.png") });
 
     // Phone: the chat action list and the full-screen sheet.

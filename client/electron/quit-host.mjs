@@ -149,7 +149,7 @@ export class DesktopQuitHost {
     if (!appManagedHostRunning(status)) return 'app';
     if (choice === 'stop') return 'stop';
     const copy = quitHostPromptCopy(resolveElectronLocale({ app: this.app }), await working);
-    const { response, checkboxChecked } = await this.#show(window, { type: 'question', title: 'TaroBird', message: copy.message, detail: copy.detail,
+    const { response, checkboxChecked } = await this.#show(window, { type: 'question', title: 'Polaris', message: copy.message, detail: copy.detail,
       checkboxLabel: copy.checkboxLabel, checkboxChecked: false, buttons: copy.buttons, defaultId: 0, cancelId: 2, noLink: true });
     if (response !== 0 && response !== 1) return 'cancel';
     const decision = response === 1 ? 'stop' : 'app';
@@ -164,12 +164,12 @@ export class DesktopQuitHost {
       if (!result || typeof result !== 'object' || result.running !== false) throw new Error('desktop_host_stop_unconfirmed');
     } catch {
       const locale = resolveElectronLocale({ app: this.app });
-      await this.#show(window, { type: 'error', title: 'TaroBird',
+      await this.#show(window, { type: 'error', title: 'Polaris',
         message: pickElectronCopy(locale, { zh: '未能停止本机主机', en: "Couldn't stop the local host", ja: 'このコンピューターのホストを停止できませんでした' }),
         detail: pickElectronCopy(locale, {
-          zh: 'TaroBird 没有退出，本机主机可能仍在运行。请稍后再试。',
-          en: "TaroBird didn't quit, and the local host may still be running. Try again later.",
-          ja: 'TaroBird は終了していません。ホストはまだ実行中の可能性があります。しばらくしてからもう一度お試しください。',
+          zh: 'Polaris 没有退出，本机主机可能仍在运行。请稍后再试。',
+          en: "Polaris didn't quit, and the local host may still be running. Try again later.",
+          ja: 'Polaris は終了していません。ホストはまだ実行中の可能性があります。しばらくしてからもう一度お試しください。',
         }) }).catch(() => {});
       return false;
     }

@@ -181,7 +181,7 @@ export async function hubServiceCommand(command: string, directory: string, entr
   entrypoint = runtime.entrypoint;
   await assertWindowsRuntimeAdmission(entrypoint);
   await (await import("../host-cli/setup.js")).requireInitialized(directory);
-  await stat(entrypoint).catch(() => { throw new Error("Build TaroBird before starting its Hub service: npm run build"); });
+  await stat(entrypoint).catch(() => { throw new Error("Build Polaris before starting its Hub service: npm run build"); });
   await mkdir(directory, { recursive: true, mode: 0o700 }); await chmod(directory, 0o700);
   const log = await open(path.join(directory, "hub.log"), "a", 0o600); await log.chmod(0o600);
   try {

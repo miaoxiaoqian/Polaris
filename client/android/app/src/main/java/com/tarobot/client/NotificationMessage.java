@@ -5,6 +5,8 @@ import java.util.Map;
 /** A bounded, plain-text Hub preview. The existing wire body carries a readable
  * conversation line followed by the event excerpt; older Hubs keep fallbacks. */
 final class NotificationMessage {
+    static final String APP_TITLE = "Polaris";
+
     private static String[] preview(Map<String, String> data) {
         String body = data.get("body"), kind = data.get("kind");
         if (body == null || body.length() > 200) return null;
@@ -38,6 +40,6 @@ final class NotificationMessage {
             // Sent when the device hides notification previews.
             if ("后台任务有更新，点按查看。".equals(data.get("body"))) return "后台任务有更新，点按查看。";
         }
-        return "收到新消息，打开 TaroBird 查看。";
+        return "收到新消息，打开 " + APP_TITLE + " 查看。";
     }
 }

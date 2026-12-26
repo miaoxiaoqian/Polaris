@@ -82,9 +82,9 @@ describe("App platform contract", () => {
       for (const context of ["chat", "card", "comment", "cron", "bus", "meeting"] as const) {
         for (const nativeDelivery of [false, true]) {
           const app = appAgentInstructions({ engine, context, nativeDelivery, nativeBatchDelivery: nativeDelivery });
-          expect(app).toContain("You are replying in TaroBird App");
+          expect(app).toContain("You are replying in Polaris App");
           expect(app).toContain("not Feishu/Lark or Telegram");
-          expect(app).toContain("overrides old TaroCub/Lark labels in resumed history");
+          expect(app).toContain("overrides earlier labels in resumed history");
           expect(app).toContain("Available skills do not identify the chat channel");
           expect(app).not.toContain("You are replying in TaroCub App");
           expect(app).not.toContain("AskUserQuestion→Lark card");

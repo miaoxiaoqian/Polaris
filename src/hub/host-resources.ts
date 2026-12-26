@@ -690,7 +690,7 @@ export class HubHostResources {
       id: makeProcessId("host", [hostSample.pid]),
       pid: hostSample.pid,
       ppid: hostSample.ppid,
-      name: "TaroBird Host",
+      name: "Polaris Host",
       kind: "host",
       cpuPercent: roundCpu(hostSample.cpuPercent),
       memoryBytes: hostSample.memoryBytes,
@@ -708,7 +708,7 @@ export class HubHostResources {
         id: makeProcessId("app", [sample.pid]),
         pid: sample.pid,
         ppid: sample.ppid,
-        name: clampString(displayName ?? sample.name, MAX_PROCESS_NAME_LEN) || "TaroBird App",
+        name: clampString(displayName ?? sample.name, MAX_PROCESS_NAME_LEN) || "Polaris App",
         kind: "app",
         cpuPercent: roundCpu(sample.cpuPercent),
         memoryBytes: sample.memoryBytes,
@@ -718,7 +718,7 @@ export class HubHostResources {
 
     const addAppTree = (root: OsProcessSample, filterChildrenByName: boolean) => {
       if (ownedPids.has(root.pid) || allManagedBotTreePids.has(root.pid)) return;
-      addAppProcess(root, appProcesses.length === 0 ? "TaroBird App" : root.name);
+      addAppProcess(root, appProcesses.length === 0 ? "Polaris App" : root.name);
       for (const child of collectDescendants(root.pid, byParent, appStopPids)) {
         if (filterChildrenByName && !DIRECT_PARENT_CHILD_RE.test(child.name)) continue;
         addAppProcess(child);

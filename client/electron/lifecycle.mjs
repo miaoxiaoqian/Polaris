@@ -109,7 +109,7 @@ export function installDesktopLifecycle(electron, { createWindow, addon, icon, p
   };
   const confirmDiscard = window => {
     const loc = resolveElectronLocale({ app });
-    const result = dialog.showMessageBoxSync(window, { type: 'question', title: 'TaroBird',
+    const result = dialog.showMessageBoxSync(window, { type: 'question', title: 'Polaris',
       message: pickElectronCopy(loc, {
         zh: '仍有内容尚未保存完成。确定退出吗？',
         en: 'Some work is still being saved. Quit anyway?',
@@ -167,7 +167,7 @@ export function installDesktopLifecycle(electron, { createWindow, addon, icon, p
     if (!window) {
       if (!creating) creating = createWindow({
         launchLinks: () => links.splice(0),
-        badgeChanged: count => tray?.setToolTip(count ? `TaroBird · ${count} unread` : 'TaroBird'),
+        badgeChanged: count => tray?.setToolTip(count ? `Polaris · ${count} unread` : 'Polaris'),
         reveal: () => show(),
         ...(platform === 'win32' ? { trayActivityChanged: setTrayActivity } : {}),
       })
@@ -257,7 +257,7 @@ export function installDesktopLifecycle(electron, { createWindow, addon, icon, p
     tray.setContextMenu(Menu.buildFromTemplate([
       ...shared,
       ...working,
-      { label: pickElectronCopy(loc, { zh: '打开 TaroBird', en: 'Open TaroBird', ja: 'TaroBird を開く' }), click: () => void show() },
+      { label: pickElectronCopy(loc, { zh: '打开 Polaris', en: 'Open Polaris', ja: 'Polaris を開く' }), click: () => void show() },
       { type: 'separator' },
       { role: 'quit', label: pickElectronCopy(loc, { zh: '退出', en: 'Quit', ja: '終了' }) },
     ]));
@@ -279,14 +279,14 @@ export function installDesktopLifecycle(electron, { createWindow, addon, icon, p
     const loc = resolveElectronLocale({ app });
     const anyAudio = sharing.some(item => item.audio);
     tray?.setToolTip(sharing.length ? pickElectronCopy(loc, anyAudio ? {
-      zh: 'TaroBird · 正在共享屏幕和声音',
-      en: 'TaroBird · sharing screen & sound',
-      ja: 'TaroBird · 画面と音声を共有中',
+      zh: 'Polaris · 正在共享屏幕和声音',
+      en: 'Polaris · sharing screen & sound',
+      ja: 'Polaris · 画面と音声を共有中',
     } : {
-      zh: 'TaroBird · 正在共享屏幕',
-      en: 'TaroBird · sharing screen',
-      ja: 'TaroBird · 画面を共有中',
-    }) : 'TaroBird');
+      zh: 'Polaris · 正在共享屏幕',
+      en: 'Polaris · sharing screen',
+      ja: 'Polaris · 画面を共有中',
+    }) : 'Polaris');
   };
   /** The emergency stop shortcut exists only while this Mac is being shared. */
   const setSharing = items => {
@@ -307,10 +307,10 @@ export function installDesktopLifecycle(electron, { createWindow, addon, icon, p
       if (guardedContents) cancelQuit();
       else { quitting = false; restarting = false; hostDecision = undefined; closingWindow = false; }
       void show();
-      void dialog.showMessageBox(window, { type: 'info', title: 'TaroBird', message: pickElectronCopy(resolveElectronLocale({ app }), {
-        zh: '正在更新 TaroBird。请等待完成；下载或等待任务时，可以在“应用更新”中取消。',
+      void dialog.showMessageBox(window, { type: 'info', title: 'Polaris', message: pickElectronCopy(resolveElectronLocale({ app }), {
+        zh: '正在更新 Polaris。请等待完成；下载或等待任务时，可以在“应用更新”中取消。',
         en: 'An update is in progress. Wait for it to finish, or cancel it in App updates while downloading or waiting for tasks.',
-        ja: 'TaroBird をアップデート中です。完了するまでお待ちください。ダウンロード中またはタスク待機中は「アプリのアップデート」からキャンセルできます。',
+        ja: 'Polaris をアップデート中です。完了するまでお待ちください。ダウンロード中またはタスク待機中は「アプリのアップデート」からキャンセルできます。',
       }) });
       return;
     }

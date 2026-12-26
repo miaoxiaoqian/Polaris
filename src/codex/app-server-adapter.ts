@@ -3069,10 +3069,10 @@ export class CodexAppServerAdapter implements CodexAdapter {
               const loc = locale ?? "en";
               const exitSuffix = tool?.exitCode !== undefined ? hostT(loc, "，退出码 {0}", tool.exitCode) : "";
               const status = item.status === "declined"
-                ? hostT(loc, "[TaroBird] 已确认命令状态：已拒绝{0}。", exitSuffix)
+                ? hostT(loc, "[Polaris] 已确认命令状态：已拒绝{0}。", exitSuffix)
                 : item.status === "failed"
-                  ? hostT(loc, "[TaroBird] 已确认命令状态：执行失败{0}。", exitSuffix)
-                  : hostT(loc, "[TaroBird] 已确认命令状态：已结束{0}。", exitSuffix);
+                  ? hostT(loc, "[Polaris] 已确认命令状态：执行失败{0}。", exitSuffix)
+                  : hostT(loc, "[Polaris] 已确认命令状态：已结束{0}。", exitSuffix);
               if (tool) {
                 if (tool.output === undefined && tool.toolUseId) await input.pending.onEngineEvent?.({ type: "tool_progress", toolUseId: tool.toolUseId,
                   text: status, delta: false, sessionId: input.threadId });
@@ -3082,7 +3082,7 @@ export class CodexAppServerAdapter implements CodexAdapter {
             },
             waiting: async ids => {
               for (const id of ids) await input.pending.onEngineEvent?.({ type: "tool_progress", toolUseId: id,
-                text: hostT(locale ?? "en", "[TaroBird] 模型服务暂时中断，正在等待已启动的命令完成，随后自动继续。"), delta: false, sessionId: input.threadId });
+                text: hostT(locale ?? "en", "[Polaris] 模型服务暂时中断，正在等待已启动的命令完成，随后自动继续。"), delta: false, sessionId: input.threadId });
             },
           });
         } finally { releaseTools(); }

@@ -72,7 +72,7 @@ const COPY: Record<string, Copy> = {
     unconfirmed: "交付未确认：", unconfirmedEmpty: "请打开对话核对文件和回报。", incomplete: "任务未完成：", incompleteEmpty: "点按查看当前进展。", failedEmpty: "任务遇到错误，点按查看。",
     action: "待处理：", actionEmpty: "有一项操作等待你确认。", update: "后台任务更新：", updateEmpty: "最终状态未确认，点按查看进展。", received: artifacts => `收到${artifacts}`,
     reply: "回复完成：", replyEmpty: "点按查看回复。",
-    generic: { reply: "Bot 已完成回复，点按查看。", files: "Bot 发来了文件，点按查看。", update: "后台任务有更新，点按查看。", action: "有一项操作等待你确认。", error: "任务未完成，点按查看当前进展。", message: "收到新消息，打开 TaroBird 查看。" },
+    generic: { reply: "Bot 已完成回复，点按查看。", files: "Bot 发来了文件，点按查看。", update: "后台任务有更新，点按查看。", action: "有一项操作等待你确认。", error: "任务未完成，点按查看当前进展。", message: "收到新消息，打开 Polaris 查看。" },
   },
   en: {
     image: "[Image]", code: "[Code]", untitled: "Untitled conversation", open: (name, bot) => `“${name}”${bot ? ` · ${bot}` : ""}`,
@@ -80,7 +80,7 @@ const COPY: Record<string, Copy> = {
     unconfirmed: "Delivery unconfirmed: ", unconfirmedEmpty: "Open the conversation to check files and reports.", incomplete: "Task incomplete: ", incompleteEmpty: "Tap to see the current progress.", failedEmpty: "The task hit an error. Tap to view.",
     action: "Needs attention: ", actionEmpty: "An action is waiting for your confirmation.", update: "Background task update: ", updateEmpty: "Final status unconfirmed. Tap to see progress.", received: artifacts => `Received ${artifacts}`,
     reply: "Reply complete: ", replyEmpty: "Tap to view the reply.",
-    generic: { reply: "A Bot finished replying. Tap to view.", files: "A Bot sent files. Tap to view.", update: "A background task was updated. Tap to view.", action: "An action is waiting for your confirmation.", error: "A task is incomplete. Tap to see the current progress.", message: "New message. Open TaroBird to view." },
+    generic: { reply: "A Bot finished replying. Tap to view.", files: "A Bot sent files. Tap to view.", update: "A background task was updated. Tap to view.", action: "An action is waiting for your confirmation.", error: "A task is incomplete. Tap to see the current progress.", message: "New message. Open Polaris to view." },
   },
   ja: {
     image: "[画像]", code: "[コード]", untitled: "無題の会話", open: (name, bot) => `「${name}」${bot ? ` · ${bot}` : ""}`,
@@ -88,7 +88,7 @@ const COPY: Record<string, Copy> = {
     unconfirmed: "配信未確認: ", unconfirmedEmpty: "会話を開いてファイルと報告を確認してください。", incomplete: "タスク未完了: ", incompleteEmpty: "タップして進捗を確認。", failedEmpty: "エラーが発生しました。タップして確認。",
     action: "確認待ち: ", actionEmpty: "確認待ちの操作があります。", update: "バックグラウンドタスク更新: ", updateEmpty: "最終状態が未確認です。タップして進捗を確認。", received: artifacts => `${artifacts}を受信`,
     reply: "返信完了: ", replyEmpty: "タップして返信を確認。",
-    generic: { reply: "Bot が返信を完了しました。タップして確認。", files: "Bot がファイルを送信しました。タップして確認。", update: "バックグラウンドタスクが更新されました。タップして確認。", action: "確認待ちの操作があります。", error: "タスクが未完了です。タップして進捗を確認。", message: "新しいメッセージがあります。TaroBird を開いて確認。" },
+    generic: { reply: "Bot が返信を完了しました。タップして確認。", files: "Bot がファイルを送信しました。タップして確認。", update: "バックグラウンドタスクが更新されました。タップして確認。", action: "確認待ちの操作があります。", error: "タスクが未完了です。タップして進捗を確認。", message: "新しいメッセージがあります。Polaris を開いて確認。" },
   },
 };
 

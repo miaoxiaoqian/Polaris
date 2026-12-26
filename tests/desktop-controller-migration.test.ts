@@ -70,6 +70,21 @@ it("keeps an active different-key pairing reservation fenced during native contr
   expect(await h.hub.store.device(d.device.deviceId)).toBeUndefined();
 });
 
+it("keeps the same local CLI device and its saved name across reconnects", async () => {
+  const h = await host();
+  const client = await LocalHostClient.connect(h.directory, { enroll: true });
+  const deviceId = client.deviceId;
+  try {
+    expect((await h.hub.store.device(deviceId))?.name).toBe("Polaris CLI");
+    await client.request("/api/devices/rename", "PATCH", { deviceId, name: "书房命令行" });
+  } finally { client.close(); }
+  const again = await LocalHostClient.connect(h.directory, { enroll: true });
+  try {
+    expect(again.deviceId).toBe(deviceId);
+    expect(await again.request("/api/devices")).toMatchObject([{ id: deviceId, name: "书房命令行" }]);
+  } finally { again.close(); }
+});
+
 it.each(["macos", "windows"] as const)("%s: native devices follow the host name across migration and CLI renames, without renaming phones or CLI", async platform => {
   const h = await host(), d = identity("native_computer");
   const controller = { ...d, device: { ...d.device, name: "这台电脑", platform } };
@@ -86,13 +101,13 @@ it.each(["macos", "windows"] as const)("%s: native devices follow the host name 
     await desktopHost("pair", h.directory, "unused", { ...controller.device, nativeProof });
     const devices = () => local.request<{ id: string; name: string; nameSource?: string }[]>("/api/devices");
     expect((await devices()).find(device => device.id === controller.device.deviceId)).toMatchObject({ name: "example-mac", nameSource: "host" });
-    expect((await devices()).find(device => device.id === local.deviceId)).toMatchObject({ name: "TaroBird CLI" });
+    expect((await devices()).find(device => device.id === local.deviceId)).toMatchObject({ name: "Polaris CLI" });
     expect((await devices()).find(device => device.id === "phone")).toMatchObject({ name: "我的手机" });
     await expect(local.request("/api/devices/rename", "PATCH", { deviceId: controller.device.deviceId, name: "第二个名称" })).rejects.toThrow("host_device_name_managed");
     await local.request("/api/host-profile", "PATCH", { name: "工作电脑", revision: profile.revision + 1 });
     await desktopHost("pair", h.directory, "unused", { ...controller.device, nativeProof: await proof(h, controller) });
     expect((await devices()).find(device => device.id === controller.device.deviceId)).toMatchObject({ name: "工作电脑", nameSource: "host" });
-    expect((await devices()).find(device => device.id === local.deviceId)).toMatchObject({ name: "TaroBird CLI" });
+    expect((await devices()).find(device => device.id === local.deviceId)).toMatchObject({ name: "Polaris CLI" });
     expect((await devices()).find(device => device.id === "phone")).toMatchObject({ name: "我的手机" });
     expect((await h.hub.store.device(controller.device.deviceId))?.name).toBe("工作电脑");
   } finally { local.close(); }
