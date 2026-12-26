@@ -39,6 +39,10 @@
 
 处理完最后一项会看到空清单。点「清除筛选」可回到全部任务。旧主机没有「待确认」筛选项，仍可逐条查看状态。
 
+如果看到独立复核缺少记录，先查看初稿和执行会话。复核任务不能改派给原执行者。另一台主机给出的复核结论也不会替你点击验收。
+
+取消多步骤任务后，已完成的步骤保留，尚未完成的步骤停止调度。对已经开始运行的步骤，请再查看执行会话，尤其是涉及发送消息或修改文件时。重试之前先确认上一次是否已产生结果。
+
 ## 让 Agent 接手
 
 选择「编辑」填写可选的验收要求。核对原文、目标主机和 Agent。任务指令会包含验收要求。个人备注、用于排序的日期字段留在任务记录中。正文里写出的时间、链接或材料仍属于指令。
@@ -215,9 +219,15 @@ polaris_tasks todo --text "整理访谈材料" --notes "保留分组" --criteria
 | 从会话加入 | `chat --conversation CONVERSATION_ID --message MESSAGE_ID` |
 | 选择收件方式 | `capture --mode requests` 或 `capture --mode marked` |
 | 核对后指派 | `assign ID --bot BOT --revision N --yes` |
-| 查看执行记录 | `detail ID` |
+| 查看执行记录 | `detail ID`，查看 `task.version`、任务内容与执行者 |
+| 审批 | `approve ID --expected-version N`，批准后任务可以进入调度队列。加 `--auto` 会立即尝试派发 |
+| 手动派发 | `dispatch ID --expected-version N` |
+| 暂停、恢复或取消 | `pause ID --expected-version N`、`resume ID --expected-version N`、`cancel ID --expected-version N` |
+| 重试 | `retry ID --expected-version N --yes`。若执行结果不明，先核对原会话与外部操作，确认允许重复执行后才追加 `--confirm-side-effect` |
 | 验收 | `accept ID --expected-version N` |
 | 记录修改要求 | `revise ID --expected-version N --text "请附测试结果"` |
+
+**两个版本号分开使用。** 编辑个人清单用 `item ID` 返回的 `revision`。控制 Agent 执行用 `detail ID` 返回的 `task.version`。验收或要求修改必须指定 `--expected-version`。其他执行操作也建议带上，尤其是同时用手机和电脑时。出现 `task_version_conflict` 时重新查看详情和执行记录，确认原操作是否已生效。不要把新版本号自动填回旧指令。
 
 命令行输出可能包含任务和备注。请在可信终端使用。`todo` 使用 UUID 请求标识，提交结果不确定时保留相同正文和 `--request-id` 重试。
 

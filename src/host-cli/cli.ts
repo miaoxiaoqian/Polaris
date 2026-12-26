@@ -263,8 +263,11 @@ export const HOST_CLI_HELP = `Polaris · 桌面与命令行共用同一台任务
   superagent overview|capabilities|list    Polaris 持久任务、审批与执行智能体能力视图
   superagent projects|memories [--project-id ID]    项目与项目记忆
   superagent create --text 文本 [--criteria 验收要求] [--request-id ID] [--bot BOT] [--project-id ID] [--decompose] [--independent-review]
-  superagent detail|dispatch|approve|pause|resume|cancel TASK_ID
-    高风险操作仍需在 Polaris 中完成审批；暂停执行不支持时如实返回引擎限制。
+  superagent detail ID                      核对任务内容、目标与 task.version
+  superagent dispatch|approve|pause|resume|cancel ID [--expected-version N]
+  superagent retry ID --yes [--expected-version N] [--confirm-side-effect]
+    跨端操作建议带上已核对的版本。版本不符时重新查看详情，勿自动重试。
+    高风险任务仍需审批。若不支持暂停执行，主机会说明限制。
   tasks list CONVERSATION --bot BOT    查看原生子代理与后台任务
   tasks stop CONVERSATION --bot BOT --task ID [--request-id ID]
     仅停止指定任务；子步骤可能被所属代理重试，要结束整项工作请停止父代理。

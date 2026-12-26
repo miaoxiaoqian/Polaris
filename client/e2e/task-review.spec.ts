@@ -135,6 +135,17 @@ for (const width of [390, 1360]) test(`find pending decisions among tasks at ${w
     await button("刷新任务").click();
     await expect(task.getByText("任务已更新，请核对后重新操作。")).toBeVisible();
     await expect(button("已核对，确认操作")).toHaveCount(0);
+    // Another device saves after the click but before the host receives this approval.
+    await page.route("**/api/superagent/tasks/" + approval + "/approve", async route => {
+      await engine.updateTask("owner", approval, { prompt: "补充最新数据后提交报告" });
+      await route.continue();
+    }, { times: 1 });
+    await button("审批并派发").click();
+    await button("已核对，确认操作").click();
+    await expect(task.getByRole("status").filter({ hasText: "任务已更新，请核对后重新操作。" })).toBeVisible();
+    await expect(task.getByText("补充最新数据后提交报告", { exact: false }).first()).toBeVisible();
+    await expect(button("已核对，确认操作")).toHaveCount(0);
+    expect((await db.get<{ n: number }>("SELECT COUNT(*) n FROM sa_approvals"))?.n).toBe(0);
     await button(phone ? "返回任务列表" : "关闭详情").click();
     await db.run("UPDATE sa_tasks SET state='running',version=version+1 WHERE id IN (?,?)", [input, approval]);
     await button("刷新任务").click();
@@ -158,8 +169,9 @@ for (const width of [390, 1360]) test(`find pending decisions among tasks at ${w
     await expect(review).toHaveCount(0);
     await expect(view("全部")).toHaveAttribute("aria-pressed", "true");
     await expect(rows).toHaveCount(phone ? 5 : 300);
-    expect(writes).toHaveLength(1);
+    expect(writes).toHaveLength(2);
     expect(writes[0]).toContain("/accept");
+    expect(writes[1]).toContain("/approve");
     expect((await db.get<{ n: number }>("SELECT COUNT(*) n FROM sa_execution_attempts"))?.n).toBe(0);
     expect(errors).toEqual([]);
   } finally {

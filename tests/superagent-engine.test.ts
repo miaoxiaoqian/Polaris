@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HubStore } from "../src/hub/store.js";
+import type { SqlValue } from "../src/hub/database.js";
 import { HubError } from "../src/hub/errors.js";
 import { SuperAgentEngine } from "../src/hub/superagent/engine.js";
 import { runSuperAgentMigrations } from "../src/hub/superagent/migrations.js";
@@ -34,7 +35,7 @@ describe("SuperAgent 主机引擎集成测试（真实 Hub SQLite 持久化与�
     });
   }
 
-  async function countRows(sql: string, params: unknown[] = []): Promise<number> {
+  async function countRows(sql: string, params: SqlValue[] = []): Promise<number> {
     const row = await store.db.get<{ n: number }>(sql, params);
     return Number(row?.n ?? 0);
   }
@@ -122,6 +123,46 @@ describe("SuperAgent 主机引擎集成测试（真实 Hub SQLite 持久化与�
     });
     await engine["tickAutoDispatch"]();
     expect(sent).toHaveBeenCalledWith(OWNER, task.id, { expectedVersion: task.version });
+    expect(await store.pendingForBot("bot_a")).toHaveLength(0);
+  });
+
+  it.each(["create", "approve", "resume", "retry"])("does not send a different task revision between %s and dispatch", async action => {
+    const input = { requestId: "interleaved_" + action, prompt: "汇总目录", targetBotId: "bot_a" };
+    const original = action === "create" ? undefined : (await engine.createTask(OWNER, {
+      ...input, prompt: action === "approve" ? "删除临时文件" : input.prompt, autoStart: false,
+    })).task;
+    if (action === "resume") await engine.pauseTask(OWNER, original!.id, "dispatch");
+    if (action === "retry") await engine.cancelTask(OWNER, original!.id);
+    const dispatch = engine.dispatchTask.bind(engine);
+    const sent = vi.spyOn(engine, "dispatchTask").mockImplementationOnce(async (owner, id, options, validate) => {
+      await engine.updateTask(owner, id, { prompt: "核对说明", targetBotId: "bot_b" });
+      return dispatch(owner, id, options, validate);
+    });
+    const operation = action === "create" ? engine.createTask(OWNER, { ...input, autoStart: true })
+      : action === "approve" ? engine.approveTask(OWNER, original!.id)
+      : action === "resume" ? engine.resumeTask(OWNER, original!.id)
+      : engine.retryTask(OWNER, original!.id);
+    if (action === "approve") await expect(operation).resolves.toMatchObject({ dispatchError: "task_version_conflict" });
+    else await expect(operation).rejects.toThrow("task_version_conflict");
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect((await engine.getTask(OWNER, sent.mock.calls[0]![1])).targetBotId).toBe("bot_b");
+    expect(await countRows("SELECT COUNT(*) AS n FROM sa_execution_attempts")).toBe(0);
+    for (const id of ["bot_a", "bot_b"]) expect(await store.pendingForBot(id)).toHaveLength(0);
+  });
+
+  it.each(["resume", "retry"])("dispatch validates the session again after %s", async action => {
+    const { task } = await engine.createTask(OWNER, {
+      requestId: "interrupt_" + action, prompt: "检查日期", targetBotId: "bot_a", autoStart: false,
+    });
+    if (action === "resume") await engine.pauseTask(OWNER, task.id, "dispatch");
+    else await engine.cancelTask(OWNER, task.id);
+    const validate = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValue(new HubError("session_revoked", 403));
+    const operation = action === "resume"
+      ? engine.resumeTask(OWNER, task.id, { autoStart: true }, validate)
+      : engine.retryTask(OWNER, task.id, { autoStart: true }, validate);
+    await expect(operation).rejects.toThrow("session_revoked");
+    expect(validate).toHaveBeenCalledTimes(2);
+    expect(await countRows("SELECT COUNT(*) AS n FROM sa_execution_attempts")).toBe(0);
     expect(await store.pendingForBot("bot_a")).toHaveLength(0);
   });
 
@@ -284,7 +325,7 @@ describe("SuperAgent 主机引擎集成测试（真实 Hub SQLite 持久化与�
 
     const cancelled = await engine.cancelTask(OWNER, running.id);
     expect(cancelled.task.state).toBe("cancelled");
-    expect(cancelled.stopConfirmed).toBe(true);
+    expect(cancelled).toMatchObject({ stopConfirmed: true });
     expect(stopCalls).toHaveLength(1);
     expect(stopCalls[0]!.botId).toBe("bot_a");
   });
@@ -465,6 +506,229 @@ describe("SuperAgent 主机引擎集成测试（真实 Hub SQLite 持久化与�
     expect(exported.format).toBe("polaris-superagent-export-v1");
     expect(Array.isArray(exported.tasks)).toBe(true);
     expect((exported.tasks as unknown[]).length).toBeGreaterThan(0);
+  });
+
+  it("ignores a delayed plan scan and late results after cancelling an active child", async () => {
+    const plan: TaskPlan = { goal: "核对记录", maxParallel: 1, maxRetriesPerNode: 0, replanCount: 0, subtasks:
+      [{ key: "one", title: "核对", prompt: "核对月份", role: "developer", dependsOn: [], recommendedBotId: "bot_a" }] };
+    const { task } = await engine.createTask(OWNER, { requestId: "late-plan", prompt: plan.goal, plan, autoStart: true });
+    const [step] = (await engine.taskDetail(OWNER, task.id)).children;
+    expect(step!.state).toBe("accepted");
+    await engine.cancelTask(OWNER, task.id);
+    await engine["advanceGraphForTask"](task);
+    await finishDelivery(step!.id, "迟到的结果");
+    expect((await engine.getTask(OWNER, task.id)).state).toBe("cancelled");
+    const after = await engine.taskDetail(OWNER, step!.id);
+    expect(after.task).toMatchObject({ state: "cancelled", result: null });
+    expect(after.attempts).toMatchObject([{ status: "cancelled" }]);
+    expect(after.events.find(e => e.toState === "cancelled")?.evidence.stopConfirmed).toBe(false);
+  });
+
+  it("never applies an old receipt to a retry that replaced the original delivery", async () => {
+    const { task } = await engine.createTask(OWNER, {
+      requestId: "late-receipt", prompt: "核对记录", targetBotId: "bot_a", autoStart: true, independentReview: false,
+    });
+    await store.publishBotMessage("bot_a", {
+      conversationId: task.conversationId!, replyTo: task.messageId!, status: "complete", blocks: [{ type: "text", text: "上一轮的结果" }],
+    });
+    await store.acknowledgeDelivery("bot_a", task.messageId!);
+    const transaction = store.db.transaction.bind(store.db);
+    let retryId: string | null | undefined;
+    vi.spyOn(store.db, "transaction").mockImplementationOnce(async operation => {
+      const cancelled = await engine.cancelTask(OWNER, task.id);
+      retryId = (await engine.retryTask(OWNER, task.id, { expectedVersion: cancelled.task.version })).task.messageId;
+      return transaction(operation);
+    });
+    await engine.reconcile(OWNER);
+    expect(retryId).toBeTruthy();
+    expect(retryId).not.toBe(task.messageId);
+    expect(await engine.getTask(OWNER, task.id)).toMatchObject({ state: "accepted", messageId: retryId, result: null });
+    expect(await finishDelivery(task.id, "本轮的结果")).toMatchObject({ state: "completed", result: "本轮的结果" });
+  });
+
+  it("rejects a stale edit even when the newer task is still editable", async () => {
+    const { task } = await engine.createTask(OWNER, { requestId: "edit-race", prompt: "初稿", autoStart: false });
+    const first = await engine.updateTask(OWNER, task.id, { prompt: "新稿", expectedVersion: task.version });
+    await expect(engine.updateTask(OWNER, task.id, { prompt: "旧修改", expectedVersion: task.version }))
+      .rejects.toThrow("task_version_conflict");
+    expect(await engine.getTask(OWNER, task.id)).toEqual(first);
+  });
+
+  it("only applies external reviews to an existing delivery that is still open for review", async () => {
+    const { task } = await engine.createTask(OWNER, {
+      requestId: "review-after-delivery", prompt: "核对记录", targetBotId: "bot_a", autoStart: true,
+      acceptanceCriteria: "列出检查结果", independentReview: false,
+    });
+    const report = { reviewText: PASS_REPORT, reviewerBotId: "remote" };
+    await expect(engine.submitExternalReview(OWNER, task.id, report)).rejects.toThrow("task_not_ready_for_review");
+    const delivered = await finishDelivery(task.id, "检查结果已整理");
+    const reviewed = await engine.submitExternalReview(OWNER, task.id, { ...report, expectedVersion: delivered.version });
+    expect(reviewed.task).toMatchObject({ state: "completed", userAcceptedAt: null });
+    const accepted = await engine.decideDelivery(OWNER, task.id, "accept", reviewed.task.version, "");
+    await expect(engine.submitExternalReview(OWNER, task.id, report)).rejects.toThrow("task_not_ready_for_review");
+    expect(await engine.getTask(OWNER, task.id)).toEqual(accepted);
+  });
+
+  it("checks the active session and exact task before applying a cross-host review", async () => {
+    const { task } = await engine.createTask(OWNER, {
+      requestId: "external-version", prompt: "实现解析函数", targetBotId: "bot_a", autoStart: true, independentReview: true,
+    });
+    const parent = await finishDelivery(task.id, "初稿");
+    const report = { reviewText: PASS_REPORT, reviewerBotId: "remote", expectedVersion: parent.version };
+    for (const reviewerBotId of ["", " bot_a "]) {
+      await expect(engine.submitExternalReview(OWNER, task.id, { ...report, reviewerBotId })).rejects.toThrow("reviewer_not_independent");
+    }
+    const validate = vi.fn().mockRejectedValue(new HubError("session_revoked", 403));
+    await expect(engine.submitExternalReview(OWNER, task.id, report, validate)).rejects.toThrow("session_revoked");
+    expect(await engine.getTask(OWNER, parent.id)).toEqual(parent);
+    expect((await engine.submitExternalReview(OWNER, task.id, report)).task.state).toBe("completed");
+    await expect(engine.submitExternalReview(OWNER, task.id, report)).rejects.toThrow("task_version_conflict");
+  });
+
+  it("drops a superseded verdict if the next review has already started", async () => {
+    const { task } = await engine.createTask(OWNER, {
+      requestId: "new-review", prompt: "实现解析函数", targetBotId: "bot_a", autoStart: true, independentReview: true,
+    });
+    const parent = await finishDelivery(task.id, "第一轮初稿");
+    const apply = engine["applyReviewDecision"].bind(engine);
+    const seen = vi.spyOn(engine as unknown as { applyReviewDecision: typeof apply }, "applyReviewDecision")
+      .mockImplementationOnce(async decision => {
+        await store.db.run("UPDATE sa_tasks SET reviewer_task_id='next', version=version+1, review_round=review_round+1 WHERE id=?", [task.id]);
+        return apply(decision);
+      });
+    await finishDelivery(parent.reviewerTaskId!, PASS_REPORT);
+    expect(seen).toHaveBeenCalledOnce();
+    const after = await engine.getTask(OWNER, task.id);
+    expect(after).toMatchObject({ state: "reviewing", reviewerTaskId: "next", lastReview: null });
+  });
+
+  it("allows only an independent agent to receive the current review", async () => {
+    const { task } = await engine.createTask(OWNER, {
+      requestId: "self-review", prompt: "实现解析函数", targetBotId: "bot_a", autoStart: true, independentReview: true,
+    });
+    vi.spyOn(engine, "dispatchTask").mockImplementationOnce(async (owner, id) => ({
+      task: await engine.getTask(owner, id), dispatched: false,
+    }));
+    const parent = await finishDelivery(task.id, "已完成初稿");
+    const reviewId = parent.reviewerTaskId!;
+    await expect(engine.dispatchTask(OWNER, reviewId, { botId: "bot_a" })).rejects.toThrow("reviewer_not_independent");
+    expect(await store.pendingForBot("bot_a")).toHaveLength(0);
+    expect((await engine.dispatchTask(OWNER, reviewId)).dispatched).toBe(true);
+    expect(await store.pendingForBot("bot_b")).toHaveLength(1);
+    await finishDelivery(reviewId, PASS_REPORT);
+    expect((await engine.getTask(OWNER, parent.id)).state).toBe("completed");
+  });
+
+  it("does not accept a self-review stored by a previous host version", async () => {
+    const { task } = await engine.createTask(OWNER, {
+      requestId: "old-self-review", prompt: "实现解析函数", targetBotId: "bot_a", autoStart: true, independentReview: true,
+    });
+    const parent = await finishDelivery(task.id, "已完成初稿");
+    await store.db.run("UPDATE sa_tasks SET state='completed',result=?,target_bot_id='bot_a' WHERE id=?", [PASS_REPORT, parent.reviewerTaskId!]);
+    await engine.reconcile(OWNER);
+    expect(await engine.getTask(OWNER, parent.id)).toMatchObject({ state: "needs_attention", result: "已完成初稿" });
+  });
+
+  it("does not send a fix or reopen the parent after cancellation during review", async () => {
+    const { task } = await engine.createTask(OWNER, {
+      requestId: "cancel-fix", prompt: "实现解析函数", targetBotId: "bot_a", autoStart: true, independentReview: true, maxReviewRounds: 2,
+    });
+    const parent = await finishDelivery(task.id, "初版已完成");
+    const original = engine["sendFollowUpMessage"].bind(engine);
+    const send = vi.spyOn(engine as unknown as { sendFollowUpMessage: typeof original }, "sendFollowUpMessage")
+      .mockImplementationOnce(async (...args) => {
+        await engine.cancelTask(OWNER, task.id);
+        return original(...args);
+      });
+    await finishDelivery(parent.reviewerTaskId!, FAIL_REPORT);
+    expect(send).toHaveBeenCalledOnce();
+    const after = await engine.taskDetail(OWNER, task.id);
+    expect(after.task).toMatchObject({ state: "cancelled", messageId: task.messageId });
+    expect(after.attempts).toHaveLength(1);
+    expect(await store.pendingForBot("bot_a")).toHaveLength(0);
+  });
+
+  it("keeps other tasks usable when a review record is missing", async () => {
+    const { task } = await engine.createTask(OWNER, {
+      requestId: "missing-review", prompt: "实现解析函数", targetBotId: "bot_a", autoStart: true, independentReview: true,
+    });
+    const parent = await finishDelivery(task.id, "完成初稿");
+    expect(parent.reviewerTaskId).toBeTruthy();
+    await store.db.run("UPDATE sa_tasks SET reviewer_task_id='missing' WHERE id=?", [parent.id]);
+    await engine.reconcile(OWNER);
+    const after = await engine.taskDetail(OWNER, parent.id);
+    expect(after.task).toMatchObject({ state: "needs_attention", result: "完成初稿" });
+    expect(after.events.some(e => e.reason.includes("复核子任务记录不存在"))).toBe(true);
+  });
+
+  it.each(["step", "review"])("rejects changes during the %s coordinator handoff", async kind => {
+    const plan: TaskPlan = { goal: "阅读说明", maxParallel: 1, maxRetriesPerNode: 0, replanCount: 0, subtasks:
+      [{ key: "one", title: "阅读", prompt: "阅读说明", role: "developer", dependsOn: [], recommendedBotId: "bot_b" }] };
+    const { task } = await engine.createTask(OWNER, {
+      requestId: "handoff_" + kind, prompt: plan.goal, targetBotId: "bot_a",
+      ...(kind === "step" ? { plan, autoStart: false } : { independentReview: true, autoStart: true }),
+    });
+    const dispatch = engine.dispatchTask.bind(engine);
+    let childId: string | undefined;
+    vi.spyOn(engine, "dispatchTask").mockImplementation(async (owner, id, options, validate) => {
+      if (id !== task.id && !childId) {
+        childId = id;
+        await engine.updateTask(owner, id, { prompt: "另一端刚更新了内容" });
+      }
+      return dispatch(owner, id, options, validate);
+    });
+    if (kind === "step") await engine.dispatchTask(OWNER, task.id);
+    else await finishDelivery(task.id, "已完成初稿");
+    expect(childId).toBeTruthy();
+    expect(await engine.getTask(OWNER, childId!)).toMatchObject({ prompt: "另一端刚更新了内容", messageId: null });
+    expect(await countRows("SELECT COUNT(*) AS n FROM sa_execution_attempts WHERE task_id=?", [childId!])).toBe(0);
+    expect(await store.pendingForBot("bot_b")).toHaveLength(0);
+  });
+
+  it("does not signal a running agent for a revoked stop request", async () => {
+    const { task } = await engine.createTask(OWNER, {
+      requestId: "revoked_stop", prompt: "整理记录", autoStart: true, targetBotId: "bot_a",
+    });
+    const validate = vi.fn().mockRejectedValue(new HubError("session_revoked", 403));
+    await expect(engine.cancelTask(OWNER, task.id, validate, task.version)).rejects.toThrow("session_revoked");
+    expect(stopCalls).toHaveLength(0);
+    expect(await engine.getTask(OWNER, task.id)).toEqual(task);
+  });
+
+  it("does not cancel a newer revision while waiting for the database", async () => {
+    const { task } = await engine.createTask(OWNER, { requestId: "cancel-edit", prompt: "阅读说明", autoStart: false });
+    const read = engine.getTask.bind(engine);
+    vi.spyOn(engine, "getTask").mockImplementationOnce(async (owner, id) => {
+      const seen = await read(owner, id);
+      await engine.updateTask(owner, id, { prompt: "检查更新后的内容" });
+      return seen;
+    });
+    await expect(engine.cancelTask(OWNER, task.id, undefined, task.version)).rejects.toThrow("task_version_conflict");
+    expect(await read(OWNER, task.id)).toMatchObject({ state: "pending", prompt: "检查更新后的内容" });
+  });
+
+  it("cancels only unfinished steps, recording their actual state and a new version", async () => {
+    const plan: TaskPlan = { goal: "整理", maxParallel: 1, maxRetriesPerNode: 0, replanCount: 0, subtasks:
+      ["one", "two"].map(key => ({ key, title: key, prompt: "阅读说明", role: "developer", dependsOn: [] })) };
+    const { task } = await engine.createTask(OWNER, { requestId: "cancel-plan", prompt: plan.goal, plan, autoStart: false });
+    const [a, b] = (await engine.taskDetail(OWNER, task.id)).children;
+    const paused = (await engine.pauseTask(OWNER, a!.id, "dispatch")).task;
+    // A finished sibling can share the same millisecond as the cancellation.
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    await store.db.run("UPDATE sa_tasks SET state='completed',finished_at=? WHERE id=?", [now, b!.id]);
+    const completed = await engine.taskDetail(OWNER, b!.id);
+    await engine.cancelTask(OWNER, task.id, undefined, task.version);
+    const step = await engine.taskDetail(OWNER, paused.id);
+    expect(step.task).toMatchObject({ state: "cancelled", version: paused.version + 1, pauseScope: null });
+    expect(step.events.filter(e => e.toState === "cancelled")).toMatchObject([
+      { fromState: "paused", actor: { kind: "system" }, evidence: { parentId: task.id } },
+    ]);
+    const detail = await engine.taskDetail(OWNER, task.id);
+    expect(detail.subtasks).toContainEqual(expect.objectContaining({ child_task_id: paused.id, status: "cancelled" }));
+    expect(await engine.taskDetail(OWNER, b!.id)).toMatchObject({ task: completed.task, events: completed.events });
+    await expect(engine.retryTask(OWNER, paused.id, { expectedVersion: paused.version })).rejects.toThrow("task_version_conflict");
+    expect(await countRows("SELECT COUNT(*) AS n FROM sa_execution_attempts")).toBe(0);
   });
 
   it("holds observed plans across reconciliation and never sends a root as a worker message", async () => {

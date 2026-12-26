@@ -6,6 +6,7 @@ import type {
   TaskTransitionRecord,
 } from "../../src/superagent/types.js";
 import { pollVisible } from "./visible-poll.js";
+import { t } from "./i18n.js";
 import { Handoff } from "./PolarisContext.js";
 import { writableHost, type SuperAgentHostSource as Host } from "./superagent-store.js";
 
@@ -57,6 +58,7 @@ export type TaskFocus = { hostId: string; taskId: string; hub: string; owner: st
 export type InboxGoal = TaskFocus & { text: string; criteria?: string; source: string };
 const riskNames = { LOW: "低风险", MEDIUM: "中风险", HIGH: "高风险", CRITICAL: "极高风险" };
 const explain = (err: unknown) => (err instanceof Error ? err.message : "请求失败，请检查主机连接");
+const updatedTask = () => t("任务已更新，请核对后重新操作。");
 
 // Host IDs are client-local. A profile returned by a remote API must be mapped
 // to the connection that provided it, never to a similarly named host.
@@ -223,14 +225,18 @@ export function TaskDetail({
               ? "已保存修改意见，请核对后派发。"
               : action === "cancel" && task.conversationId && !result.stopConfirmed
                 ? "已取消任务，执行端尚未确认停止。请检查原会话。"
-                : result.dispatchError ||
+                : (result.dispatchError === "task_version_conflict" ? updatedTask() : result.dispatchError) ||
                   result.dispatch?.reason ||
                   result.reason ||
                   result.message ||
                   "主机已收到操作",
       });
     } catch (e) {
-      setNotice({ id: task.id, text: explain(e) + "。请刷新并核对原任务，避免重复操作。" });
+      const reason = explain(e);
+      setNotice({
+        id: task.id,
+        text: reason === "task_version_conflict" ? updatedTask() : reason + "。请刷新并核对原任务，避免重复操作。",
+      });
     } finally {
       setBusy(false);
       reload((n) => n + 1);
@@ -331,7 +337,7 @@ export function TaskDetail({
           </div>
           {pending?.id === task.id &&
             (pending.version !== task.version ? (
-              <p>任务已更新，请核对后重新操作。</p>
+              <p>{updatedTask()}</p>
             ) : (
               <div className="pol-confirm">
                 <p>

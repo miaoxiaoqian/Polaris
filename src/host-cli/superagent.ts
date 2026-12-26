@@ -83,6 +83,7 @@ export function superAgentFlags(command?: string): string[] {
         "yes",
         "auto",
         "confirm-side-effect",
+        ...(["dispatch", "approve", "pause", "resume", "cancel", "retry"].includes(command ?? "") ? ["expected-version"] : []),
         ...(command === "create" ? ["criteria"] : []),
       ];
   }
@@ -114,6 +115,18 @@ export async function runSuperAgentCommand(
     return taskId;
   };
   const taskRoute = (suffix = "") => "/api/superagent/tasks/" + encodeURIComponent(requiredId()) + suffix;
+  // Only a version read by the caller identifies the revision they reviewed.
+  // Fetching a fresh version here would silently approve intervening edits.
+  const version = options["expected-version"];
+  if (version !== undefined || command === "accept" || command === "revise") {
+    if (!version || !/^\d+$/u.test(version) || !Number.isSafeInteger(Number(version)) || Number(version) < 1)
+      throw new Error("请根据 superagent detail 返回的 version 填写 --expected-version。");
+  }
+  const taskAction = (body: Record<string, unknown> = {}) =>
+    client.request(taskRoute("/" + command), "POST", {
+      ...body,
+      ...(version === undefined ? {} : { expectedVersion: Number(version) }),
+    });
   const readText = async () => {
     if (options.text !== undefined && options["text-file"] !== undefined)
       throw new Error("请只使用 --text 或 --text-file 中的一项。");
@@ -279,15 +292,9 @@ export async function runSuperAgentCommand(
         throw new Error("--mode 仅支持 requests 或 marked。");
       return change({ op: "capture", mode: options.mode });
     case "accept":
-    case "revise": {
-      const expectedVersion = Number(options["expected-version"]);
-      if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1)
-        throw new Error("请根据 superagent detail 返回的 version 填写 --expected-version。");
-      return client.request(taskRoute("/" + command), "POST", {
-        expectedVersion,
-        ...(command === "revise" ? { feedback: await readText() } : {}),
-      });
-    }
+      return taskAction();
+    case "revise":
+      return taskAction({ feedback: await readText() });
     case "create": {
       const text = await readText();
       const requestId = issueId();
@@ -306,30 +313,30 @@ export async function runSuperAgentCommand(
       });
     }
     case "dispatch":
-      return client.request(taskRoute("/dispatch"), "POST", {
+      return taskAction({
         ...(options["request-id"] ? { dispatchRequestId: options["request-id"] } : {}),
         ...(options["confirm-side-effect"] && options.yes ? { confirmSideEffectRetry: true } : {}),
       });
     case "approve":
-      return client.request(taskRoute("/approve"), "POST", options.auto ? {} : { autoDispatchAfter: false });
+      return taskAction(options.auto ? {} : { autoDispatchAfter: false });
     case "pause": {
       const scope = options.scope ?? "auto";
       if (!["auto", "dispatch", "execution"].includes(scope))
         throw new Error("--scope 仅支持 auto、dispatch 或 execution。");
-      return client.request(taskRoute("/pause"), "POST", { scope });
+      return taskAction({ scope });
     }
     case "resume":
-      return client.request(taskRoute("/resume"), "POST", {
+      return taskAction({
         autoStart: Boolean(options.auto && options.yes),
       });
     case "cancel":
-      return client.request(taskRoute("/cancel"), "POST", {});
+      return taskAction();
     case "retry":
       if (!options.yes)
         throw new Error(
           "superagent retry 需要 --yes 确认重新执行；若上次外部副作用不确定还需 --confirm-side-effect --yes。",
         );
-      return client.request(taskRoute("/retry"), "POST", {
+      return taskAction({
         confirmSideEffectRetry: Boolean(options["confirm-side-effect"]),
         autoStart: Boolean(options.auto),
       });

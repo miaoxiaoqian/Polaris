@@ -97,6 +97,7 @@ export type ApproveOptions = {
 };
 
 export type UpdateTaskInput = {
+  expectedVersion?: number;
   title?: string;
   prompt?: string;
   targetBotId?: string | null;
@@ -104,6 +105,13 @@ export type UpdateTaskInput = {
   workspacePath?: string | null;
   projectId?: string | null;
   independentReview?: boolean;
+};
+
+export type ExternalReviewInput = {
+  reviewText: string;
+  reviewerBotId: string;
+  reviewerHostId?: string;
+  expectedVersion?: number;
 };
 
 export type HealthFlag = { taskId: string; code: string; detail: string; detectedAt: number };
@@ -126,6 +134,14 @@ const MUTABLE_TASK_COLUMNS = new Set([
 function newId(prefix: string): string { return `${prefix}_${randomUUID().replaceAll("-", "")}`; }
 
 type DispatchRow = { id: string; owner_id: string; priority: number; updated_at: number; version: number };
+type ReviewFollowUp = {
+  kind: "fix" | "complete" | "attention";
+  ownerId: string;
+  taskId: string;
+  version: number;
+  report?: ReviewReport;
+  reason?: string;
+};
 
 export class SuperAgentEngine {
   readonly resources: SuperAgentResources;
@@ -559,7 +575,7 @@ export class SuperAgentEngine {
 
     if (options.autoDispatchAfter !== false && result.task.state === "queued") {
       try {
-        const dispatch = await this.dispatchTask(ownerId, taskId, {}, validate);
+        const dispatch = await this.dispatchTask(ownerId, taskId, { expectedVersion: result.task.version }, validate);
         const fresh = await this.getTask(ownerId, taskId);
         return { ...result, task: fresh, dispatch: { ...dispatch, task: fresh } };
       } catch (err) {
@@ -816,14 +832,13 @@ export class SuperAgentEngine {
       throw err;
     });
 
-    // External side effects (conversation creation + dispatch) happen after creation transaction commits.
-    if (createdResult.created && plan && createdResult.task.state === "planning" && input.autoStart !== false) {
-      const d = await this.dispatchTask(ownerId, createdResult.task.id, {}, validate);
-      return { ...createdResult, task: await this.getTask(ownerId, createdResult.task.id), dispatch: { ...d, task: await this.getTask(ownerId, createdResult.task.id) } };
-    }
-    const shouldAuto = createdResult.created && !plan && createdResult.task.state === "queued";
-    if (shouldAuto) {
-      const dispatch = await this.dispatchTask(ownerId, createdResult.task.id, { ...(input.dispatchRequestId ? { dispatchRequestId: input.dispatchRequestId } : {}) }, validate);
+    // Dispatch is a separate transaction. An intervening edit must not inherit the earlier request.
+    const shouldAuto = plan ? createdResult.task.state === "planning" && input.autoStart !== false : createdResult.task.state === "queued";
+    if (createdResult.created && shouldAuto) {
+      const dispatch = await this.dispatchTask(ownerId, createdResult.task.id, {
+        expectedVersion: createdResult.task.version,
+        ...(!plan && input.dispatchRequestId ? { dispatchRequestId: input.dispatchRequestId } : {}),
+      }, validate);
       const fresh = await this.getTask(ownerId, createdResult.task.id);
       return { ...createdResult, task: fresh, dispatch: { ...dispatch, task: fresh } };
     }
@@ -1034,6 +1049,12 @@ export class SuperAgentEngine {
       }
       // Update binding target before marking attempt (approval hash for manual target checked via scope above).
       const targetBotId = chosen.botId;
+      if (task.kind === "review") {
+        const parent = task.parentId && rowToTask(await this.getRowInTx(task.parentId));
+        if (!parent || parent.ownerId !== ownerId || parent.state !== "reviewing" || parent.reviewerTaskId !== task.id)
+          return { task, dispatched: false, reason: "原任务已不再等待本轮复核。" };
+        if (targetBotId === parent.targetBotId) throw new HubError("reviewer_not_independent", 400);
+      }
       const targetWorkspace = task.workspacePath ?? chosen.workspacePath ?? (this.hooks.resolveBotWorkspace ? undefined : undefined);
 
       // Compute attempt number and stable per-attempt message identity.
@@ -1169,9 +1190,12 @@ export class SuperAgentEngine {
     if (!root.plan || TERMINAL_TASK_STATES.includes(root.state) || root.state === "paused" || root.state === "awaiting_approval") return;
     const rootId = root.id;
     const now = Date.now();
-    const readyToDispatch: Array<{ ownerId: string; taskId: string }> = [];
+    const readyToDispatch: Array<{ taskId: string; version: number }> = [];
 
     await this.db.serial(async () => {
+      // A cancellation may have finished after the plan scan.
+      const current = await this.getRowInTx(rootId);
+      if (current.version !== root.version || current.state !== root.state) return;
       const childRows = await this.db.all<TaskRowDb>("SELECT * FROM sa_tasks WHERE parent_id=? AND kind='subtask' ORDER BY created_at, id", [rootId]);
       const subs = await this.db.all<Record<string, unknown>>("SELECT * FROM sa_subtasks WHERE task_id=? ORDER BY position", [rootId]);
       if (!subs.length) return;
@@ -1206,7 +1230,8 @@ export class SuperAgentEngine {
         }
         for (const key of keysToDispatch) {
           const s = subs.find(x => x.key === key)!;
-          if (s.child_task_id) readyToDispatch.push({ ownerId: root.ownerId, taskId: String(s.child_task_id) });
+          const child = childById.get(String(s.child_task_id));
+          if (child) readyToDispatch.push({ taskId: child.id, version: child.version });
         }
       }
 
@@ -1239,7 +1264,7 @@ export class SuperAgentEngine {
 
     for (const item of readyToDispatch) {
       if (this.stopped) break;
-      await this.dispatchTask(item.ownerId, item.taskId).catch(() => undefined);
+      await this.dispatchTask(root.ownerId, item.taskId, { expectedVersion: item.version }).catch(() => undefined);
     }
   }
 
@@ -1265,7 +1290,7 @@ export class SuperAgentEngine {
 
     let changed = 0;
     const reviewSpawns: Array<{ ownerId: string; parentTaskId: string }> = [];
-    const reviewFollowUps: Array<{ kind: "fix" | "complete" | "attention"; ownerId: string; taskId: string; report?: ReviewReport; reason?: string }> = [];
+    const reviewFollowUps: ReviewFollowUp[] = [];
 
     for (const ownerId of owners) {
       const activeRows = await this.db.serial(() => this.db.all<TaskRowDb>(
@@ -1283,9 +1308,13 @@ export class SuperAgentEngine {
         if (task.state === "reviewing" && task.reviewerTaskId) continue;
         if (!task.messageId || !task.targetBotId) {
           if (task.state === "dispatching") {
-            await this.db.transaction(async () => {
+            const recovered = await this.db.transaction(async () => {
+              const current = await this.getRowInTx(task.id);
+              if (current.version !== task.version || current.message_id || current.state !== "dispatching") return false;
               await this.advanceToInTx(task.id, "queued", { reason: "派发中断且尚无投递消息记录，安全退回队列（幂等键不变）", actor: { kind: "system", id: "reconciler" } });
-            }).then(() => { changed++; }).catch(() => undefined);
+              return true;
+            }).catch(() => false);
+            if (recovered) changed++;
           }
           continue;
         }
@@ -1310,7 +1339,7 @@ export class SuperAgentEngine {
           if (task.state !== target) {
             const ok = await this.db.transaction(async () => {
               const cur = rowToTask(await this.getRowInTx(task.id));
-              if (TERMINAL_TASK_STATES.includes(cur.state) || cur.state === "paused") return false;
+              if (cur.version !== task.version || cur.messageId !== task.messageId) return false;
               await this.advanceToInTx(task.id, target, {
                 reason: evidence.detail,
                 actor: { kind: "system", id: "reconciler" },
@@ -1327,7 +1356,8 @@ export class SuperAgentEngine {
         // Terminal-ish evidence phases: cancelled, finished_ok, failed_clean, uncertain
         await this.db.transaction(async () => {
           const cur = rowToTask(await this.getRowInTx(task.id));
-          if (TERMINAL_TASK_STATES.includes(cur.state) || cur.state === "cancelled") return;
+          // The evidence read above only belongs to this delivery attempt.
+          if (cur.version !== task.version || cur.messageId !== task.messageId) return;
           const now = Date.now();
           if (evidence.phase === "cancelled") {
             await this.db.run("UPDATE sa_execution_attempts SET status='cancelled', finished_at=? WHERE task_id=? AND message_id=?", [now, task.id, task.messageId]);
@@ -1404,19 +1434,27 @@ export class SuperAgentEngine {
       ));
       for (const row of reviewingParents) {
         const parent = rowToTask(row);
-        const reviewTask = rowToTask(await this.getRowInTx(parent.reviewerTaskId!).catch(() => null) as TaskRowDb);
-        if (!reviewTask) {
-          reviewFollowUps.push({ kind: "attention", ownerId, taskId: parent.id, reason: "复核子任务记录不存在，无法确认独立复核结果" });
+        const round = { ownerId, taskId: parent.id, version: parent.version };
+        const reviewRow = await this.db.serial(() => this.db.get<TaskRowDb>(
+          "SELECT * FROM sa_tasks WHERE id=? AND owner_id=? AND parent_id=? AND kind='review'",
+          [parent.reviewerTaskId!, ownerId, parent.id],
+        ));
+        if (!reviewRow) {
+          reviewFollowUps.push({ ...round, kind: "attention", reason: "复核子任务记录不存在，无法确认独立复核结果" });
           continue;
         }
+        const reviewTask = rowToTask(reviewRow);
         if (reviewTask.state === "completed" && reviewTask.result) {
-          const report = parseReviewReport(reviewTask.result, reviewTask.targetBotId ?? reviewTask.id, Date.now());
+          if (!reviewTask.targetBotId || reviewTask.targetBotId === parent.targetBotId) {
+            reviewFollowUps.push({ ...round, kind: "attention", reason: "无法确认复核者独立于执行者，请人工核对。" });
+            continue;
+          }
+          const report = parseReviewReport(reviewTask.result, reviewTask.targetBotId, Date.now());
           const decision = decideReviewOutcome(report, { completedReviewRounds: parent.reviewRound, maxReviewRounds: parent.maxReviewRounds, budgetOk: true });
-          if (decision.action === "complete") reviewFollowUps.push({ kind: "complete", ownerId, taskId: parent.id, report, reason: decision.reason });
-          else if (decision.action === "fix_and_re_review") reviewFollowUps.push({ kind: "fix", ownerId, taskId: parent.id, report, reason: decision.reason });
-          else reviewFollowUps.push({ kind: "attention", ownerId, taskId: parent.id, report, reason: decision.reason });
+          const kind = decision.action === "complete" ? "complete" : decision.action === "fix_and_re_review" ? "fix" : "attention";
+          reviewFollowUps.push({ ...round, kind, report, reason: decision.reason });
         } else if (reviewTask.state === "failed" || reviewTask.state === "cancelled" || reviewTask.state === "needs_attention") {
-          reviewFollowUps.push({ kind: "attention", ownerId, taskId: parent.id, reason: `独立复核任务未成功完成（状态 ${reviewTask.state}），不伪造复核通过。` });
+          reviewFollowUps.push({ ...round, kind: "attention", reason: `独立复核任务未成功完成（状态 ${reviewTask.state}），不伪造复核通过。` });
         }
       }
 
@@ -1477,13 +1515,13 @@ export class SuperAgentEngine {
       });
       await this.db.run("INSERT INTO sa_task_events(task_id,from_state,to_state,reason,actor_type,actor_id,evidence_json,created_at) VALUES(?,NULL,'draft',?,'system','independent-review',?,?)",
         [id, "创建独立复核任务（执行者不得自审）", JSON.stringify({ reviewerBotId: reviewer.botId, executorBotId: parent.targetBotId }), now]);
-      await this.advanceToInTx(id, "queued", { reason: "复核任务已排队，交由独立智能体执行", actor: { kind: "system", id: "independent-review" } });
-      await this.db.run("UPDATE sa_tasks SET reviewer_bot_id=?, reviewer_task_id=?, review_round=review_round+1 WHERE id=?", [reviewer.botId, id, parent.id]);
-      return { taskId: id, dispatch: true };
+      const queued = await this.advanceToInTx(id, "queued", { reason: "复核任务已排队，交由独立智能体执行", actor: { kind: "system", id: "independent-review" } });
+      await this.db.run("UPDATE sa_tasks SET reviewer_bot_id=?, reviewer_task_id=?, review_round=review_round+1, version=version+1, updated_at=? WHERE id=?", [reviewer.botId, id, now, parent.id]);
+      return { taskId: id, dispatch: true, version: queued.version, botId: reviewer.botId };
     });
     if (!created) return false;
     if (created.taskId && created.dispatch) {
-      await this.dispatchTask(ownerId, created.taskId, { botId: (await this.getTask(ownerId, created.taskId)).targetBotId ?? undefined }).catch(() => undefined);
+      await this.dispatchTask(ownerId, created.taskId, { botId: created.botId, expectedVersion: created.version }).catch(() => undefined);
     }
     return true;
   }
@@ -1512,13 +1550,11 @@ export class SuperAgentEngine {
     });
   }
 
-  private async applyReviewDecision(follow: { kind: "fix" | "complete" | "attention"; ownerId: string; taskId: string; report?: ReviewReport; reason?: string }): Promise<boolean> {
+  private async applyReviewDecision(follow: ReviewFollowUp, validate?: () => Promise<unknown>): Promise<boolean> {
     const report = follow.report;
-    let fixPrompt: string | null = null;
-    let fixBotId: string | null = null;
-    await this.tx(follow.ownerId, async () => {
+    const fix = await this.tx(follow.ownerId, async () => {
       const parent = rowToTask(await this.getRowInTx(follow.taskId));
-      if (parent.state !== "reviewing") return;
+      if (parent.state !== "reviewing" || parent.version !== follow.version) throw new HubError("task_version_conflict", 409);
       const reviewArtifact: TaskArtifact | null = report ? { id: newId("art"), kind: "review", title: `独立复核第 ${parent.reviewRound} 轮结论：${report.verdict}`, text: JSON.stringify(report, null, 2), createdAt: Date.now() } : null;
       const deliverables = reviewArtifact ? [...parent.deliverables, reviewArtifact] : parent.deliverables;
       if (reviewArtifact) {
@@ -1534,13 +1570,12 @@ export class SuperAgentEngine {
           evidence: { verifiedResult: true, source: "reviewer_pass", reviewReportSummary: report.summary.slice(0, 500) },
         }, { result: parent.result, deliverables_json: JSON.stringify(deliverables) });
       } else if (follow.kind === "fix" && report && parent.targetBotId) {
-        fixBotId = parent.targetBotId;
-        fixPrompt = buildFixPrompt(report, parent.reviewRound + 1);
-        await this.advanceToInTx(parent.id, "running", {
+        const running = await this.advanceToInTx(parent.id, "running", {
           reason: follow.reason ?? "复核提出修改问题，返回原执行者修复",
           actor: { kind: "reviewer", id: report.reviewerBotId },
           evidence: { reviewRound: parent.reviewRound + 1, issues: report.issues.length },
         }, { deliverables_json: JSON.stringify(deliverables) });
+        return { botId: parent.targetBotId, version: running.version, prompt: buildFixPrompt(report, parent.reviewRound + 1) };
       } else {
         await this.advanceToInTx(parent.id, "needs_attention", {
           reason: follow.reason ?? "独立复核未能确认通过",
@@ -1548,11 +1583,13 @@ export class SuperAgentEngine {
           evidence: { reviewVerdict: report?.verdict ?? "missing" },
         }, { deliverables_json: JSON.stringify(deliverables) });
       }
-    });
-    if (fixPrompt && fixBotId) {
-      await this.sendFollowUpMessage(follow.ownerId, follow.taskId, fixBotId, fixPrompt, `fix-review-${Date.now()}`).catch(async () => {
+    }, validate);
+    if (fix) {
+      await this.sendFollowUpMessage(follow.ownerId, follow.taskId, fix, validate).catch(async () => {
         // If fix dispatch fails cleanly, surface attention instead of silent stall.
         await this.tx(follow.ownerId, async () => {
+          const current = await this.getRowInTx(follow.taskId);
+          if (current.state !== "running" || current.version !== fix.version) return;
           await this.advanceToInTx(follow.taskId, "needs_attention", { reason: "复核修复指令发送失败，请手动重试或检查执行智能体状态", actor: { kind: "system", id: "review-loop" } });
         }).catch(() => undefined);
       });
@@ -1562,9 +1599,12 @@ export class SuperAgentEngine {
   }
 
   /** Sends an additional turn on the task's existing conversation (used for fix-and-re-review loop). */
-  private async sendFollowUpMessage(ownerId: string, taskId: string, botId: string, text: string, requestTag: string): Promise<void> {
+  private async sendFollowUpMessage(ownerId: string, taskId: string, fix: { botId: string; version: number; prompt: string }, validate?: () => Promise<unknown>): Promise<void> {
     const sent = await this.tx(ownerId, async () => {
       const task = rowToTask(await this.getRowInTx(taskId));
+      if (task.state !== "running" || task.version !== fix.version || task.targetBotId !== fix.botId) return;
+      const { botId, prompt: text } = fix;
+      const requestTag = `fix-review-${fix.version}`;
       if (!task.conversationId) throw new HubError("conversation_missing", 409);
       const maxAttemptRow = await this.db.get<{ m: number | null }>("SELECT MAX(attempt_no) AS m FROM sa_execution_attempts WHERE task_id=?", [taskId]);
       const attemptNo = Number(maxAttemptRow?.m ?? 0) + 1;
@@ -1575,9 +1615,10 @@ export class SuperAgentEngine {
          VALUES(?,?,?,?,?,?,?,?,?,'accepted',0,NULL,?,?)`,
         [newId("att"), taskId, task.requestId, attemptNo, botId, task.targetHostId, task.conversationId, clientMsgId, result.message.id, Date.now(), Date.now()],
       );
-      await this.db.run("UPDATE sa_tasks SET message_id=?, retry_count=0 WHERE id=?", [result.message.id, taskId]);
+      await this.db.run("UPDATE sa_tasks SET message_id=?, retry_count=0, version=version+1, updated_at=? WHERE id=?", [result.message.id, Date.now(), taskId]);
       return { event: result.event, conversationId: task.conversationId, messageId: result.message.id };
-    });
+    }, validate);
+    if (!sent) return;
     if (sent.event) this.store.emitCommitted([sent.event]);
     if (this.hooks.announce) {
       const conv = await this.store.conversation(ownerId, sent.conversationId).catch(() => undefined);
@@ -1586,23 +1627,31 @@ export class SuperAgentEngine {
   }
 
   /** For cross-device review orchestrated by a multi-Hub client: apply an external reviewer's report from another Hub. */
-  async submitExternalReview(ownerId: string, taskId: string, input: { reviewText: string; reviewerBotId: string; reviewerHostId?: string }) {
+  async submitExternalReview(ownerId: string, taskId: string, input: ExternalReviewInput, validate?: () => Promise<unknown>) {
     await this.init();
-    if (input.reviewerBotId === (await this.getTask(ownerId, taskId)).targetBotId) {
+    const task = await this.getTask(ownerId, taskId);
+    if (input.expectedVersion !== undefined && input.expectedVersion !== task.version) throw new HubError("task_version_conflict", 409);
+    const reviewer = typeof input.reviewerBotId === "string" ? input.reviewerBotId.trim() : "";
+    if (!reviewer || reviewer === task.targetBotId) {
       throw new HubError("reviewer_not_independent", 400);
     }
-    const report = parseReviewReport(input.reviewText, input.reviewerBotId);
-    const task = await this.getTask(ownerId, taskId);
+    if (typeof input.reviewText !== "string") throw new HubError("invalid_task_action", 400);
+    const report = parseReviewReport(input.reviewText, reviewer);
     if (isTerminalState(task.state) && task.state !== "completed") throw new HubError("task_already_terminal", 409);
+    // A report cannot stand in for approval, a delivery receipt, or an owner's sign-off.
+    if (!["reviewing", "needs_attention", "completed"].includes(task.state) || task.userAcceptedAt != null ||
+        (!task.result?.trim() && !task.deliverables.length)) throw new HubError("task_not_ready_for_review", 409);
     // Ensure task is in reviewing state to apply decision via state machine.
-    if (task.state !== "reviewing") {
-      await this.tx(ownerId, async () => {
-        await this.advanceToInTx(taskId, "reviewing", { reason: "接入跨主机独立复核报告", actor: { kind: "device", id: input.reviewerHostId ?? input.reviewerBotId } });
-      });
-    }
+    const reviewing = task.state === "reviewing" ? task : await this.tx(ownerId, async () => {
+      if ((await this.getRowInTx(taskId)).version !== task.version) throw new HubError("task_version_conflict", 409);
+      if (task.state === "needs_attention" && !await this.db.get(
+        "SELECT 1 FROM sa_execution_attempts WHERE task_id=? AND message_id=? AND status='succeeded'", [taskId, task.messageId],
+      )) throw new HubError("task_not_ready_for_review", 409);
+      return this.advanceToInTx(taskId, "reviewing", { reason: "接入跨主机独立复核报告", actor: { kind: "device", id: input.reviewerHostId ?? reviewer } });
+    }, validate);
     const decision = decideReviewOutcome(report, { completedReviewRounds: task.reviewRound, maxReviewRounds: task.maxReviewRounds, budgetOk: true });
     const kind = decision.action === "complete" ? "complete" : decision.action === "fix_and_re_review" ? "fix" : "attention";
-    await this.applyReviewDecision({ kind, ownerId, taskId, report, reason: decision.reason });
+    await this.applyReviewDecision({ kind, ownerId, taskId, version: reviewing.version, report, reason: decision.reason }, validate);
     return this.taskDetail(ownerId, taskId);
   }
 
@@ -1647,7 +1696,7 @@ export class SuperAgentEngine {
       }, { next_attempt_at: null });
     }, validate);
     if (task.state === "queued" && (options.autoStart !== false)) {
-      const d = await this.dispatchTask(ownerId, taskId);
+      const d = await this.dispatchTask(ownerId, taskId, { expectedVersion: task.version }, validate);
       return { task: d.task, dispatch: d };
     }
     return { task };
@@ -1660,10 +1709,17 @@ export class SuperAgentEngine {
     if (expectedVersion !== undefined && before.version !== expectedVersion) throw new HubError("task_version_conflict",409);
     if (before.state === "completed") throw new HubError("task_already_completed", 409);
 
+    const checkCurrent = async () => {
+      if (Number((await this.getRowInTx(taskId)).version) !== before.version)
+        throw new HubError("task_version_conflict", 409);
+    };
     let stopConfirmed = false;
     let stopError: string | null = null;
     if (before.targetBotId && before.conversationId && ["accepted", "running", "waiting_input"].includes(before.state)) {
       if (this.hooks.stopBot) {
+        // A stop is external. Authorize it before calling the agent, then
+        // recheck the revision when persisting the outcome after the wait.
+        await this.tx(ownerId, checkCurrent, validate);
         try {
           const res = await this.hooks.stopBot(before.targetBotId, { conversationId: before.conversationId, userId: ownerId });
           const stopped = res && typeof res === "object" && "stopped" in (res as Record<string, unknown>) ? (res as { stopped: unknown }).stopped === true : false;
@@ -1673,16 +1729,31 @@ export class SuperAgentEngine {
     }
 
     const task = await this.tx(ownerId, async () => {
+      await checkCurrent();
       const now = Date.now();
-      await this.db.run("UPDATE sa_execution_attempts SET status='cancelled', finished_at=? WHERE task_id=? AND status IN ('prepared','accepted','running')", [now, taskId]);
+      const cancelAttempts = (id: string) => this.db.run(
+        "UPDATE sa_execution_attempts SET status='cancelled', finished_at=? WHERE task_id=? AND status IN ('prepared','accepted','running')",
+        [now, id],
+      );
+      await cancelAttempts(taskId);
       const updated = await this.advanceToInTx(taskId, "cancelled", {
         reason: stopConfirmed ? "用户取消任务，且主机已确认中止当前执行回合" : "用户取消任务（执行端停止指令未确认或尚未开始执行，不会自动重启）",
         actor: { kind: "user", id: ownerId },
         evidence: { stopRequested: Boolean(before.targetBotId && before.conversationId), stopConfirmed, stopError },
       }, { error: null, next_attempt_at: null });
-      // Cancel unfinished subtasks/review children belonging to this parent.
-      await this.db.run("UPDATE sa_tasks SET state='cancelled', updated_at=?, finished_at=? WHERE parent_id=? AND state NOT IN ('completed','failed','cancelled')", [now, now, taskId]);
-      await this.db.run("INSERT INTO sa_task_events(task_id,from_state,to_state,reason,actor_type,actor_id,evidence_json,created_at) SELECT id,'pending','cancelled','父任务取消，级联取消未完成子任务','system','superagent-engine',?,? FROM sa_tasks WHERE parent_id=? AND finished_at=?", [now, now, taskId, now]).catch(() => undefined);
+      const children = await this.db.all<{ id: string }>(
+        "SELECT id FROM sa_tasks WHERE owner_id=? AND parent_id=? AND state NOT IN ('completed','failed','cancelled')",
+        [ownerId, taskId],
+      );
+      for (const child of children) {
+        await cancelAttempts(child.id);
+        await this.advanceToInTx(child.id, "cancelled", {
+          reason: "父任务取消，已取消子任务调度，执行端停止状态未确认",
+          actor: { kind: "system", id: "superagent-engine" },
+          evidence: { parentId: taskId, stopConfirmed: false },
+        }, { next_attempt_at: null });
+        await this.db.run("UPDATE sa_subtasks SET status='cancelled', updated_at=? WHERE task_id=? AND child_task_id=?", [now, taskId, child.id]);
+      }
       await this.resources.auditRaw(ownerId, "task.cancelled", ownerId, taskId, { stopConfirmed, stopError });
       return updated;
     }, validate);
@@ -1772,7 +1843,10 @@ export class SuperAgentEngine {
     }, validate);
     const fresh = task.task;
     if (!task.alreadyActive && options.autoStart !== false) {
-      const d = await this.dispatchTask(ownerId, taskId, { ...(options.confirmSideEffectRetry ? { confirmSideEffectRetry: true } : {}) });
+      const d = await this.dispatchTask(ownerId, taskId, {
+        expectedVersion: fresh.version,
+        ...(options.confirmSideEffectRetry ? { confirmSideEffectRetry: true } : {}),
+      }, validate);
       return { task: d.task, dispatch: d };
     }
     return { task: fresh, alreadyActive: task.alreadyActive };
@@ -1783,6 +1857,10 @@ export class SuperAgentEngine {
     return this.tx(ownerId, async () => {
       const cur = rowToTask(await this.getRowInTx(taskId));
       if (cur.ownerId !== ownerId) throw new HubError("task_not_found", 404);
+      if (patch.expectedVersion !== undefined) {
+        if (!Number.isSafeInteger(patch.expectedVersion) || patch.expectedVersion < 1) throw new HubError("invalid_task_version", 400);
+        if (cur.version !== patch.expectedVersion) throw new HubError("task_version_conflict", 409);
+      }
       if (!EDITABLE_STATES.includes(cur.state)) throw new HubError("task_busy_cannot_edit", 409);
 
       let nextPrompt = patch.prompt !== undefined ? String(patch.prompt).trim() : cur.prompt;

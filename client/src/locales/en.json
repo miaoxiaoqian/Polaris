@@ -9237,6 +9237,7 @@
   "请选择清单和代码块以外的文字。": "Select text outside a checklist or code block.",
   "清单已完成 {0} 项，共 {1} 项": "{0} of {1} checklist items complete",
   "没有待确认的任务": "No tasks need your review",
+  "任务已更新，请核对后重新操作。": "This task changed. Review the latest details before trying again.",
   "执行智能体": "Assigned agent",
   "暂无在线 Agent": "No agents online",
   "请重新选择执行者": "Choose another agent",

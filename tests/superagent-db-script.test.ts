@@ -76,7 +76,10 @@ describe("Host CLI superagent 命令入口", () => {
   it("create 复用 --request-id 幂等键并请求正确路由；无 --yes 拒绝危险 retry", async () => {
     const calls: Array<{ route: string; method?: string; body?: unknown }> = [];
     const fakeClient = {
-      request: async (route: string, method = "GET", body?: unknown) => { calls.push({ route, method, body }); return { ok: true }; },
+      request: async <T>(route: string, method = "GET", body?: unknown) => {
+        calls.push({ route, method, body });
+        return { ok: true } as T;
+      },
     };
     const receipts: string[] = [];
     await runSuperAgentCommand(fakeClient, "create", undefined, { text: "任务内容", "request-id": "fixed-req-id", bot: "bot1" }, id => receipts.push(id));
@@ -90,6 +93,11 @@ describe("Host CLI superagent 命令入口", () => {
     expect(calls[2]?.body).toMatchObject({projectId:"p1", decompose:true, independentReview:true,autoStart:false});
     await runSuperAgentCommand(fakeClient,"memories",undefined,{"project-id":"p1"});
     expect(calls[3]?.route).toBe("/api/superagent/memories?scope=project&scopeId=p1");
+    await runSuperAgentCommand(fakeClient, "dispatch", "task_abc123", { "request-id": "dispatch-once", "expected-version": "7" });
+    expect(calls[4]).toEqual({
+      route: "/api/superagent/tasks/task_abc123/dispatch", method: "POST",
+      body: { dispatchRequestId: "dispatch-once", expectedVersion: 7 },
+    });
     await expect(runSuperAgentCommand(fakeClient, "retry", "task_abc123", {}, undefined)).rejects.toThrow("--yes");
   });
 });

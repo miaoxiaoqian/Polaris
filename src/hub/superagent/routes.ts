@@ -1,5 +1,5 @@
 import { HubError } from "../errors.js";
-import type { SuperAgentEngine, CreateTaskInput, DispatchOptions, ApproveOptions, UpdateTaskInput } from "./engine.js";
+import type { SuperAgentEngine, CreateTaskInput, DispatchOptions, ApproveOptions, UpdateTaskInput, ExternalReviewInput } from "./engine.js";
 
 export type SuperAgentRouteContext = {
   route: string;
@@ -119,6 +119,7 @@ export async function handleSuperAgentRoute(ctx: SuperAgentRouteContext): Promis
       if (method === "GET") { await ctx.reply(200, await engine.taskDetail(ctx.userId, taskId)); return true; }
       if (method === "PATCH" || method === "PUT") {
         const body = (await ctx.readBody()) as UpdateTaskInput;
+        if (!body || typeof body !== "object" || Array.isArray(body)) throw new HubError("invalid_task_action", 400);
         await ctx.reply(200, { task: await engine.updateTask(ctx.userId, taskId, body, ctx.validateInQueue) });
         return true;
       }
@@ -128,7 +129,7 @@ export async function handleSuperAgentRoute(ctx: SuperAgentRouteContext): Promis
     if (seg.length !== 3 || method !== "POST") throw new HubError("method_not_allowed", 405);
     const body = await ctx.readBody(1024 * 1024) as Record<string, unknown>;
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new HubError("invalid_task_action", 400);
-    if (body.expectedVersion !== undefined && !Number.isSafeInteger(body.expectedVersion))
+    if (body.expectedVersion !== undefined && (!Number.isSafeInteger(body.expectedVersion) || Number(body.expectedVersion) < 1))
       throw new HubError("invalid_task_version", 400);
     switch (action) {
       case "accept":
@@ -154,7 +155,7 @@ export async function handleSuperAgentRoute(ctx: SuperAgentRouteContext): Promis
         await ctx.reply(200, await engine.retryTask(ctx.userId, taskId, body, ctx.validateInQueue));
         return true;
       case "review-report":
-        await ctx.reply(200, await engine.submitExternalReview(ctx.userId, taskId, body as { reviewText: string; reviewerBotId: string; reviewerHostId?: string }));
+        await ctx.reply(200, await engine.submitExternalReview(ctx.userId, taskId, body as ExternalReviewInput, ctx.validateInQueue));
         return true;
       case "handoff":
         await ctx.reply(200, { handoff: await engine.createHandoffForTask(ctx.userId, taskId, body as Parameters<SuperAgentEngine["createHandoffForTask"]>[2]) });

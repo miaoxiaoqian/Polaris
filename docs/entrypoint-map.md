@@ -999,6 +999,21 @@ task ID, revision and one-based ordinal. Check `task-checklist.test.ts`,
 `task-note.test.ts`, `checklist-http.test.mjs`, `superagent-cli.test.ts`,
 `task-checklist.spec.ts` and `schedules.spec.ts` for coverage.
 
+Task controls in `client/src/PolarisTasks.tsx` and `src/host-cli/superagent.ts`
+send the reviewed task version as `expectedVersion`. CLI approvals, dispatch,
+pause, resume, cancel and retry accept `--expected-version`. Delivery decisions
+require it. Keep this field separate from the inbox `revision`. A follow-up
+dispatch in `src/hub/superagent/engine.ts` must carry the version committed by
+that operation and recheck the caller's session. Cover interleaved updates in
+`superagent-engine.test.ts`, `superagent-cli.test.ts`, `superagent-db-script.test.ts`
+and `task-review.spec.ts`.
+
+The same engine reconciles delivery evidence against the task version and
+message ID. Keep cancellation, child state changes and execution records in
+one transaction. For independent reviews check the actual recipient, parent
+and review round. See `src/hub/superagent/routes.ts` for optional version
+checks on direct task edits and incoming reports.
+
 Task categories are optional personal metadata on the same task ID.
 `board.ts` migrates the field and `list.ts` applies category and status
 filters before pagination. Cover both empty and omitted values with
