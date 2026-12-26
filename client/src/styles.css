@@ -197,6 +197,17 @@ html[data-keyboard-open="true"] .share-inbox-button:not([data-reviewing]){displa
 /* Pagination owns a separate flex row, outside the scrolling reader. Long
    excerpts must never pass behind the navigation controls. */
 .search-results{min-height:0}
+/* Keep the first message visible before the reader asks for filters. */
+.search-filters.phone-search-filters{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;align-items:center;padding:10px 12px 0;margin:8px 0 12px}
+.phone-search-filters .search-keywords{min-width:0}
+.phone-search-filters input:not([type=checkbox]),.phone-search-filters select,.phone-search-filters>.primary{min-height:44px}
+.phone-search-filters>.primary{grid-area:1/2}
+.phone-search-options{grid-column:1/-1;min-width:0}
+.phone-search-options>summary{cursor:pointer;line-height:44px;min-height:44px;font-size:14px}
+.phone-search-options small{font-size:inherit;color:var(--focus)}
+.phone-search-options>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,144px),1fr));gap:10px;padding:0 0 8px}
+.phone-search-options label{min-width:0}
+.phone-search-options label:has(select,input[type=checkbox]){grid-column:1/-1;min-height:44px}
 .search-pagination{display:flex;flex:0 0 auto;min-width:0;align-items:center;justify-content:space-between;gap:12px;background:var(--bg);padding:10px 24px;border-top:1px solid var(--border);font-size:12px}
 .search-pagination>span{white-space:nowrap}
 .search-pagination button{min-height:44px;min-width:72px;padding:8px 12px;border:1px solid var(--border);background:var(--raised)}

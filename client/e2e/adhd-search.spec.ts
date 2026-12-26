@@ -132,10 +132,10 @@ test("ADHD searches keep keyboard focus, independent filters and stale responses
   let unblock = () => {};
   try {
     const a = pane(page, s.chats[0]!.id), b = pane(page, s.chats[1]!.id);
-    await a.locator(".composer textarea").focus(); await page.keyboard.press("Meta+f"); await expect(input(a)).toBeFocused();
+    await a.locator(".composer textarea").focus(); await page.keyboard.press("ControlOrMeta+f"); await expect(input(a)).toBeFocused();
     await expect(b.locator(".search-results")).toHaveCount(0);
     await input(a).fill("预算"); await input(a).press("Enter"); await expect(hits(a)).toHaveCount(3);
-    await b.locator(".composer textarea").focus(); await page.keyboard.press("Control+f"); await expect(input(b)).toBeFocused();
+    await b.locator(".composer textarea").focus(); await page.keyboard.press("ControlOrMeta+f"); await expect(input(b)).toBeFocused();
     await input(b).fill("独有内容"); await input(b).press("Enter"); await expect(hits(b)).toHaveCount(1);
     await a.locator(".pane-search-options>summary").click();
     await a.getByLabel("搜索开始日期", { exact: true }).click(); await expect(a.getByLabel("搜索开始日期", { exact: true })).toBeFocused();
@@ -146,7 +146,22 @@ test("ADHD searches keep keyboard focus, independent filters and stale responses
     await page.setViewportSize({ width: 700, height: 900 });
     await page.setViewportSize({ width: 1360, height: 900 });
     await expect(input(a)).not.toBeFocused();
-    await input(b).focus(); await page.keyboard.press("Escape"); await expect(trigger(b)).toBeFocused(); await expect(trigger(b)).toHaveCSS("outline-style", "none"); await expect(trigger(b)).not.toHaveCSS("box-shadow", "none"); await expect(input(a)).toHaveValue("预算");
+    await input(b).focus(); await page.keyboard.press("Escape");
+    await expect(trigger(b)).toBeFocused();
+    await expect(trigger(b)).toHaveCSS("outline-style", "none");
+    await expect(trigger(b)).not.toHaveCSS("box-shadow", "none");
+    await expect(input(a)).toHaveValue("预算");
+    await page.emulateMedia({ forcedColors: "active" });
+    if (await page.evaluate(() => matchMedia("(forced-colors: active)").matches)) {
+      await expect(trigger(b)).toHaveCSS("outline-style", "solid");
+      await expect(trigger(b)).toHaveCSS("outline-width", "2px");
+    }
+    await page.emulateMedia({ forcedColors: "none" });
+    await trigger(b).click(); await expect(input(b)).toBeFocused();
+    await b.getByRole("button", { name: "关闭搜索", exact: true }).click();
+    await expect(trigger(b)).toBeFocused();
+    await expect(trigger(b)).toHaveCSS("box-shadow", "none");
+    await expect(trigger(b)).toHaveCSS("outline-style", "none");
     let ready!: () => void; const entered = new Promise<void>(resolve => { ready = resolve; });
     const hold = new Promise<void>(resolve => { unblock = resolve; });
     await page.route("**/api/search/page?**", async route => {
@@ -231,7 +246,8 @@ test("a long search result reveals the matching word and yields to subsequent re
     await s.hub.store.publishBotMessage("alpha", { conversationId: s.chats[0]!.id, blocks: [{ type: "text", text: "目标词在开头\n\n" + Array.from({ length: 120 }, (_, i) => `第 ${i} 段：这是一段用于验证历史阅读的详细说明。`).join("\n\n") }], status: "complete" });
     await search(a, "目标词在开头"); await expect(hits(a)).toHaveCount(1); await hits(a).first().click();
     await expect.poll(() => a.evaluate(node => {
-      const range = [...(CSS.highlights.get("conversation-search-match") ?? [])].find(r => node.contains(r.startContainer));
+      const range = [...(CSS.highlights.get("conversation-search-match") ?? [])]
+        .find((r): r is Range => r instanceof Range && node.contains(r.startContainer));
       const viewport = node.querySelector(".message-scroll")!.getBoundingClientRect(), rect = range?.getBoundingClientRect();
       return !!rect && rect.top >= viewport.top && rect.bottom <= viewport.bottom;
     })).toBe(true);

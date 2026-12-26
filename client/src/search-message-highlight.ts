@@ -33,6 +33,51 @@ function textRanges(target: Element, query: string): Range[] {
   return ranges;
 }
 
+// WebKit may repaint a long message for each registered range, including
+// matches far off screen. Cache their vertical positions relative to the
+// reply and move a small overscan window without searching the text again.
+function paintMatches(highlight: Highlight, ranges: Range[], message: Element, view: HTMLElement) {
+  if (ranges.length <= 32) {
+    for (const range of ranges) highlight.add(range);
+    return;
+  }
+  let offsets: { top: number; bottom: number }[] | undefined, frame = 0;
+  const update = () => {
+    frame = 0;
+    const origin = message.getBoundingClientRect().top;
+    const box = view.getBoundingClientRect();
+    const top = box.top - origin - 64, bottom = box.bottom - origin + 64;
+    offsets ??= ranges.map(range => {
+      const rect = range.getBoundingClientRect();
+      return { top: rect.top - origin, bottom: rect.bottom - origin };
+    });
+    offsets.forEach((hit, index) => {
+      const range = ranges[index]!;
+      const show = hit.bottom > top && hit.top < bottom;
+      if (show === highlight.has(range)) return;
+      if (show) highlight.add(range);
+      else highlight.delete(range);
+    });
+  };
+  const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
+  const remeasure = () => { offsets = undefined; schedule(); };
+  const layout = new ResizeObserver(remeasure);
+  // Text can reflow in a fixed-height block without resizing its container.
+  const styles = new MutationObserver(remeasure);
+  styles.observe(message, { subtree: true, attributeFilter: ["class", "style", "open"] });
+  styles.observe(document.documentElement, { attributeFilter: ["style"] });
+  layout.observe(message); layout.observe(view);
+  view.addEventListener("scroll", schedule, { passive: true });
+  // An inner scroll (e.g. a code block) moves words within the reply.
+  message.addEventListener("scroll", remeasure, true);
+  schedule();
+  return () => {
+    styles.disconnect(); layout.disconnect(); cancelAnimationFrame(frame);
+    view.removeEventListener("scroll", schedule);
+    message.removeEventListener("scroll", remeasure, true);
+  };
+}
+
 /** Paint only the located message. No DOM replacement, selection change or
  * copied-text mutation; each pane removes only the ranges it owns. */
 export function useSearchMessageHighlight(root: RefObject<HTMLElement | null>, messageId: string | undefined, query: string | undefined, locate: (range: Range) => void) {
@@ -44,14 +89,21 @@ export function useSearchMessageHighlight(root: RefObject<HTMLElement | null>, m
     const highlight = registry.get(name) ?? new Highlight();
     registry.set(name, highlight);
     let ranges: Range[] = [], frame = 0, revealFrame = 0, revealed = false;
-    const clear = () => { for (const range of ranges) highlight.delete(range); ranges = []; };
+    let painted: Element | null = null;
+    let stopTracking: (() => void) | undefined;
+    const clear = () => {
+      stopTracking?.(); stopTracking = undefined;
+      for (const range of ranges) highlight.delete(range);
+      ranges = [];
+    };
     const paint = () => {
       frame = 0; clear();
       const id = CSS.escape(messageId);
       const target = node.querySelector(`[data-message-id="${id}"] .message-blocks, [data-background-message-id="${id}"] .background-task-name, [data-steer-message-id="${id}"] .message-blocks`);
+      painted = target;
       if (!target) return;
       ranges = textRanges(target, query);
-      for (const range of ranges) highlight.add(range);
+      stopTracking = paintMatches(highlight, ranges, target, node);
       if (ranges.length && !revealed && !revealFrame) {
         // Let virtual row measurement/positioning commit before refining the
         // location to the actual word (a long reply may be taller than a pane).
@@ -64,9 +116,17 @@ export function useSearchMessageHighlight(root: RefObject<HTMLElement | null>, m
         });
       }
     };
-    // Virtual rows and asynchronous Markdown can mount after the location
-    // request. Observe only this pane, and coalesce mutations into one paint.
-    const observer = new MutationObserver(() => { if (!frame) frame = requestAnimationFrame(paint); });
+    // Virtual rows and Markdown may arrive late. Once mounted, streaming
+    // elsewhere must not rebuild every range in a long reply. Moving the
+    // target can collapse live ranges even if it is immediately reinserted.
+    const observer = new MutationObserver(records => {
+      if (frame) return;
+      const target = painted;
+      if (target && node.contains(target) && !records.some(record =>
+        target.contains(record.target) || [...record.removedNodes].some(removed => removed.contains(target))
+      )) return;
+      frame = requestAnimationFrame(paint);
+    });
     observer.observe(node, { childList: true, subtree: true, characterData: true });
     paint();
     return () => {

@@ -18,6 +18,7 @@ for (const view of ["search", "files"] as const) for (const mode of ["duplicate"
     const peer = await context.newPage();
     let online = true, closePeer = () => {}, release = () => {}, held = false, syncs = 0, receivedTombstones = 0;
     try {
+      await hub.profile.update({ name: "示例电脑", revision: (await hub.profile.read()).revision });
       await hub.store.db.run("INSERT INTO bots(id,name,secret_hash) VALUES('bot','Deletion fixture','fixture')");
       const chat = await hub.store.createConversation("owner", ["bot"], "Shared deletion", "chat");
       const bytes = Buffer.from("shared deletion file"), name = "shared-witness.txt";
@@ -43,7 +44,9 @@ for (const view of ["search", "files"] as const) for (const mode of ["duplicate"
       await waitForClientOnline(page); await showDisconnectedBots(page); await selectConversation(page, chat.title);
       await peer.goto(url); await waitForClientOnline(peer); await selectConversation(peer, chat.title);
       await peer.evaluate(async () => {
-        const { ClientCache } = await import("/src/storage.ts"), apply = ClientCache.prototype.apply;
+        const storagePath = "/src/storage.ts";
+        const { ClientCache }: typeof import("../src/storage.js") = await import(storagePath);
+        const apply = ClientCache.prototype.apply;
         (window as any).__duplicateDeletions = 0;
         ClientCache.prototype.apply = async function(...args: Parameters<typeof apply>) {
           const result = await apply.apply(this, args);
@@ -62,7 +65,10 @@ for (const view of ["search", "files"] as const) for (const mode of ["duplicate"
       }
       await expect(rows).toHaveCount(1);
       const previousSyncs = syncs;
-      if (mode === "offline") { online = false; closePeer(); await expect(peer.locator(".offline-banner")).toBeVisible(); }
+      if (mode === "offline") {
+        online = false; closePeer();
+        await expect(peer.locator(".desktop-offline-notice").getByRole("status")).toContainText("已断开");
+      }
       await hub.store.deleteMessages("owner", chat.id, { messageIds: [message.id] });
       // Writer's rendered removal proves its shared IndexedDB transaction committed.
       await expect(page.locator(`[data-message-id="${message.id}"]`)).toHaveCount(0);

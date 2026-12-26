@@ -1856,7 +1856,14 @@ recovery and the first page script budget.
   that row; ADHD panes consume no additional device inset. Browser `search`
   and `adhd-search` cover scrolling, small English layouts and page navigation.
   See [pagination containment](client/history-search-pagination-2026-11-14.md).
-  Tests: `client-search-highlight`, browser `search` / `deletion-result-sync`.
+  On phones, the keyword and submit button share a row. The disclosure
+  keeps pending Bot, date and attachment filters until submission. On opening
+  a result, chat and split view use `search-message-highlight.ts` to locate
+  the first visible match of the applied query. Only mutations of the target,
+  its removal or remount need to refresh its text ranges.
+  Tests include `client-search-highlight`, browser `search`, `adhd-search`,
+  `message-focus` and `deletion-result-sync`. See the
+  [phone and desktop checks](polaris/10-testing.md#搜索历史消息与未读列表).
   Existing `search` and `mobile-im` journeys check result navigation and return
   behavior. [Original context fix](client/search-context-2026-10-12.md),
   [conversation search](client/conversation-search-2026-10-13.md).

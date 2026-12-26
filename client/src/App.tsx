@@ -575,6 +575,7 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
     return () => { for (const cleanup of cleanups) cleanup(); flushAll(); };
   }, []);
   const pendingComposerFocus = useRef<string | undefined>(undefined);
+  const pendingSearchReturn = useRef<string | undefined>(undefined);
   const readTail = useRef<HTMLSpanElement>(null);
   const scroll = useRef<HTMLDivElement>(null), queuedRows = useRef<HTMLDivElement>(null), historyRows = useRef<HTMLDivElement>(null); const composer = useRef<HTMLTextAreaElement>(null);
   const designDraftNotice = useRef<HTMLDivElement>(null);
@@ -1360,14 +1361,15 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
     });
     return () => { cancelAnimationFrame(frame); cancelAnimationFrame(settle); };
   }, [focusTarget, selected, displayedMessages, rowAnchor, virtualizer, chatVisible, searchResults]);
-  useSearchMessageHighlight(scroll, pane && chatVisible && searchResults === undefined && focusTarget?.conversationId === selected ? focusTarget.messageId : undefined, focusTarget?.searchQuery, range => {
+  useSearchMessageHighlight(scroll, chatVisible && searchResults === undefined && focusTarget?.conversationId === selected ? focusTarget.messageId : undefined, focusTarget?.searchQuery, range => {
     const node = scroll.current, positioned = focusPosition.current;
     if (!node || !positioned || positioned.target !== focusTarget || positioned.released) return;
-    // Retire index centering before locating a word inside a very tall reply.
-    // Reader gestures already release the request and always take precedence.
-    positioned.released = true;
     const word = range.getBoundingClientRect(), viewport = node.getBoundingClientRect();
-    const delta = word.top < viewport.top || word.bottom > viewport.bottom ? word.top - viewport.top - node.clientHeight / 3 : 0;
+    // A short result stays centered if preceding rows change. Only take over
+    // positioning when the match would be outside the visible part of a reply.
+    if (word.top >= viewport.top && word.bottom <= viewport.bottom) return;
+    positioned.released = true;
+    const delta = word.top - viewport.top - node.clientHeight / 3;
     virtualizer.scrollToOffset(node.scrollTop + readingScroll.shift + delta);
   });
   useLayoutEffect(() => { const conversationId = selected; return () => { void flushDraft.current(conversationId); }; }, [selected]);
@@ -1937,7 +1939,7 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
   };
   const exitHistorySearch = () => {
     if (phone) openMobileHome();
-    else { closeSearch(); requestAnimationFrame(() => (conversationSearchTrigger.current ?? composer.current)?.focus({ preventScroll: true })); }
+    else { pendingSearchReturn.current = selected; closeSearch(); }
   };
   const browseBotConversations = (botId: string) => {
     mobileScroll.current.messages = 0;
@@ -2247,6 +2249,15 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
   // Only entry/visibility changes autofocus; focusing a date field in another
   // pane must not send focus back to its keyword input.
   useLayoutEffect(() => { if (searching && !phone && keyboardActive) searchInput.current?.focus(); }, [searching, searchConversation?.id, phone, visible]);
+  // Restore on commit. Waiting a frame can steal the next keystrokes from
+  // the sidebar or another pane after the reader has already moved on.
+  useLayoutEffect(() => {
+    if (searching || pendingSearchReturn.current === undefined) return;
+    const previous = pendingSearchReturn.current;
+    pendingSearchReturn.current = undefined;
+    if (phone || !keyboardActive || selected !== previous || document.activeElement !== document.body) return;
+    (conversationSearchTrigger.current ?? composer.current)?.focus({ preventScroll: true });
+  }, [searching, phone, keyboardActive, selected]);
   const searchCurrentConversation = () => {
     if (!current) return;
     if (searching && searchConversation?.id === current.id) { searchInput.current?.focus(); searchInput.current?.select(); return; }
@@ -2418,7 +2429,29 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
   // the duplicate generic retry error; retain auth, TLS, message and local errors.
   const duplicatePaneRetry = !connection.isRevoked && !connection.isPairingRequired && !connection.isReadOnly && !connection.isAuthRejected && !connection.isClosed && state.status !== "online"
     && (state.error === t("暂时无法连接「{0}」，正在自动重试。", hostName) || !!state.routeDiagnosis && !state.routeDiagnosis.actionRequired && state.error === state.routeDiagnosis.message);
-  const advancedSearchFilters = <><label>{t("开始日期")}<input type="date" aria-label={t("搜索开始日期")} value={searchFrom} onChange={(e) => setSearchFrom(e.target.value)}/></label><label>{t("结束日期")}<input type="date" aria-label={t("搜索结束日期")} value={searchTo} onChange={(e) => setSearchTo(e.target.value)}/></label><label><input type="checkbox" checked={searchFiles} onChange={(e) => setSearchFiles(e.target.checked)}/>{t("含附件")}</label></>;
+  const searchActionLabel = pane || phone ? t("搜索") : t("应用筛选");
+  const renderSearchFilters = () => {
+    const count = [!searchConversation && searchBot, searchFrom, searchTo, searchFiles].filter(Boolean).length;
+    const fields = <>
+      {!searchConversation && <label>Bot<select aria-label={t("搜索 Bot")} value={searchBot} onChange={(e) => setSearchBot(e.target.value)}><option value="">{t("全部")}</option>{state.bots.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></label>}
+      <label>{t("开始日期")}<input type="date" aria-label={t("搜索开始日期")} value={searchFrom} onChange={(e) => setSearchFrom(e.target.value)}/></label>
+      <label>{t("结束日期")}<input type="date" aria-label={t("搜索结束日期")} value={searchTo} onChange={(e) => setSearchTo(e.target.value)}/></label>
+      <label><input type="checkbox" checked={searchFiles} onChange={(e) => setSearchFiles(e.target.checked)}/>{t("含附件")}</label>
+    </>;
+    const submit = <button className="primary" type="submit">{searchActionLabel}</button>;
+    return <form className={phone ? "search-filters phone-search-filters" : "search-filters"} onSubmit={search}>
+      <label className="search-keywords">{!phone && t("关键词")}
+        <input ref={searchInput} aria-label={t("搜索关键词")} placeholder={phone ? t("搜索关键词") : undefined}
+          maxLength={256} value={query} onChange={e => setQuery(e.target.value)}/>
+      </label>
+      {phone && submit}
+      {pane || phone ? <details className={phone ? "phone-search-options" : "pane-search-options"}>
+        <summary>{t("筛选条件")}{count > 0 && <small> · {count}</small>}</summary>
+        <div>{fields}</div>
+      </details> : fields}
+      {!phone && submit}
+    </form>;
+  };
   const searchScope = searchConversation ? t("搜索范围：{0} · {1}", hostName, conversations.find(c => c.id === searchConversation.id)?.title ?? searchConversation.title) : t("搜索范围：{0} · 全部对话", hostName);
   useEffect(() => { setDetailBot(undefined); }, [selected]);
   const openGroupRemoteSession = useCallback((hostId: string, conversationId: string) => shell?.mobileSelect(hostId, { kind: "select", conversationId }), [shell?.mobileSelect]);
@@ -3543,7 +3576,7 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
     {conversationNoticesOpen && <CreationDialog title={t("会话提示")} showHost={false} closeLabel={t("关闭会话提示")} returnFocus={conversationNoticesTrigger} close={() => setConversationNoticesOpen(false)}>
       {hasConversationNotices ? conversationNotices : <p>{t("暂无会话提示")}</p>}
     </CreationDialog>}
-    {searchResults ? <><section className="search-results" ref={searchPanel} aria-busy={searchBusy}><header><h2 aria-live="polite">{searchBusy ? t("正在搜索…") : historySearch.page || historySearch.hasNext ? t("搜索结果 · 本页 {0} 条", searchResults.length) : t("搜索结果 · {0}", searchResults.length)}</h2><button className="icon-button" aria-label={t("关闭搜索")} onClick={exitHistorySearch}><X size={18}/></button></header><form className="search-filters" onSubmit={search}><label className="search-keywords">{t("关键词")}<input ref={searchInput} aria-label={t("搜索关键词")} maxLength={256} value={query} onChange={(e) => setQuery(e.target.value)}/></label>{!searchConversation && <label>Bot<select aria-label={t("搜索 Bot")} value={searchBot} onChange={(e) => setSearchBot(e.target.value)}><option value="">{t("全部")}</option>{state.bots.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></label>}{pane ? <details className="pane-search-options"><summary>{t("筛选条件")}{(searchFrom || searchTo || searchFiles) && <small> · {[!!searchFrom, !!searchTo, searchFiles].filter(Boolean).length}</small>}</summary><div>{advancedSearchFilters}</div></details> : advancedSearchFilters}<button className="primary" type="submit">{pane ? t("搜索") : t("应用筛选")}</button></form>{historySearch.params !== searchParams && <p className="muted" role="status">{t("筛选条件已修改，点击“应用筛选”更新结果。")}</p>}{searchError ? <p className="error-text" role="alert">{searchError}</p> : !searchBusy && !searchResults.length ? <p className="muted">{t("没有找到匹配的消息。试试其他关键词或放宽筛选条件。")}</p> : null}{searchResults.map((m) => <button key={m.id} onClick={() => { setFocusTarget({ conversationId: m.conversationId, messageId: m.id, searchQuery: pane ? historySearch.appliedQuery : undefined }); closeSearch(); }}><strong>{conversations.find((c) => c.id === m.conversationId)?.title}</strong><p><SearchExcerpt excerpt={m.excerpt} query={historySearch.appliedQuery}/></p><small>{new Date(m.createdAt).toLocaleString()}</small></button>)}</section>{(historySearch.page > 0 || historySearch.hasNext) && <nav className="search-pagination" aria-label={t("搜索翻页")}><button type="button" disabled={searchBusy || historySearch.page === 0} onClick={() => historySearch.turnPage(-1)}>{t("上一页")}</button><span>{t("第 {0} 页", historySearch.page + 1)}</span><button type="button" disabled={searchBusy || !historySearch.hasNext} onClick={() => historySearch.turnPage(1)}>{t("下一页")}</button></nav>}</>
+    {searchResults ? <><section className="search-results" ref={searchPanel} aria-busy={searchBusy}><header><h2 aria-live="polite">{searchBusy ? t("正在搜索…") : historySearch.page || historySearch.hasNext ? t("搜索结果 · 本页 {0} 条", searchResults.length) : t("搜索结果 · {0}", searchResults.length)}</h2><button className="icon-button" aria-label={t("关闭搜索")} onClick={exitHistorySearch}><X size={18}/></button></header>{renderSearchFilters()}{historySearch.params !== searchParams && <p className="muted" role="status">{t("筛选条件已修改，点击“{0}”更新结果。", searchActionLabel)}</p>}{searchError ? <p className="error-text" role="alert">{searchError}</p> : !searchBusy && !searchResults.length ? <p className="muted">{t("没有找到匹配的消息。试试其他关键词或放宽筛选条件。")}</p> : null}{searchResults.map((m) => <button key={m.id} onClick={() => { setFocusTarget({ conversationId: m.conversationId, messageId: m.id, searchQuery: historySearch.appliedQuery }); closeSearch(); }}><strong>{conversations.find((c) => c.id === m.conversationId)?.title}</strong><p><SearchExcerpt excerpt={m.excerpt} query={historySearch.appliedQuery}/></p><small>{new Date(m.createdAt).toLocaleString()}</small></button>)}</section>{(historySearch.page > 0 || historySearch.hasNext) && <nav className="search-pagination" aria-label={t("搜索翻页")}><button type="button" disabled={searchBusy || historySearch.page === 0} onClick={() => historySearch.turnPage(-1)}>{t("上一页")}</button><span>{t("第 {0} 页", historySearch.page + 1)}</span><button type="button" disabled={searchBusy || !historySearch.hasNext} onClick={() => historySearch.turnPage(1)}>{t("下一页")}</button></nav>}</>
     : selected ? <div ref={scroll} tabIndex={-1} className="message-scroll" data-hold-root={visible && phone && chatVisible && searchResults === undefined || undefined} onWheel={(event) => { if (!event.currentTarget.contains(event.target as Node)) return; if (event.deltaY < 0) readHistory(); else if (event.deltaY > 0) readTowardLatest(); }}
       onTouchStart={(event) => { if (!event.currentTarget.contains(event.target as Node)) return; finishTouch(); touchY.current = event.touches[0]?.clientY; scrollingTowardLatest.current = false;
         // The touch target can leave the DOM during a server acknowledgement.

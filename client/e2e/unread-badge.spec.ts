@@ -40,26 +40,26 @@ test('Dock count excludes archived conversations and their topics without erasin
       for (let i = 0; i < count; i++) await hub.store.publishBotMessage('bot', { conversationId: chat.id, blocks: [{ type: 'text', text: `Unread ${i}` }] });
     }
     await hub.store.publishBotMessage('bot', { conversationId: active.id, blocks: [{ type: 'text', text: 'Real unread message' }] });
-    await expect(page).toHaveTitle('(54) TaroBird', { timeout: 20_000 });
+    await expect(page).toHaveTitle('(54) Polaris', { timeout: 20_000 });
     await setArchived(archived.id, true);
     await setArchived(group.id, true);
     await expect(page.locator(`.sidebar [data-conversation-id="${archived.id}"]`)).toHaveCount(0);
     await expect(page.locator(`.sidebar [data-conversation-id="${group.id}"]`)).toHaveCount(0);
-    await expect(page).toHaveTitle('(1) TaroBird');
+    await expect(page).toHaveTitle('(1) Polaris');
     await expect.poll(() => page.evaluate(() => (window as any).__badgeCounts.at(-1))).toBe(1);
     await selectConversation(page, active.title); await page.getByRole('textbox', { name: '消息', exact: true }).focus();
-    await expect(page).toHaveTitle('TaroBird');
+    await expect(page).toHaveTitle('Polaris');
     await expect.poll(() => page.evaluate(() => (window as any).__badgeCounts.at(-1))).toBe(0);
     // Restore reveals retained unread history; counting is not mark-all-read.
     await setArchived(archived.id, false);
     await setArchived(group.id, false);
-    await expect(page).toHaveTitle('(53) TaroBird');
+    await expect(page).toHaveTitle('(53) Polaris');
     await expect.poll(() => page.evaluate(() => (window as any).__badgeCounts.at(-1))).toBe(53);
     await setArchived(archived.id, true);
     await setArchived(group.id, true);
-    await expect(page).toHaveTitle('TaroBird');
+    await expect(page).toHaveTitle('Polaris');
     await page.reload(); await waitForClientOnline(page);
-    await expect(page).toHaveTitle('TaroBird');
+    await expect(page).toHaveTitle('Polaris');
     await expect.poll(() => page.evaluate(() => (window as any).__badgeCounts.at(-1))).toBe(0);
   } finally { await page.close(); await server.close(); await hub.close(); await rm(root, { recursive: true, force: true }); }
 });

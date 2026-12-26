@@ -8,6 +8,7 @@ import { HubServer } from "../../src/hub/server.js";
 import { preparePairing } from "./fixtures/pairing-invite.js";
 import { clickAppAction } from "./fixtures/desktop-actions.js";
 import { openMobileHome, setListOption } from "./fixtures/mobile.js";
+import { useClassicDesktop } from "./fixtures/settings.js";
 
 test.use({ serviceWorkers: "block" });
 const workspace = (page: Page) => page.locator(".host-workspace:not([hidden])");
@@ -57,6 +58,7 @@ test("desktop sidebar Unread filter lists unread across bots, hosts, folders and
     await new ConversationFolders(b.store.db).change("owner", { type: "create", id: "ops", name: "Ops", conversationId: bRead[0]!.id, revision: 0 });
 
     await pair(page, a, "macmini");
+    await useClassicDesktop(page);
     await pair(page, b, "studio-b", true);
 
     // Visit read conversations on both hosts so both workspaces are mounted with a read selection.
@@ -78,7 +80,7 @@ test("desktop sidebar Unread filter lists unread across bots, hosts, folders and
     const unreadChip = filterGroup.getByRole("button", { name: /^未读/ });
 
     // Total equals title and excludes archived unread.
-    await expect(page).toHaveTitle("(3) TaroBird", { timeout: 20_000 });
+    await expect(page).toHaveTitle("(3) Polaris", { timeout: 20_000 });
     await expect(unreadChip.locator(".sidebar-unread-total")).toHaveText("3");
     await expect(allChip).toHaveAttribute("aria-pressed", "true");
 
@@ -119,7 +121,7 @@ test("desktop sidebar Unread filter lists unread across bots, hosts, folders and
     // Open Gamma Unread (on previously visited studio-b): it marks read, total drops from 3 to 2, row stays visible while open!
     await sidebar(page).locator(`[data-conversation-id="${unreadB.id}"]`).click();
     await expect(workspace(page).getByRole("heading", { name: "Gamma Unread", exact: true })).toBeVisible();
-    await expect(page).toHaveTitle("(2) TaroBird", { timeout: 20_000 });
+    await expect(page).toHaveTitle("(2) Polaris", { timeout: 20_000 });
     await expect(unreadChip.locator(".sidebar-unread-total")).toHaveText("2");
     await expect(sidebar(page).locator(`[data-conversation-id="${unreadB.id}"]`)).toBeVisible();
     await expect(sidebar(page).locator(`[data-conversation-id="${unreadB.id}"]`)).toHaveAttribute("aria-current", "page");
@@ -134,7 +136,7 @@ test("desktop sidebar Unread filter lists unread across bots, hosts, folders and
     // Navigate to Alpha Unread (on macmini): Gamma Unread leaves the list; Alpha Unread marks read, total drops to 0!
     await sidebar(page).locator(`[data-conversation-id="${unreadA.id}"]`).click();
     await expect(workspace(page).getByRole("heading", { name: "Alpha Unread", exact: true })).toBeVisible();
-    await expect(page).toHaveTitle("TaroBird", { timeout: 20_000 });
+    await expect(page).toHaveTitle("Polaris", { timeout: 20_000 });
     await expect(unreadChip.locator(".sidebar-unread-total")).toHaveCount(0);
     await expect(sidebar(page).locator(`[data-conversation-id="${unreadB.id}"]`)).toHaveCount(0);
     await expect(sidebar(page).locator(`[data-conversation-id="${unreadA.id}"]`)).toBeVisible();
@@ -170,6 +172,7 @@ test("single-host By Bot Unread view does not render empty state below globally 
     const pinnedChat = await hub.store.createConversation("owner", ["alpha"], "Pinned Unread", "a_pinned");
 
     await pair(page, hub, "macmini");
+    await useClassicDesktop(page);
     await sidebar(page).locator(`[data-conversation-id="${readChat.id}"]`).click();
     await expect(workspace(page).getByRole("heading", { name: "Alpha Read", exact: true })).toBeVisible();
 
@@ -180,7 +183,7 @@ test("single-host By Bot Unread view does not render empty state below globally 
     await expect(globalRegion.locator(`[data-conversation-id="${pinnedChat.id}"]`)).toBeVisible();
 
     await hub.store.publishBotMessage("alpha", { conversationId: pinnedChat.id, blocks: [{ type: "text", text: "Pinned ping" }] });
-    await expect(page).toHaveTitle("(1) TaroBird", { timeout: 20_000 });
+    await expect(page).toHaveTitle("(1) Polaris", { timeout: 20_000 });
 
     const filterGroup = sidebar(page).getByRole("group", { name: "筛选会话", exact: true });
     const allChip = filterGroup.getByRole("button", { name: "全部", exact: true });
@@ -203,7 +206,7 @@ test("single-host By Bot Unread view does not render empty state below globally 
     await sidebar(page).getByRole("button", { name: "按 Bot", exact: true }).click();
     await globalRegion.locator(`[data-conversation-id="${pinnedChat.id}"]`).click();
     await expect(workspace(page).getByRole("heading", { name: "Pinned Unread", exact: true })).toBeVisible();
-    await expect(page).toHaveTitle("TaroBird", { timeout: 20_000 });
+    await expect(page).toHaveTitle("Polaris", { timeout: 20_000 });
     await expect(globalRegion.locator(`[data-conversation-id="${pinnedChat.id}"]`)).toBeVisible();
     await expect(sidebar(page).locator(".empty-sidebar")).toHaveCount(0);
 
@@ -237,6 +240,7 @@ test("Unread filter keeps the empty host scope, preserves retained chat on re-cl
     const unreadA = await a.store.createConversation("owner", ["alpha"], "Alpha Unread", "a_unread");
 
     await pair(page, a, "macmini");
+    await useClassicDesktop(page);
     await pair(page, b, "studio-empty", true);
 
     await sidebar(page).locator(`[data-conversation-id="${readA.id}"]`).click();
@@ -249,7 +253,7 @@ test("Unread filter keeps the empty host scope, preserves retained chat on re-cl
     const unreadChip = filterGroup.getByRole("button", { name: /^未读/ });
     const hostSelect = sidebar(page).getByLabel("筛选运行主机", { exact: true });
 
-    await expect(page).toHaveTitle("(2) TaroBird", { timeout: 20_000 });
+    await expect(page).toHaveTitle("(2) Polaris", { timeout: 20_000 });
     await expect(unreadChip.locator(".sidebar-unread-total")).toHaveText("2");
 
     await hostSelect.selectOption({ label: "studio-empty" });
@@ -262,7 +266,7 @@ test("Unread filter keeps the empty host scope, preserves retained chat on re-cl
     await expect(hostSelect).toHaveValue(emptyHost);
     await expect(sidebar(page).locator(`[data-conversation-id="${unreadA.id}"]`)).toHaveCount(0);
     await expect(sidebar(page).locator(".empty-sidebar")).toHaveText("没有未读会话");
-    await expect(page).toHaveTitle("(2) TaroBird");
+    await expect(page).toHaveTitle("(2) Polaris");
 
     await hostSelect.selectOption("");
     await expect(unreadChip.locator(".sidebar-unread-total")).toHaveText("2");
@@ -272,7 +276,7 @@ test("Unread filter keeps the empty host scope, preserves retained chat on re-cl
     // Open Alpha Unread in By Bot layout -> marks read and stays retained.
     await sidebar(page).locator(`[data-conversation-id="${unreadA.id}"]`).click();
     await expect(workspace(page).getByRole("heading", { name: "Alpha Unread", exact: true })).toBeVisible();
-    await expect(page).toHaveTitle("TaroBird", { timeout: 20_000 });
+    await expect(page).toHaveTitle("Polaris", { timeout: 20_000 });
     await expect(sidebar(page).locator(`[data-conversation-id="${unreadA.id}"]`)).toBeVisible();
     await expect(sidebar(page).locator(`[data-conversation-id="${unreadA.id}"] .unread-badge`)).toHaveCount(0);
 
@@ -299,7 +303,9 @@ test("Unread filter keeps the empty host scope, preserves retained chat on re-cl
   }
 });
 
-test("several Hosts: the filters are 全部 / 未读 / 待处理 / 工作中, and the Host menu narrows the list (本主机 removed)", async ({ page }) => {
+for (const modern of [true, false]) test(modern
+  ? "modern Unread shows matches from folded Hosts and restores folds on return"
+  : "classic Host menu narrows the 全部 / 未读 / 待处理 / 工作中 filters", async ({ page }) => {
   // 本主机 was removed (owner, 2026-12-05: 「本主机没什么用，最上面可以选主机的」).
   test.setTimeout(120_000);
   const root = await mkdtemp(path.join(os.tmpdir(), "sidebar-current-host-"));
@@ -319,6 +325,7 @@ test("several Hosts: the filters are 全部 / 未读 / 待处理 / 工作中, an
     const hostSelect = sidebar(page).getByLabel("筛选运行主机", { exact: true });
 
     await pair(page, a, "macmini");
+    if (!modern) await useClassicDesktop(page);
     await pair(page, b, "studio-b", true);
     // Keep the last open conversation on each Host separate from the unread fixtures.
     await row(readB.id).click();
@@ -327,9 +334,30 @@ test("several Hosts: the filters are 全部 / 未读 / 待处理 / 工作中, an
     await expect(workspace(page).getByRole("heading", { name: "Alpha Read", exact: true })).toBeVisible();
     await a.store.publishBotMessage("alpha", { conversationId: unreadA.id, blocks: [{ type: "text", text: "Unread A" }] });
     for (const text of ["Unread B-1", "Unread B-2"]) await b.store.publishBotMessage("gamma", { conversationId: unreadB.id, blocks: [{ type: "text", text }] });
-    await expect(page).toHaveTitle("(3) TaroBird", { timeout: 20_000 });
+    await expect(page).toHaveTitle("(3) Polaris", { timeout: 20_000 });
     await expect(sidebar(page).getByRole("button", { name: "本主机", exact: true })).toHaveCount(0);
     expect(await filterGroup.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+
+    if (modern) {
+      const studio = sidebar(page).getByRole("button", { name: /^studio-b，/ });
+      await expect(hostSelect).toHaveCount(0);
+      await studio.click();
+      await expect(studio).toHaveAttribute("aria-expanded", "false");
+      await expect(row(unreadB.id)).toHaveCount(0);
+      await unreadChip.click();
+      await expect(row(unreadB.id)).toBeVisible();
+      await expect(row(unreadA.id)).toBeVisible();
+      await expect(row(readA.id)).toHaveCount(0);
+      await expect(row(readB.id)).toHaveCount(0);
+      await expect(unreadChip.locator(".sidebar-unread-total")).toHaveText("3");
+      await allChip.click();
+      await expect(studio).toHaveAttribute("aria-expanded", "false");
+      await expect(row(unreadB.id)).toHaveCount(0);
+      await studio.click();
+      await expect(row(unreadB.id)).toBeVisible();
+      await expect(page).toHaveTitle("(3) Polaris");
+      return;
+    }
 
     await hostSelect.selectOption({ label: "studio-b" });
     const studioId = await hostSelect.inputValue();
@@ -342,7 +370,7 @@ test("several Hosts: the filters are 全部 / 未读 / 待处理 / 工作中, an
     await expect(hostSelect).toHaveValue(studioId);
     await expect(row(unreadB.id)).toBeVisible(); await expect(row(unreadA.id)).toHaveCount(0);
     await expect(unreadChip.locator(".sidebar-unread-total")).toHaveText("2");
-    await expect(page).toHaveTitle("(3) TaroBird");
+    await expect(page).toHaveTitle("(3) Polaris");
 
     await allChip.click();
     await expect(hostSelect).toHaveValue(studioId);
@@ -372,6 +400,7 @@ test("desktop 待处理 filter lists chats where a Bot waits for an answer or co
     const approving = await hub.store.createConversation("owner", ["beta"], "Needs Approval", "p_approve");
 
     await pair(page, hub, "macmini");
+    await useClassicDesktop(page);
     await sidebar(page).locator(`[data-conversation-id="${quiet.id}"]`).click();
     await expect(workspace(page).getByRole("heading", { name: "Quiet Chat", exact: true })).toBeVisible();
 
@@ -469,6 +498,7 @@ test("desktop 工作中 filter tracks per-conversation working turns live across
     await a.store.publishBotMessage("offline_bot", { conversationId: offlineChat.id, blocks: [{ type: "text", text: "Stale run" }], status: "streaming" });
 
     await pair(page, a, "macmini");
+    await useClassicDesktop(page);
     await pair(page, b, "studio-b", true);
 
     const row = (id: string) => sidebar(page).locator(`[data-conversation-id="${id}"]`);

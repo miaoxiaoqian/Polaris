@@ -1701,7 +1701,7 @@
   "搜索翻页": "Search pages",
   "第 {0} 页": "Page {0}",
   "主机尚不支持分页搜索，请更新 TaroBird Hub 后重试。": "This host does not support paged search yet. Update TaroBird Hub and try again.",
-  "筛选条件已修改，点击“应用筛选”更新结果。": "Filters have changed. Choose Apply filters to update the results.",
+  "筛选条件已修改，点击“{0}”更新结果。": "Filters have changed. Choose {0} to update the results.",
   "下载已取消。": "Download cancelled.",
   "连接已关闭，下载已停止。": "Connection closed. Download stopped.",
   "连接恢复超时，请重试下载。": "Connection recovery timed out. Please retry the download.",

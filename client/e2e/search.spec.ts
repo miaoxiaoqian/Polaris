@@ -2,7 +2,7 @@ import { preparePairing } from "./fixtures/pairing-invite.js";
 import { showDisconnectedBots, openMobileSearch, openWorkspacePage } from "./fixtures/mobile.js";
 import { test, expect, type Page } from "@playwright/test";
 import { mobileHome } from "./fixtures/mobile.js";
-import { openSettings, closeSettings } from "./fixtures/settings.js";
+import { openSettings, closeSettings, useClassicDesktop } from "./fixtures/settings.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -73,6 +73,22 @@ for (const scenario of [
     const results = page.locator(".search-results"), items = results.locator(":scope > button");
     const pager = page.getByRole("navigation", { name: scenario.english ? "Search pages" : "搜索翻页", exact: true });
     await expect(items).toHaveCount(50);
+    const options = results.locator(".phone-search-options");
+    if (scenario.width <= 760) {
+      const form = results.locator(".search-filters"), summary = options.locator("summary");
+      await expect(summary).toBeVisible();
+      await expect(options.locator("select")).toBeHidden();
+      expect((await form.boundingBox())!.height).toBeLessThanOrEqual(120);
+      expect((await items.first().boundingBox())!.y).toBeLessThan(scenario.height / 2);
+      for (const control of [summary, form.locator(".search-keywords input"), form.locator(".primary")]) {
+        expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      }
+      await summary.click();
+      await expect(options.locator("select")).toBeVisible();
+      await expect(options.locator('input[type="date"]')).toHaveCount(2);
+      expect(await form.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+      await summary.click();
+    } else await expect(options).toHaveCount(0);
     await results.evaluate(node => { node.scrollTop = 650; });
     await page.screenshot({ path: info.outputPath("long-results-pagination.png"), animations: "disabled" });
     const checkLayout = async () => {
@@ -108,6 +124,89 @@ for (const scenario of [
   } finally { await context.close(); await hub.close(); await rm(root, { recursive: true, force: true }); }
 });
 
+for (const width of [390, 1360]) test(`opening a history result reveals visible matches once without changing copied text (${width})`, async ({ browser }, info) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "history-locate-"));
+  const hub = await HubServer.start({ stateDir: root, clientDir: path.resolve("dist") });
+  const context = await browser.newContext({ viewport: { width, height: 800 }, hasTouch: width === 390, serviceWorkers: "block", reducedMotion: "reduce" });
+  const page = await context.newPage();
+  try {
+    await hub.store.db.run("INSERT INTO bots(id,name,secret_hash) VALUES('alpha','研究助手','fixture')");
+    await hub.profile.update({ name: "示例电脑", revision: (await hub.profile.read()).revision });
+    const chat = await hub.store.createConversation("owner", ["alpha"], "交付记录", "locate");
+    const keyword = "采购清单";
+    const lines = Array.from({ length: 90 }, (_, i) => `第 ${i + 1} 项，核对数量和送货时间。`);
+    const text = [`📋 **${keyword}**，沿用上周的${keyword}。`, ...lines].join("\n\n");
+    const sent = await hub.store.publishBotMessage("alpha", { conversationId: chat.id, blocks: [{ type: "text", text }], status: "complete" });
+    await pair(page, hub); await search(page, keyword);
+    const results = page.locator(".search-results"), items = results.locator(":scope > button");
+    await expect(items).toHaveCount(1);
+    await results.getByLabel("搜索关键词", { exact: true }).fill("尚未应用");
+    await items.first().click();
+    const target = page.locator(`[data-message-id="${sent.id}"].focused-message`);
+    await expect(target).toBeVisible();
+    await expect.poll(() => target.evaluate(el => {
+      const ranges = [...(CSS.highlights.get("conversation-search-match") ?? [])]
+        .filter((range): range is Range => range instanceof Range && el.contains(range.startContainer));
+      const word = ranges[0]?.getBoundingClientRect(), view = el.closest(".message-scroll")!.getBoundingClientRect();
+      return { matches: ranges.map(range => range.toString()), visible: !!word && word.top >= view.top && word.bottom <= view.bottom };
+    })).toEqual({ matches: [keyword, keyword], visible: true });
+    await expect(target.locator(".message-blocks mark")).toHaveCount(0);
+    expect(await target.locator(".markdown p").first().evaluate(node => {
+      const range = document.createRange(); range.selectNodeContents(node); return range.toString();
+    })).toBe("📋 采购清单，沿用上周的采购清单。");
+    await page.screenshot({ path: info.outputPath(`match-${width}.png`), animations: "disabled" });
+    const scroll = page.locator(".message-scroll").filter({ visible: true }).first();
+    await scroll.hover(); await page.mouse.wheel(0, 500);
+    await expect.poll(() => scroll.evaluate(node => node.scrollTop)).toBeGreaterThan(300);
+    const before = await scroll.evaluate(node => ({ top: node.scrollTop, height: node.scrollHeight }));
+    await hub.store.publishBotMessage("alpha", { conversationId: chat.id, blocks: [{ type: "text", text: "补充说明" }], status: "complete" });
+    await expect.poll(() => scroll.evaluate(node => node.scrollHeight)).toBeGreaterThan(before.height);
+    expect(Math.abs(await scroll.evaluate(node => node.scrollTop) - before.top)).toBeLessThanOrEqual(2);
+    await hub.store.deleteMessages("owner", chat.id, { messageIds: [sent.id] });
+    await expect(target).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => CSS.highlights.get("conversation-search-match")?.size ?? 0)).toBe(0);
+  } finally { await context.close(); await hub.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+for (const width of [390, 1360]) test(`dense matches follow the reading position in a long reply (${width})`, async ({ browser }) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "dense-history-"));
+  const hub = await HubServer.start({ stateDir: root, clientDir: path.resolve("dist") });
+  const context = await browser.newContext({ viewport: { width, height: 800 }, hasTouch: width === 390, serviceWorkers: "block", reducedMotion: "reduce" });
+  const page = await context.newPage();
+  try {
+    await hub.store.db.run("INSERT INTO bots(id,name,secret_hash) VALUES('alpha','研究助手','fixture')");
+    await hub.profile.update({ name: "示例电脑", revision: (await hub.profile.read()).revision });
+    const chat = await hub.store.createConversation("owner", ["alpha"], "采购记录", "inventory");
+    // Cover both many blocks and a single wrapped paragraph. Keep the first
+    // hit well away from the middle where virtual navigation may land.
+    const lines = Array.from({ length: 500 }, (_, i) => `采购第 ${i + 1} 项鸡蛋，先核对库存。`);
+    const text = lines.join(width === 390 ? "\n\n" : " ");
+    const sent = await hub.store.publishBotMessage("alpha", { conversationId: chat.id, blocks: [{ type: "text", text }], status: "complete" });
+    await pair(page, hub); await search(page, "鸡蛋");
+    await page.locator(".search-results > button").click();
+    const target = page.locator(`[data-message-id="${sent.id}"].focused-message`);
+    const check = async (atEnd: boolean) => {
+      await expect.poll(() => target.evaluate((el, end) => {
+        const view = el.closest(".message-scroll")!.getBoundingClientRect();
+        const hits = [...(CSS.highlights.get("conversation-search-match") ?? [])]
+          .filter((r): r is Range => r instanceof Range && el.contains(r.startContainer));
+        const find = (n: number) => hits.find(r => r.startContainer.textContent?.slice(0, r.startOffset).endsWith(`第 ${n} 项`));
+        const hit = find(end ? 500 : 1), box = hit?.getBoundingClientRect();
+        return { word: hit?.toString(), visible: !!box && box.bottom > view.top && box.top < view.bottom, distant: !!find(end ? 1 : 500) };
+      }, atEnd)).toEqual({ word: "鸡蛋", visible: true, distant: false });
+    };
+    await check(false);
+    await target.evaluate(el => { const view = el.closest(".message-scroll")!; view.scrollTop = view.scrollHeight; });
+    await check(true);
+    await page.setViewportSize({ width: width === 390 ? 560 : 1040, height: 650 });
+    await target.evaluate(el => { el.closest(".message-scroll")!.scrollTop = 0; });
+    await check(false);
+    await hub.store.deleteMessages("owner", chat.id, { messageIds: [sent.id] });
+    await expect(target).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => CSS.highlights.get("conversation-search-match")?.size ?? 0)).toBe(0);
+  } finally { await context.close(); await hub.close(); await rm(root, { recursive: true, force: true }); }
+});
+
 for (const width of [390, 1360]) test(`search highlights literal applied matches safely in light and dark themes (${width})`, async ({ browser }, info) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "search-highlight-"));
   const hub = await HubServer.start({ stateDir: root, clientDir: path.resolve("dist") });
@@ -131,16 +230,28 @@ for (const width of [390, 1360]) test(`search highlights literal applied matches
     for (const palette of ["white-violet", "white-orange", "mono", "sage", "cli"]) for (const theme of ["light", "dark"]) {
       await page.evaluate(({ palette, theme }) => { document.documentElement.dataset.palette = palette; document.documentElement.dataset.theme = theme; }, { palette, theme });
       const readColors = () => items.locator("mark").first().evaluate(el => {
-        const style = getComputedStyle(el), rgb = (s: string) => (s.match(/[\d.]+/g) ?? []).map(Number);
-        const luminance = (s: string) => rgb(s).slice(0, 3).map(v => { const n = v / 255; return n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4; }).reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i]!, 0);
-        const fg = luminance(style.color), bg = luminance(style.backgroundColor);
-        return { background: style.backgroundColor, row: getComputedStyle(el.closest("button")!).backgroundColor, contrast: (Math.max(fg, bg) + .05) / (Math.min(fg, bg) + .05) };
+        // Paint the actual surface, translucent color-mix() and foreground in
+        // order. Computed CSS can contain normalized sRGB channels and alpha.
+        const canvas = document.createElement("canvas"); canvas.width = canvas.height = 1;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+        const paint = (color: string) => { ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1); };
+        const pixel = () => Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3));
+        const luminance = (rgb: number[]) => rgb.map(v => { const n = v / 255; return n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4; }).reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i]!, 0);
+        const layers: string[] = [];
+        for (let node = el.parentElement; node; node = node.parentElement) layers.unshift(getComputedStyle(node).backgroundColor);
+        paint("#fff"); layers.forEach(paint);
+        const row = pixel();
+        paint(getComputedStyle(el).backgroundColor);
+        const background = pixel();
+        paint(getComputedStyle(el).color);
+        const bg = luminance(background), fg = luminance(pixel());
+        return { background, row, contrast: (Math.max(fg, bg) + .05) / (Math.min(fg, bg) + .05) };
       });
       // Result buttons transition inherited text color. Measure the settled
       // palette, not the previous theme's foreground over the new background.
       await expect.poll(async () => (await readColors()).contrast, `${palette}/${theme}`).toBeGreaterThanOrEqual(4.5);
       const colors = await readColors();
-      expect(colors.background, `${palette}/${theme}`).not.toBe(colors.row);
+      expect(colors.background, `${palette}/${theme}`).not.toEqual(colors.row);
       if (palette === "white-orange" || palette === "mono") await page.screenshot({ path: info.outputPath(`highlight-${width}-${palette}-${theme}.png`), animations: "disabled" });
     }
     await input.fill("abc");
@@ -210,11 +321,20 @@ test("literal history search, filters and result navigation work on two devices 
       await items.first().click(); await expect(page.locator(`[data-message-id="${original.id}"].focused-message`)).toBeVisible();
       await expect(header.getByRole("heading", { name: "项目讨论", exact: true })).toBeVisible();
       await search(page, "项目记录"); await expect(items).toHaveCount(4);
+      const apply = results.getByRole("button", { name: device === "phone" ? "搜索" : "应用筛选", exact: true });
+      const toggle = results.locator(".phone-search-options > summary");
+      if (device === "phone") await toggle.click();
       await results.getByLabel("搜索 Bot", { exact: true }).selectOption("alpha");
       await results.getByLabel("搜索开始日期", { exact: true }).fill("2026-09-01");
       await results.getByLabel("搜索结束日期", { exact: true }).fill("2026-09-30");
       await results.getByRole("checkbox", { name: "含附件", exact: true }).check();
-      await results.getByRole("button", { name: "应用筛选", exact: true }).click(); await expect(items).toHaveCount(1);
+      if (device === "phone") {
+        await toggle.click();
+        await expect(toggle).toContainText("筛选条件 · 4");
+        await expect(results.getByLabel("搜索 Bot", { exact: true })).toBeHidden();
+        await expect(items).toHaveCount(4);
+      }
+      await apply.click(); await expect(items).toHaveCount(1);
       await expect(items.first()).toContainText("发布资料");
       await page.screenshot({ path: info.outputPath(`search-${device}.png`) });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
@@ -222,9 +342,16 @@ test("literal history search, filters and result navigation work on two devices 
       await expect(page.locator(`[data-message-id="${fileMessage.id}"].focused-message`)).toBeVisible();
       await search(page, "不存在的关键词"); await expect(results.getByText("没有找到匹配的消息。试试其他关键词或放宽筛选条件。", { exact: true })).toBeVisible();
       await searchContext();
+      if (device === "phone") {
+        // A fresh search from the phone inbox starts with no previous filters.
+        await expect(toggle).toHaveText("筛选条件");
+        await toggle.click();
+        await expect(results.getByLabel("搜索 Bot", { exact: true })).toHaveValue("");
+        await expect(results.getByRole("checkbox", { name: "含附件", exact: true })).not.toBeChecked();
+      }
       await results.getByLabel("搜索结束日期", { exact: true }).fill("2026-09-30");
       await results.getByLabel("搜索开始日期", { exact: true }).fill("2026-10-01");
-      await results.getByRole("button", { name: "应用筛选", exact: true }).click();
+      await apply.click();
       await expect(results.getByRole("alert")).toHaveText("开始日期不能晚于结束日期。");
       await searchContext();
       await results.getByLabel("搜索开始日期", { exact: true }).fill(""); await results.getByLabel("搜索结束日期", { exact: true }).fill("");
@@ -235,12 +362,12 @@ test("literal history search, filters and result navigation work on two devices 
       await expect(results.getByRole("heading", { name: "正在搜索…", exact: true })).toBeVisible();
       await searchContext();
       await results.getByRole("textbox", { name: "搜索关键词", exact: true }).fill("abc%def");
-      await results.getByRole("button", { name: "应用筛选", exact: true }).click();
+      await apply.click();
       await expect(items).toHaveCount(1); await expect(items.first()).toContainText("预算 abc%def"); await expect(items.first().locator("mark")).toHaveText("abc%def"); old.release(); await old.finished; await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
       await expect(results.getByRole("heading", { name: "搜索结果 · 1", exact: true })).toBeVisible(); await expect(items.first()).toContainText("预算 abc%def"); await expect(items.first().locator("mark")).toHaveText("abc%def");
       const closing = holdSearch(page, "按原文查找"); releases.push(closing.release); await closing.installed;
       await results.getByRole("textbox", { name: "搜索关键词", exact: true }).fill("按原文查找");
-      await results.getByRole("button", { name: "应用筛选", exact: true }).click(); await closing.ready;
+      await apply.click(); await closing.ready;
       await results.getByRole("button", { name: "关闭搜索", exact: true }).click(); closing.release(); await closing.finished; await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
       await expect(results).toHaveCount(0); await expect(device === "phone" ? mobileHome(page) : page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible();
     }
@@ -270,7 +397,8 @@ test("desktop and phone page through older history, retain results on failure an
       await expect(items).toHaveCount(50); await expect(items.first().locator("mark")).toHaveText("归档检索"); await expect(pager.getByRole("button", { name: "上一页", exact: true })).toBeDisabled();
       // Editing a field alone must not change the applied query while paging.
       await results.getByRole("textbox", { name: "搜索关键词", exact: true }).fill("单独查询的结果");
-      await expect(results.getByText("筛选条件已修改，点击“应用筛选”更新结果。", { exact: true })).toBeVisible();
+      const action = mobile ? "搜索" : "应用筛选";
+      await expect(results.getByText(`筛选条件已修改，点击“${action}”更新结果。`, { exact: true })).toBeVisible();
       let fail = true;
       await page.route((url) => url.pathname === "/api/search/page" && url.searchParams.has("cursor"), async (route) => {
         if (fail) { fail = false; await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "fixture_unavailable" }) }); }
@@ -297,7 +425,7 @@ test("desktop and phone page through older history, retain results on failure an
       const delayed = holdSearch(page, "归档检索", true); releases.push(delayed.release); await delayed.installed;
       await pager.getByRole("button", { name: "下一页", exact: true }).click(); await delayed.ready;
       await results.getByRole("textbox", { name: "搜索关键词", exact: true }).fill("单独查询的结果");
-      await results.getByRole("button", { name: "应用筛选", exact: true }).click(); await expect(items).toHaveCount(1);
+      await results.getByRole("button", { name: action, exact: true }).click(); await expect(items).toHaveCount(1);
       delayed.release(); await delayed.finished; await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
       await expect(items).toHaveCount(1); await expect(pager).toHaveCount(0);
       await items.first().click(); await expect(page.locator(`[data-message-id="${unique.id}"].focused-message`)).toBeVisible();
@@ -323,7 +451,13 @@ test("desktop conversation search scopes every page, supports keyboard navigatio
       if (!i) oldest = message.id;
     }
     await hub.store.publishBotMessage("alpha", { conversationId: other.id, blocks: [{ type: "text", text: "共同记录：其他会话独有内容" }] });
-    await pair(page, hub); await showDisconnectedBots(page); await page.locator(".conversation-row").filter({ hasText: "当前项目" }).click();
+    await pair(page, hub); await showDisconnectedBots(page);
+    // The first history sync populates timestamps and can reorder the rows.
+    const project = page.locator(".conversation-row").filter({ hasText: "当前项目" });
+    await expect(project).toBeVisible();
+    await expect(page.locator(".history-sync-status")).toHaveCount(0);
+    await project.click();
+    await expect(page.getByRole("heading", { name: "当前项目", exact: true })).toBeVisible();
     await page.getByRole("textbox", { name: "消息", exact: true }).fill("搜索时保留这份草稿");
     // Desktop: 搜索当前对话 is the first item of the ⋯ menu (and ⌘F); the header has no separate button.
     const more = page.getByRole("button", { name: "更多聊天操作", exact: true }), composer = page.getByRole("textbox", { name: "消息", exact: true });
@@ -345,28 +479,28 @@ test("desktop conversation search scopes every page, supports keyboard navigatio
     await page.screenshot({ path: info.outputPath("conversation-search-results.png"), animations: "disabled" });
     await items.last().click(); await expect(page.locator(`[data-message-id="${oldest}"].focused-message`)).toBeVisible();
     await expect(page.getByRole("textbox", { name: "消息", exact: true })).toHaveValue("搜索时保留这份草稿");
-    for (const modifier of ["Meta", "Control"]) {
-      await page.getByRole("textbox", { name: "消息", exact: true }).focus(); await page.keyboard.press(`${modifier}+f`);
-      await expect(page.getByRole("heading", { name: "搜索当前对话", exact: true })).toBeVisible(); await expect(input).toBeFocused();
-      await input.fill("其他会话独有内容"); await input.press("Enter");
-      await expect(results).toContainText("没有找到匹配的消息"); await expect(items).toHaveCount(0);
-      await page.keyboard.press("Escape"); await expect(composer).toBeFocused();
-      await expect(page.getByRole("textbox", { name: "消息", exact: true })).toHaveValue("搜索时保留这份草稿");
-    }
+    await page.getByRole("textbox", { name: "消息", exact: true }).focus(); await page.keyboard.press("ControlOrMeta+f");
+    await expect(page.getByRole("heading", { name: "搜索当前对话", exact: true })).toBeVisible(); await expect(input).toBeFocused();
+    await input.fill("其他会话独有内容"); await input.press("Enter");
+    await expect(results).toContainText("没有找到匹配的消息"); await expect(items).toHaveCount(0);
+    await page.keyboard.press("Escape"); await expect(composer).toBeFocused();
+    await expect(page.getByRole("textbox", { name: "消息", exact: true })).toHaveValue("搜索时保留这份草稿");
     // The sidebar always searches all chats; Cmd+F switches back to this one.
     await openSearch(); await search(page, "其他会话独有内容");
     await expect(page.locator(".conversation-header")).toContainText("搜索范围：搜索测试主机 · 全部对话");
     await expect(items).toHaveCount(1); await expect(items.first()).toContainText("另一个项目");
-    await page.keyboard.press("Meta+f");
+    await page.keyboard.press("ControlOrMeta+f");
     await expect(page.getByRole("heading", { name: "搜索当前对话", exact: true })).toBeVisible(); await expect(input).toBeFocused();
     await page.keyboard.press("Escape");
+    await expect(page.getByRole("textbox", { name: "查找会话或搜索消息", exact: true })).toHaveValue("其他会话独有内容");
+    await page.getByRole("button", { name: "清除查找", exact: true }).click();
     await page.locator(".conversation-row").filter({ hasText: "另一个项目" }).click();
     await openSearch(); await input.fill("其他会话独有内容"); await input.press("Enter");
     await expect(items).toHaveCount(1); await expect(page.locator(".conversation-header")).toContainText("搜索范围：搜索测试主机 · 另一个项目");
     await results.getByRole("button", { name: "关闭搜索", exact: true }).click(); await expect(composer).toBeFocused();
     await openWorkspacePage(page, "连接状态与线路");
     await expect(page.getByRole("dialog", { name: "连接状态与线路", exact: true })).toBeVisible();
-    await page.keyboard.press("Meta+f");
+    await page.keyboard.press("ControlOrMeta+f");
     await expect(page.getByRole("dialog", { name: "连接状态与线路", exact: true })).toBeVisible(); await expect(results).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally { await context.close(); await hub.close(); await rm(root, { recursive: true, force: true }); }
@@ -386,15 +520,15 @@ test("conversation search refuses unsupported host filters instead of showing ot
       await page.route("**/api/search/page?*", route => route.fulfill(mode === "rejected"
         ? { status: 400, json: { error: "invalid_request" } }
         : { json: { items: [{ id: "other_message", conversationId: "other_chat", createdAt: 1, excerpt: "不应显示的其他对话" }], nextCursor: null } }));
-      await page.keyboard.press("Meta+f");
-      await expect(page.locator(".search-results").getByRole("alert")).toHaveText("主机尚不支持当前对话搜索，请更新 TaroBird 主机后重试。");
+      await page.keyboard.press("ControlOrMeta+f");
+      await expect(page.locator(".search-results").getByRole("alert")).toHaveText("主机尚不支持当前对话搜索，请更新 Polaris 主机后重试。");
       await expect(page.locator(".search-results")).not.toContainText("不应显示的其他对话");
       await page.keyboard.press("Escape"); await page.unroute("**/api/search/page?*");
     }
   } finally { await context.close(); await hub.close(); await rm(root, { recursive: true, force: true }); }
 });
 
-test("the desktop sidebar box finds conversations as you type and Enter still searches messages", async ({ browser }, info) => {
+test("the desktop sidebar box finds conversations as you type and Enter still searches messages", async ({ browser, browserName }, info) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "sidebar-find-"));
   const hub = await HubServer.start({ stateDir: root, clientDir: path.resolve("dist") });
   await hub.profile.update({ name: "查找测试主机", revision: (await hub.profile.read()).revision });
@@ -408,7 +542,7 @@ test("the desktop sidebar box finds conversations as you type and Enter still se
     const group = await hub.store.createConversation("owner", ["alpha"], "项目讨论", "group", { type: "group" });
     await hub.store.createConversation("owner", [], "发布周报", "topic", { parentId: group.id });
     await hub.store.publishBotMessage("beta", { conversationId: ops.id, blocks: [{ type: "text", text: "周报里要写巡检结果。" }] });
-    await pair(page, hub); await showDisconnectedBots(page);
+    await pair(page, hub); await useClassicDesktop(page); await showDisconnectedBots(page);
     const sidebar = page.locator(".sidebar").filter({ visible: true }).first();
     const row = (title: string) => sidebar.locator(".conversation-row").filter({ hasText: title });
     const box = page.getByRole("textbox", { name: "查找会话或搜索消息", exact: true });
@@ -427,11 +561,24 @@ test("the desktop sidebar box finds conversations as you type and Enter still se
 
     // An IME's half-typed letters do not narrow the list; the committed word does.
     await box.focus();
-    const cdp = await context.newCDPSession(page);
-    await cdp.send("Input.imeSetComposition", { text: "zhou", selectionStart: 4, selectionEnd: 4 });
+    const cdp = browserName === "chromium" ? await context.newCDPSession(page) : undefined;
+    if (cdp) await cdp.send("Input.imeSetComposition", { text: "zhou", selectionStart: 4, selectionEnd: 4 });
+    else {
+      // The other engines expose DOM composition events without a CDP IME.
+      await box.evaluate((el: HTMLInputElement) => {
+        el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+        el.setRangeText("zhou", 0, 0, "end");
+        el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertCompositionText", data: "zhou", isComposing: true }));
+      });
+    }
     await expect(box).toHaveValue("zhou");
     for (const title of ["周报整理", "服务器巡检", "项目讨论"]) await expect(row(title)).toBeVisible();
-    await cdp.send("Input.insertText", { text: "周报" });
+    if (cdp) await cdp.send("Input.insertText", { text: "周报" });
+    else await box.evaluate((el: HTMLInputElement) => {
+      el.setRangeText("周报", 0, el.value.length, "end");
+      el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "周报" }));
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: "周报" }));
+    });
     await expect(box).toHaveValue("周报");
     await onlyWeekly(true);
     // 按 Bot hides the Bot with no matching chat.
@@ -460,9 +607,18 @@ test("the desktop sidebar box finds conversations as you type and Enter still se
     await expect(row("服务器巡检")).toBeVisible(); await expect(row("周报整理")).toHaveCount(0);
     await history.click();
     await expect(results.getByRole("heading", { name: "搜索结果 · 1", exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "关闭搜索", exact: true }).click();
-
-    await box.fill("没有这个会话");
+    // Re-enter the sidebar before the next paint. A deferred focus restore
+    // must not redirect the next keystrokes to the message draft.
+    await page.getByRole("button", { name: "关闭搜索", exact: true }).evaluate(async (button: HTMLButtonElement) => {
+      button.click();
+      await Promise.resolve();
+      document.querySelector<HTMLInputElement>(".host-workspace:not([hidden]) .sidebar-find input")!.focus();
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    });
+    await expect(box).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.insertText("没有这个会话");
+    await expect(page.getByRole("textbox", { name: "消息", exact: true })).toHaveValue("");
     await expect(sidebar.getByText("没有找到对话，换个关键词试试。", { exact: true })).toBeVisible();
     await expect(history).toBeVisible();
     await sidebar.screenshot({ path: info.outputPath("find-empty.png"), animations: "disabled" });

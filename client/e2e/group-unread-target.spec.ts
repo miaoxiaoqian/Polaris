@@ -36,13 +36,13 @@ test.describe("phone", () => {
       await expect(page.getByRole("heading", { name: "话题B", exact: true })).toBeVisible();
       await expect(page.locator(".message-body").getByText("话题消息 4", { exact: true })).toBeVisible();
       // Read receipts follow a short dwell on the open chat; the window title totals unread.
-      await expect(page).toHaveTitle("(3) TaroBird");
+      await expect(page).toHaveTitle("(3) Polaris");
       await back();
       await expect(row.locator(".mh-badge")).toHaveText("3");
       await row.click();
       await expect(page.getByRole("heading", { name: group.title, exact: true })).toBeVisible();
       await expect(page.locator(".message-body").getByText("群消息 2", { exact: true })).toBeVisible();
-      await expect(page).toHaveTitle("TaroBird");
+      await expect(page).toHaveTitle("Polaris");
       await back();
       await expect(row.locator(".mh-badge")).toHaveCount(0);
       // Nothing unread: the row opens the group discussion as before.

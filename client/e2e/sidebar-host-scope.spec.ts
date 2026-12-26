@@ -7,6 +7,7 @@ import { HubServer } from "../../src/hub/server.js";
 import { clickAppAction } from "./fixtures/desktop-actions.js";
 import { setListOption } from "./fixtures/mobile.js";
 import { preparePairing } from "./fixtures/pairing-invite.js";
+import { useClassicDesktop } from "./fixtures/settings.js";
 
 test.use({ serviceWorkers: "block" });
 
@@ -61,6 +62,7 @@ test("desktop host scope survives ordinary navigation, background updates and re
       socket.onClose(() => { sockets.delete(socket); return server.close(); });
     });
     await pair(page, a, "Fixture Alpha");
+    await useClassicDesktop(page);
     await pair(page, b, "Fixture Bravo", true);
     await setListOption(page, "显示未连接 Bot", true);
     await expectScope(page, "全部主机", alpha.id, alphaNext.id, bravo.id);
@@ -75,7 +77,7 @@ test("desktop host scope survives ordinary navigation, background updates and re
     });
     await test.step("unread update from the other paired host", async () => {
       await b.store.publishBotMessage("bravo", { conversationId: bravo.id, blocks: [{ type: "text", text: "Background fixture reply" }] });
-      await expect(page).toHaveTitle("(1) TaroBird");
+      await expect(page).toHaveTitle("(1) Polaris");
       await expectScope(page, "Fixture Alpha", alpha.id, alphaNext.id);
     });
     const disconnect = async () => {
@@ -106,7 +108,7 @@ test("desktop host scope survives ordinary navigation, background updates and re
       await hostSelect(page).selectOption({ label: "Fixture Alpha" });
       await sidebar(page).getByRole("button", { name: /^未读/ }).click();
       await expectScope(page, "Fixture Alpha");
-      await expect(page).toHaveTitle("(1) TaroBird");
+      await expect(page).toHaveTitle("(1) Polaris");
       await hostSelect(page).selectOption("");
       await expectScope(page, "全部主机", bravo.id);
     });
@@ -129,6 +131,7 @@ test("desktop navigation keeps the selected host for an in-scope link and widens
     const [bravo] = await seed(b, "bravo", "Bravo Chat");
     const [charlie] = await seed(c, "charlie", "Charlie Chat");
     await pair(page, a, "Fixture Alpha");
+    await useClassicDesktop(page);
     await pair(page, b, "Fixture Bravo", true);
     await pair(page, c, "Fixture Charlie", true);
     await setListOption(page, "显示未连接 Bot", true);
@@ -170,7 +173,7 @@ test("desktop navigation keeps the selected host for an in-scope link and widens
   }
 });
 
-test("the host selector icon keeps its size while resizing and folding the modern ADHD rail", async ({ page }) => {
+test("host directory and split-view selector icons keep their size when resizing or folding a modern rail", async ({ page }) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "sidebar-host-icon-"));
   const a = await HubServer.start({ stateDir: path.join(root, "a"), clientDir: path.resolve("dist") });
   const b = await HubServer.start({ stateDir: path.join(root, "b"), origins: [a.url] });
@@ -180,7 +183,8 @@ test("the host selector icon keeps its size while resizing and folding the moder
     for (const enterBoard of [false, true]) {
       if (enterBoard) await sidebar(page).getByRole("button", { name: "打开分屏" }).click();
       const scope = enterBoard ? page.locator(".adhd-shell") : workspace(page);
-      const icon = scope.locator(".host-controls label > svg");
+      const icon = enterBoard ? scope.locator(".host-controls label > svg") : scope.locator(".host-heading-row button > svg:first-child").first();
+      const size = enterBoard ? 15 : 16;
       const handle = scope.locator(".sidebar-resize-handle");
       await expect(icon).toBeVisible();
       for (const key of ["Home", "End", "Enter"]) {
@@ -188,14 +192,14 @@ test("the host selector icon keeps its size while resizing and folding the moder
         await expect.poll(() => icon.evaluate(node => {
           const { width, height } = node.getBoundingClientRect();
           return [width, height];
-        })).toEqual([15, 15]);
+        })).toEqual([size, size]);
       }
       await scope.locator(".desktop-rail-seam-toggle").click();
       await expect(scope.locator(".desktop-rail-edge-restore")).toBeVisible();
-      await expect(icon).toHaveCSS("width", "15px");
+      await expect(icon).toHaveCSS("width", size + "px");
       await scope.locator(".desktop-rail-edge-restore").click();
       await expect(scope.locator(".desktop-nav-rail")).toBeVisible();
-      await expect(icon).toHaveCSS("width", "15px");
+      await expect(icon).toHaveCSS("width", size + "px");
     }
   } finally { await page.close(); await b.close(); await a.close(); await rm(root, { recursive: true, force: true }); }
 });
