@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { ScheduledTasks } from "../../src/ScheduledTasks.js";
 import type { Bot, HubConnection } from "../../src/connection.js";
 import type { Conversation } from "../../../src/client-protocol/index.js";
-import type { ScheduleMutation, ScheduledTask } from "../../../src/client-protocol/schedules.js";
+import type { ScheduleMutation, ScheduledTask, ScheduleTodo } from "../../../src/client-protocol/schedules.js";
 import type { BriefChange, BriefSetting } from "../../../src/client-protocol/schedule-briefs.js";
 import { HubHttpError } from "../../src/http-error.js";
 import "../../src/styles.css";
@@ -31,6 +31,7 @@ const groupJob: ScheduledTask = {
 };
 const jobs = params.has("group") ? [groupJob] : [];
 const briefChanges: BriefChange[] = [];
+const todoSaves: ScheduleTodo[] = [];
 let briefs: BriefSetting[] | undefined;
 if (params.has("brief")) {
   jobs[0] = { ...groupJob, title: "每天训练和买菜", enabled: true, conversationId: "result" };
@@ -51,6 +52,7 @@ const connection = {
     requests.push(path);
     const brief = path === "/api/schedule-briefs" && options?.method === "POST" ? JSON.parse(String(options.body)) as BriefChange : undefined;
     if (brief) briefChanges.push(brief);
+    else if (path.endsWith("/result") && options?.method === "POST") todoSaves.push(JSON.parse(String(options.body)));
     else if (options?.method === "POST") posts.push(JSON.parse(String(options.body)).mutation);
     if (failure) { const error = failure; failure = undefined; throw error; }
     if (hold) { hold = false; return new Promise(resolve => { resolveHeld = resolve; }); }
@@ -72,7 +74,7 @@ function Fixture() {
   const [bots, setBots] = useState(initial), [open, setOpen] = useState(true);
   const [conversations, setConversations] = useState(chats);
   Object.assign(window, { scheduleFixture: {
-    requests, posts, created, briefChanges,
+    requests, posts, created, briefChanges, todoSaves,
     receipt: (state: "checking" | "sent") => {
       briefs = briefs?.map(s => s.mode === "push" ? { ...s, state } : s);
     },

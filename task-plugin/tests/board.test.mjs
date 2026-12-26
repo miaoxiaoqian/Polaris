@@ -710,11 +710,43 @@ test("chat capture uses live membership and exact message ids, never a client su
   assert.equal(origin.origin_message_id, task.messageId);
   assert.equal(origin.id, id);
   assert.equal(origin.state, "queued");
+  assert.equal(origin.personal_title, undefined);
+  await assert.rejects(
+    act({ op: "update", id, revision: String(origin.revision), deadline: "", text: "替换原文" }),
+    /not_editable/,
+  );
   assert.equal((await store.pendingForBot("agent_test")).length, 1);
   await store.db.serial(() =>
     store.db.run("UPDATE messages SET status='deleted' WHERE id=?", [task.messageId]),
   );
   await assert.rejects(act(capture), /not_available/);
+});
+
+test("a saved schedule has a personal title, a chat origin and separate private notes", async (t) => {
+  const { store, board, act } = await env(t);
+  const save = () => store.db.transaction(() => board.scheduleTodoInTransaction("owner", "private", "answer_1", {
+    title: "买菜", notes: "仅存为备注的采购清单",
+  }));
+  const { taskId: id } = await save();
+  const [item] = (await board.read("owner", { source: "chat" })).items;
+  assert.equal(item.id, id);
+  assert.equal(item.personal_title, 1);
+  assert.equal(item.origin_message_id, "answer_1");
+  const edit = { op: "update", id, revision: "1", deadline: "2030-02-11", category: "家里", text: "下班去买菜" };
+  await act(edit);
+  await assert.rejects(act(edit), /edit_conflict/);
+  assert.deepEqual(await save(), { taskId: id, created: false });
+  const [updated] = (await board.read("owner", { source: "chat" })).items;
+  assert.equal(updated.text, edit.text);
+  assert.equal(updated.notes, item.notes);
+  assert.equal(updated.deadline, edit.deadline);
+  assert.equal(updated.category, edit.category);
+  const [mobile] = (await board.read("owner", { mobile: true })).items;
+  assert.equal(mobile.notes, undefined);
+  assert.equal(mobile.origin_message_id, undefined);
+  assert.equal(mobile.personal_title, undefined);
+  await act({ op: "check", id, done: "yes", revision: "2" });
+  await assert.rejects(act({ ...edit, revision: "3" }), /not_editable/);
 });
 
 test("a check receipt reverses only the change that was confirmed, even outside the current page", async (t) => {

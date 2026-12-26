@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { ScheduleMutation, ScheduledTask } from "../../src/client-protocol/schedules.js";
+import type { ScheduleMutation, ScheduledTask, ScheduleTodo } from "../../src/client-protocol/schedules.js";
 import type { BriefChange } from "../../src/client-protocol/schedule-briefs.js";
 import { createServer } from "./fixtures/vite.js";
 
@@ -7,6 +7,7 @@ import { createServer } from "./fixtures/vite.js";
 type Fixture = {
   requests: string[];
   briefChanges: BriefChange[];
+  todoSaves: ScheduleTodo[];
   receipt(state: "checking" | "sent"): void;
   posts: ScheduleMutation[]; created: string[]; fail(status: number, code: string): void;
   archive(id: string): void; revise(): void; hold(): void; release(response?: unknown): void;
@@ -53,6 +54,7 @@ test("result reads stay bound to the selected run when records change or access 
     jobId: "abcdef01", messageId: run.resultMessageId, conversationId: "result", ranAt: run.ranAt, text: "今日简报",
   }), fresh);
   await expect(dialog.locator(".schedule-answer-text")).toHaveText("今日简报");
+  await expect(button("加入待办")).toHaveCount(0); // Older Hub without the action.
   await page.evaluate(() => {
     Object.defineProperty(navigator, "clipboard", {
       value: { writeText: async (value: string) => { document.body.dataset.copied = value; } },
@@ -64,6 +66,50 @@ test("result reads stay bound to the selected run when records change or access 
   await page.evaluate(() => window.scheduleFixture.archive("result"));
   await expect(dialog.locator(".schedule-answer-text")).toHaveCount(0);
   await expect(view).toHaveCount(0);
+  expect(await page.evaluate(() => window.scheduleFixture.posts)).toHaveLength(0);
+});
+
+test("a lost task receipt rechecks only the exact reply without replaying the save", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const { dialog, button, field } = await open(page, "?group");
+  const run = { outcome: "completed" as const, ranAt: "2030-06-25T07:00:00.000Z", resultMessageId: "msg_todo" };
+  const answer = { jobId: "abcdef01", messageId: run.resultMessageId, conversationId: "result",
+    ranAt: run.ranAt, text: "燕麦一袋", todo: { version: 7 } };
+  await page.evaluate(run => window.scheduleFixture.replaceJob({ conversationId: "result", recentRuns: [run] }), run);
+  await button("刷新").click();
+  const view = dialog.locator(".schedule-times").getByRole("button", { name: /查看结果/ });
+  const check = async (trigger: typeof view, response: unknown) => {
+    await page.evaluate(() => window.scheduleFixture.hold());
+    await trigger.click({ timeout: 3000 });
+    await expect(dialog.getByRole("status").filter({ hasText: "正在读取" })).toBeVisible();
+    await page.evaluate(value => window.scheduleFixture.release(value), response);
+  };
+  await check(view, answer);
+  await button("加入待办").click();
+  await field("待办标题").fill("  买燕麦  ");
+  await page.evaluate(() => window.scheduleFixture.fail(408, "schedule_request_timeout"));
+  await button("保存待办").click();
+  await expect(dialog.getByRole("alert")).toContainText("未能确认保存结果");
+  await check(button("重新核对"), answer);
+  await expect(field("待办标题")).toHaveValue("  买燕麦  ");
+  const first = { action: "todo", messageId: run.resultMessageId, version: 7, title: "买燕麦" };
+  expect(await page.evaluate(() => window.scheduleFixture.todoSaves)).toEqual([first]);
+  await page.evaluate(() => window.scheduleFixture.hold());
+  await button("保存待办").click();
+  await expect(button("正在保存…")).toBeDisabled();
+  const taskId = "9645e1b8-2fc8-4b44-894c-033aa5139412";
+  await page.evaluate(receipt => window.scheduleFixture.release(receipt), {
+    jobId: answer.jobId, messageId: "unrelated", taskId, created: true,
+  });
+  await expect(dialog.getByRole("alert")).toContainText("未能确认保存结果");
+  await check(button("重新核对"), { ...answer, todo: { ...answer.todo, taskId } });
+  await expect(dialog.getByRole("status").filter({ hasText: "已加入待办" })).toBeVisible();
+  await dialog.getByRole("button", { name: /收起结果/ }).click();
+  await check(view, { ...answer, text: "长".repeat(4001), todo: undefined });
+  await expect(dialog.getByText(/结果超过 4000 字/)).toBeVisible();
+  await expect(button("加入待办")).toHaveCount(0);
+  await expect(button("复制结果")).toBeVisible();
+  expect(await page.evaluate(() => window.scheduleFixture.todoSaves)).toEqual([first, first]);
   expect(await page.evaluate(() => window.scheduleFixture.posts)).toHaveLength(0);
 });
 

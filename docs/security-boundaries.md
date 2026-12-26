@@ -12,6 +12,14 @@ The answer itself may contain sensitive data. Only select a plan whose output
 can be shared with that provider. Deleting the original cannot recall a copy
 already sent or copied.
 
+Saving one output to the task list is a separate owner action. The request
+carries a title, a message ID and the version the owner saw. The Hub checks
+membership and the original, complete reply again in the write transaction.
+The filtered reply becomes private notes. It stays there after deletion of
+the source. Only the confirmed title can be edited as a task name.
+Normal captured chat text stays read-only. Delegation still treats the
+source as chat and leaves private notes out of the instruction.
+
 Both channels support an explicit same-day query. WeChat uses the incoming
 message's reply context. Automatic sends require a separate Feishu opt-in
 and a subsequent `简报` from the bound sender in the verified private chat.

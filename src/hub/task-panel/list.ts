@@ -274,7 +274,9 @@ export async function readBoard(db: HubDatabase, owner: string, view?: PanelView
       : "";
   const origin =
     view && !view.mobile
-      ? ",CASE WHEN i.source='chat' THEN i.scope END AS origin_conversation_id,CASE WHEN i.source='chat' THEN i.external_id END AS origin_message_id"
+      ? `,CASE WHEN i.source='chat' THEN i.scope END AS origin_conversation_id,
+          CASE WHEN i.source='chat' THEN i.external_id END AS origin_message_id,
+          NULLIF(i.personal_title,0) AS personal_title`
       : "";
   // Personal tasks can contain several pages of text. Keep the full strings
   // in the search expression, but only send previews to the unified list.

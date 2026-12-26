@@ -43,9 +43,9 @@ function errorText(error: unknown, operation: "load" | "save" | "mutate") {
   if (operation === "save" && error instanceof HubHttpError && error.status >= 400 && error.status < 500 && error.status !== 408) return t("操作未完成，请重试。");
   return operation === "save" ? t("暂时无法连接主机，请重试。重试会沿用同一次请求。") : t("暂时无法读取定时任务，请检查连接后刷新。");
 }
-export function ScheduledTasks({ connection, bots, conversations, initialBot, initialConversation, startCreating = false, close, openConversation, newBot }: {
+export function ScheduledTasks({ connection, bots, conversations, initialBot, initialConversation, startCreating = false, close, openConversation, openTask, newBot }: {
   connection: HubConnection; bots: Bot[]; conversations: Conversation[]; initialBot?: string; initialConversation?: string; startCreating?: boolean;
-  close: () => void; openConversation: (id: string) => void; newBot: () => void;
+  close: () => void; openConversation: (id: string) => void; openTask?: (id: string) => void; newBot: () => void;
 }) {
   const locale = useLocale();
   const botLabels = useBotLabels(), botName = (b: Bot) => botLabels.get(b.id) ?? b.name;
@@ -354,14 +354,14 @@ export function ScheduledTasks({ connection, bots, conversations, initialBot, in
           </header>
           {job.validationError && <p role="alert" className="error-text">{t("执行时间缺失，请编辑或删除此任务。")}</p>}
           <p className="schedule-cadence"><Clock3 size={14} aria-hidden="true"/>{scheduleCadence(job.timing)}<span>{job.timezone}</span></p>
-          <ScheduleActivity job={job} date={date} reader={reader} botId={botId}/>
+          <ScheduleActivity job={job} date={date} reader={reader} botId={botId} openTask={openTask}/>
           {reviewing && <p className="schedule-prompt-preview">{job.prompt}</p>}
           <button className="schedule-conversation" disabled={reviewing || !target?.available} aria-label={t("结果对话：{0}", target?.label ?? t("原对话不可用"))} onClick={() => openConversation(job.conversationId)}><MessageSquare size={16} aria-hidden="true"/><span><small>{t("结果对话")}</small><strong>{target?.label ?? t("原对话不可用")}</strong></span><ChevronRight size={16} aria-hidden="true"/></button>
           {!target?.available && <p className="schedule-destination-note">{t("请先恢复对话或核对任务列表。")}</p>}
           {target?.available && job.lastError && !started && <p className="schedule-destination-note error-text">{t("上次未完成，可展开任务详情查看原因。")}</p>}
           {!reviewing && <BriefSummary job={job} botId={botId} settings={briefs}/>}
           <div className="schedule-item-footer">
-          <ScheduleDetails job={job} date={date} reader={reader} botId={botId}>
+          <ScheduleDetails job={job} date={date} reader={reader} botId={botId} openTask={openTask}>
             {!reviewing && <BriefControls key={job.updatedAt + briefs.map(s => s.version).join("-")}
               job={job} botId={botId} settings={briefs} save={saveBrief}
               eligible={!!reader && job.canShare && job.enabled && job.timing.kind === "cron" && job.deliveryMode === "agent"}

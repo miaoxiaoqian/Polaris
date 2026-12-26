@@ -59,7 +59,9 @@ For training days only, choose **Weekly** and [select Monday, Wednesday and Frid
 
 [Watch the 13-second phone demo of adding Wednesday and Friday to a Monday schedule](assets/product/polaris-tasks/weekly-schedule.gif?raw=1). The demo and screenshots use sample data.
 
-**Heading to the store?** Select **View output** to read or copy the list from a completed private run. To get it on your phone, [set up replies in your own direct chat](docs/polaris/14-mobile-messaging.md#手机简报), then open **Task details → Mobile briefs** on a recurring schedule.
+**Heading to the store?** Choose **View output → Add to tasks** on a private run. Give your shopping list a title, then check it off after shopping. The list stays in your personal notes. Future runs won’t add more tasks. [See the steps in Chinese](docs/polaris/11-user-guide.md#把这次的清单加入待办).
+
+To get the next brief on your phone, [set up replies in your own direct chat](docs/polaris/14-mobile-messaging.md#手机简报), then open **Task details → Mobile briefs** on a recurring schedule.
 
 - **WeChat and Feishu** support **On request**. Send `简报` for today’s result or `关闭简报` to turn off sharing in that chat.
 - **Feishu** also supports **Send when done**. Send `简报` once to confirm the chat before future scheduled runs can send you new results. [Watch the 14-second phone demo](assets/product/polaris-tasks/mobile-brief.gif?raw=1).

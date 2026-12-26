@@ -75,7 +75,7 @@ import { HubGroupDiscussions } from "./group-discussions.js";
 import { HubCrossHostGroups, MAX_GROUP_MAIL_REQUEST_BYTES } from "./group-cross-host.js";
 import { HubGroupHandoffs } from "./group-handoffs.js";
 import { HubGroupSchedules } from "./group-schedules.js";
-import { scheduleAnswerInTransaction } from "./schedule-answer.js";
+import { saveScheduleTodoInTransaction, scheduleAnswerInTransaction } from "./schedule-answer.js";
 import { briefChangeSchema, scheduledReplySchema, SCHEDULE_REPLY_CAPABILITY } from "../client-protocol/schedule-briefs.js";
 import { GROUP_SCHEDULES_CAPABILITY } from "../client-protocol/group-schedules.js";
 import { HubGroupAssign, type GroupAssignCore } from "./group-assign.js";
@@ -132,7 +132,7 @@ import { readBotCapabilities } from "../runtime/bot-capabilities.js";
 import { botCapabilitiesSchema } from "../client-protocol/capabilities.js";
 import { readBotDashboard } from "../runtime/bot-dashboard.js";
 import { botDashboardSchema } from "../client-protocol/dashboard.js";
-import { scheduleDestination, scheduleMutationSchema, scheduleResultSchema, scheduledTasksSchema } from "../client-protocol/schedules.js";
+import { scheduleDestination, scheduleMutationSchema, scheduleResultSchema, scheduledTasksSchema, scheduleTodoSchema } from "../client-protocol/schedules.js";
 import { diagnosticQuerySchema, diagnosticPageSchema } from "../client-protocol/diagnostics.js";
 import { readHubDiagnostics } from "./diagnostics.js";
 import { FRAGMENT_CAPABILITY } from "../client-protocol/fragments.js";
@@ -4640,11 +4640,12 @@ export class HubServer {
         return;
       }
       const schedules = route.match(/^\/api\/bots\/([A-Za-z0-9_-]+)\/schedules(?:\/([a-f0-9]{8})\/result)?$/);
-      if (schedules && (req.method === "GET" || (!schedules[2] && req.method === "POST"))) {
+      if (schedules && (req.method === "GET" || req.method === "POST")) {
         await requireOwner();
         const botId = schedules[1]!;
         if (!(await this.store.bots(userId)).some(bot => bot.id === botId)) throw new HubError("bot_forbidden", 403);
-        if (req.method === "GET") {
+        if (req.method === "GET" || schedules[2]) {
+          const save = req.method === "POST" ? scheduleTodoSchema.parse(await this.jsonBody(req, 4096)) : undefined;
           const raw = await this.callBot(botId, "schedules.list", {});
           const result = scheduledTasksSchema.safeParse(raw);
           if (!result.success) throw new HubError("scheduler_unavailable", 503);
@@ -4653,8 +4654,15 @@ export class HubServer {
           if (schedules[2]) {
             const job = jobs.find(item => item.id === schedules[2]);
             if (!job) throw new HubError("schedule_not_found", 404);
-            const messageId = idSchema.optional().parse(url.searchParams.get("messageId") ?? undefined);
-            await reply(200, await serial(() => scheduleAnswerInTransaction(this.store, userId, botId, job, messageId)));
+            const board = this.taskPanel?.board;
+            if (save) {
+              if (!board) throw new HubError("task_unavailable", 503);
+              if (url.search) throw new HubError("invalid_request", 400);
+              await reply(200, await transaction(() => saveScheduleTodoInTransaction(this.store, userId, botId, job, save, board)));
+            } else {
+              const messageId = idSchema.optional().parse(url.searchParams.get("messageId") ?? undefined);
+              await reply(200, await serial(() => scheduleAnswerInTransaction(this.store, userId, botId, job, messageId, board)));
+            }
           } else {
             const { schedulerAvailable, briefRevisions } = result.data;
             const visible = new Set(jobs.map(job => job.id));

@@ -1,4 +1,4 @@
-import { ended, status, sources, type TaskItem as Item, type TaskEdit as Edit } from "./task-edit.js";
+import { ended, hasPersonalTitle, status, sources, type TaskItem as Item, type TaskEdit as Edit } from "./task-edit.js";
 import { emptyDraft, hasEdits, reviseDraft, taskDrafts, type TaskDraft as Draft } from "./task-drafts.js";
 import { useBackAction } from "./back-navigation.js";
 import { messageDeadline, localDay, deadlineParts, dueAt, displayDeadline } from "../../src/task-deadline.js";
@@ -1211,7 +1211,7 @@ function Board({
           ...(!item.task_state && item.state === "queued" && fields.criteria !== (item.criteria ?? "")
             ? { criteria: fields.criteria }
             : {}),
-          ...(item.source === "manual" &&
+          ...(hasPersonalTitle(item) &&
           item.state === "queued" &&
           !item.task_state &&
           fields.text !== item.text
@@ -1253,7 +1253,7 @@ function Board({
             : "重试复制"
           : current.task_state
             ? "复制指令"
-            : "复制原文"}
+            : current.personal_title ? "复制标题" : "复制原文"}
       </button>
     </div>
   );
@@ -1836,7 +1836,7 @@ function Board({
               notes
             ) : item ? (
               <>
-                {!(edits?.has(item.id) && item.source === "manual" && item.state === "queued") && (
+                {!(edits?.has(item.id) && hasPersonalTitle(item) && item.state === "queued") && (
                   <h3 dir="auto">{item.text}</h3>
                 )}
                 {meta(item, item.text)}
@@ -1869,7 +1869,7 @@ function Board({
                           })
                         }
                       >
-                        {item.source === "manual" ? "移除" : "忽略"}
+                        {hasPersonalTitle(item) ? "移除" : "忽略"}
                       </button>
                     </div>
                     <section className="tt-delegate" hidden={edits?.has(item.id)}>

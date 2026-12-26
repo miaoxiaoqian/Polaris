@@ -38,11 +38,15 @@ export type TaskItem = {
   conversation_id?: string;
   origin_conversation_id?: string | null;
   origin_message_id?: string | null;
+  personal_title?: 1;
   received_at: number;
   started_at?: number;
   finished_at?: number;
   result?: string;
 };
+export function hasPersonalTitle(item: TaskItem) {
+  return item.source === "manual" || (item.source === "chat" && item.personal_title === 1);
+}
 export function ended(item: TaskItem) {
   return item.state === "done" || item.task_state === "cancelled";
 }

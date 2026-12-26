@@ -8,6 +8,7 @@
 | 配色或明暗模式不一致 | [外观选项](../../client/src/palettes.ts) · [主题色](../../client/src/porcelain-details.css) · [设置](../../client/src/PreferencesPanel.tsx) | 读取已有选择，为初次使用提供北极星蓝。主题预览与工作区使用同一组颜色 |
 | 刷新后的本地草稿 | [暂存](../../client/src/task-drafts.ts) · [设备清理](../../client/src/storage.ts) | 按主机、配对设备和用户隔离本标签页的未提交内容，旧回执只能清除对应版本 |
 | 日期或备注不一致 | [日期](../../src/task-deadline.ts) · [编辑比较](../../client/src/task-edit.ts) | 全天与具体时刻区分保存，合并未冲突字段 |
+| 保存某次简报 | [保存与核对](../../client/src/ScheduleTodoAction.tsx) · [定位原消息](../../src/hub/schedule-answer.ts) · [写入待办](../../src/hub/task-panel/board.ts) | 复用聊天来源的唯一键，标题经本人确认。回复单独存入个人备注。重复提交保留原任务与编辑进度 |
 | 识别与来源 | [规则](../../src/hub/task-panel/inbox.ts) · [渠道](../../src/hub/task-panel/channels.ts) · [连接管理](../../src/hub/task-panel/plugin.ts) | 先按授权过滤，再解析文字和截止时间，按来源同步 |
 | 私聊收发和手机编号 | [接入](../../src/hub/task-panel/mobile.ts) · [命令](../../src/hub/task-panel/mobile-actions.ts) · [对话](../../src/hub/task-panel/mobile-chat.ts) | 核对授权与最近回信、阻止重复执行、限制回传内容。任务指令先于普通对话处理 |
 | 授权失效与限流 | [错误分类和等待](../../src/hub/task-panel/channel-retry.ts) · [轮询](../../src/hub/task-panel/channels.ts) · [连接状态](../../src/hub/task-panel/plugin.ts) | 只重读未确认的收件页，保留原同步位置。重试前核对服务要求的等待时间 |

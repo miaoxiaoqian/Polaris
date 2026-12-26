@@ -9141,6 +9141,15 @@
   "确认关闭": "Turn off briefs",
   "确认授权": "Allow sharing",
   "手机简报设置未确认，请刷新后核对。": "Couldn’t confirm the change. Refresh to check your mobile briefs.",
+  "加入待办": "Add to tasks",
+  "保存待办": "Save task",
+  "查看待办": "View task",
+  "待办标题": "Task title",
+  "已加入待办": "Added to tasks",
+  "此待办已移除": "This task was removed",
+  "这份回复会存入个人备注，删除原消息后仍会保留。不会自动派发。": "This reply will stay in your personal notes even if you delete the original message. No agent will be assigned automatically.",
+  "未能确认保存结果，请先核对是否已加入待办。": "Couldn’t confirm the save. Check whether the task was added.",
+  "结果超过 4000 字，请复制需要的部分另建待办。": "This reply exceeds 4,000 characters. Copy the part you need into a new task.",
   "正在确认发送状态…": "Checking delivery…",
   "还有未保存的修改。关闭后将丢失这份草稿。": "You have unsaved changes. Closing will discard this draft."
 }

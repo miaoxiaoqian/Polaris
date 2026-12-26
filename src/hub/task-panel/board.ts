@@ -166,6 +166,10 @@ export class TaskBoard {
         await this.db.run("ALTER TABLE task_plugin_items ADD COLUMN inferred INTEGER NOT NULL DEFAULT 0");
       if (!fields.some((f) => f.name === "criteria"))
         await this.db.run("ALTER TABLE task_plugin_items ADD COLUMN criteria TEXT NOT NULL DEFAULT ''");
+      // Only schedule results have a title chosen separately from the chat
+      // body. Existing message captures keep their immutable original text.
+      if (!fields.some((f) => f.name === "personal_title"))
+        await this.db.run("ALTER TABLE task_plugin_items ADD COLUMN personal_title INTEGER NOT NULL DEFAULT 0");
       await this.db.run(
         "CREATE TABLE IF NOT EXISTS task_plugin_settings(owner_id TEXT PRIMARY KEY,capture TEXT NOT NULL)",
       );
@@ -241,6 +245,26 @@ export class TaskBoard {
     }
     return saved?.id;
   }
+  // Called only after the Hub resolves a specific completed schedule reply
+  // and validates the owner inside this same queue/transaction. Keep the
+  // existing chat source so deduplication and "View original" work unchanged.
+  async scheduleTodoInTransaction(owner: string, conversationId: string, messageId: string,
+    save?: { title: string; notes: string }) {
+    const existing = await this.db.get<{ id: string; state: string }>(
+      "SELECT id,state FROM task_plugin_items WHERE owner_id=? AND source='chat' AND scope=? AND external_id=?",
+      [owner, conversationId, messageId],
+    );
+    if (existing?.state === "dismissed") return { removed: true as const };
+    if (existing) return { taskId: existing.id, ...(save && { created: false }) };
+    if (!save) return;
+    const taskId = await this.insert(owner, "chat", conversationId, {
+      id: messageId, text: save.title, notes: detailInput.notes.parse(save.notes),
+    });
+    if (!taskId) throw new HubError("task_unavailable", 409);
+    await this.db.run("UPDATE task_plugin_items SET personal_title=1 WHERE owner_id=? AND id=?", [owner, taskId]);
+    return { taskId, created: true };
+  }
+
   async details(owner: string, id: string) {
     return this.db.serial(async () => {
       await this.store.requireOwner(owner);
@@ -269,8 +293,8 @@ export class TaskBoard {
     });
   }
   private async updateDetails(owner: string, input: z.infer<typeof update>) {
-    const row = await this.db.get<{ state: string; source: string; revision: number }>(
-      `SELECT i.state,i.source,COALESCE(d.revision,0) AS revision FROM (SELECT ? AS id) k
+    const row = await this.db.get<{ state: string; source: string; personal_title: number; revision: number }>(
+      `SELECT i.state,i.source,i.personal_title,COALESCE(d.revision,0) AS revision FROM (SELECT ? AS id) k
        LEFT JOIN task_plugin_items i ON i.owner_id=? AND i.id=k.id
        LEFT JOIN sa_tasks t ON t.owner_id=? AND t.id=k.id AND t.parent_id IS NULL
        LEFT JOIN task_plugin_details d ON d.owner_id=? AND d.task_id=k.id
@@ -288,7 +312,8 @@ export class TaskBoard {
       ]);
     }
     if (input.text !== undefined) {
-      if (row.source !== "manual" || row.state !== "queued") throw new HubError("task_not_editable", 409);
+      const personal = row.source === "manual" || (row.source === "chat" && row.personal_title === 1);
+      if (!personal || row.state !== "queued") throw new HubError("task_not_editable", 409);
       await this.db.run("UPDATE task_plugin_items SET text=? WHERE id=? AND owner_id=?", [
         input.text,
         input.id,

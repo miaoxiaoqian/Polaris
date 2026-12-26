@@ -35,10 +35,20 @@ const scheduleRunSchema = z.object({
   outcome: z.enum(["started", "completed", "failed", "missed", "budget_exhausted", "unconfirmed", "muted", "submitted"]),
 });
 export type ScheduleRun = z.infer<typeof scheduleRunSchema>;
+const taskVersion = z.number().int().nonnegative();
+export const scheduleTodoSchema = z.object({
+  action: z.literal("todo"), messageId: idSchema, version: taskVersion,
+  title: z.string().trim().min(1).max(200).regex(/^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}]+$/u),
+}).strict();
+export type ScheduleTodo = z.infer<typeof scheduleTodoSchema>;
+export const scheduleTodoReceiptSchema = z.object({
+  jobId: z.string().regex(/^[a-f0-9]{8}$/), messageId: idSchema, taskId: z.string().uuid(), created: z.boolean(),
+});
 // The text is read separately, after verifying the original message still exists.
 export const scheduleAnswerSchema = z.object({
   jobId: z.string().regex(/^[a-f0-9]{8}$/), conversationId: idSchema, messageId: idSchema,
   ranAt: z.string().datetime(), text: z.string().trim().min(1).max(32768),
+  todo: z.object({ version: taskVersion, taskId: z.string().uuid().optional(), removed: z.literal(true).optional() }).optional(),
 });
 export type ScheduleAnswer = z.infer<typeof scheduleAnswerSchema>;
 export const scheduledTaskSchema = scheduleSettingsSchema.extend({

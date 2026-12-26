@@ -234,6 +234,8 @@ export const HOST_CLI_HELP = `Polaris · 桌面与命令行共用同一台任务
   schedules preview --from PLAN.json           本地预览下次执行时间，不创建任务
   schedules list [ID] --bot BOT               查看定时任务和最近状态，指定 ID 查看内容及最近 10 条记录
   schedules result ID --bot BOT [--message MSG] 查看最近一次的私聊结果，或指定记录的 resultMessageId
+  schedules todo ID --bot BOT --title TITLE [--message MSG]
+    将这一份回复存为待办备注。核对预览后追加 --revision REV --yes，不会自动派发。
   schedules brief                             查看已绑定渠道的手机简报设置
   schedules brief ID --bot BOT --channel feishu|weixin --mode query|push
   schedules brief --channel feishu|weixin --mode off

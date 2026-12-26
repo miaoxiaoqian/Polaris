@@ -230,3 +230,66 @@ test("a paired phone watches a real timer start and finish, then opens the singl
     await close();
   }
 });
+
+test("save a private schedule answer once, then find the original from the paired phone's task list", async ({ browser }) => {
+  const reply = "今日采购\n番茄 2 个\n待确认：燕麦库存";
+  let turns = 0;
+  const { hub, store, scheduler, close } = await scheduleHost(async () => {
+    turns++;
+    return { text: reply };
+  });
+  const phone = await browser.newPage({ serviceWorkers: "block", viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  try {
+    const chat = await hub.store.createConversation("owner", ["alpha"], "采购测试", "test_schedule_todo");
+    await pair(phone, hub);
+    const job = await store.add({
+      channel: "lark", chatId: 1, userId: 2, chatType: "private", larkChatId: chat.id, conversationKey: "lark:" + chat.id,
+      cronExpr: "30 7 * * *", timezone: "Asia/Shanghai", sessionMode: "new_per_run",
+      description: "训练和食材", prompt: "整理清单", deliveryMode: "agent",
+    });
+    await scheduler.runJobNow(job.id);
+    const writes: string[] = [];
+    phone.on("request", req => {
+      if (req.url().endsWith("/result") && req.method() === "POST") writes.push(req.postData()!);
+    });
+    await openWorkspacePage(phone, "定时任务");
+    const card = phone.locator(".scheduled-tasks .schedule-item");
+    await card.getByRole("button", { name: /查看结果/ }).click();
+    await expect(card.locator(".schedule-answer-text")).toHaveText(reply);
+    await card.getByRole("button", { name: "加入待办" }).click();
+    const title = card.getByRole("textbox", { name: "待办标题" });
+    await expect(title).toHaveValue("训练和食材");
+    await title.fill("  ");
+    await expect(card.getByRole("button", { name: "保存待办" })).toBeDisabled();
+    await card.getByRole("button", { name: "取消", exact: true }).click();
+    expect(writes).toHaveLength(0);
+    await card.getByRole("button", { name: "加入待办" }).click();
+    await title.fill("下班买菜");
+    await card.getByRole("button", { name: "保存待办" }).click();
+    await expect(card.getByRole("button", { name: "查看待办" })).toBeVisible();
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).not.toContain("番茄");
+    await card.getByRole("button", { name: /收起结果/ }).click();
+    await card.locator(".schedule-details summary").click();
+    await card.locator(".schedule-history").getByRole("button", { name: /查看结果/ }).click();
+    await card.getByRole("button", { name: "查看待办" }).click();
+    const detail = phone.getByRole("region", { name: "任务详情" });
+    await expect(detail.getByRole("heading", { name: "下班买菜" })).toBeVisible();
+    await expect(detail).toContainText(reply);
+    await expect(detail.getByRole("button", { name: "设置截止时间" })).toBeVisible();
+    await expect(detail.getByRole("button", { name: "修改分类 · 未分类" })).toBeVisible();
+    await expect(detail.getByRole("button", { name: "复制标题" })).toBeVisible();
+    await detail.getByRole("button", { name: "编辑", exact: true }).click();
+    await detail.getByRole("textbox", { name: "任务名称" }).fill("下班去超市");
+    await expect(detail.getByRole("textbox", { name: "详细备注" })).toHaveValue(reply);
+    await detail.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(detail.getByRole("heading", { name: "下班去超市" })).toBeVisible();
+    await detail.getByRole("button", { name: "查看原消息" }).click();
+    await expect(phone.locator("[data-message-id]").getByText("番茄 2 个", { exact: false }).first()).toBeVisible();
+    expect(turns).toBe(1);
+    expect(writes).toHaveLength(1);
+  } finally {
+    await phone.close();
+    await close();
+  }
+});

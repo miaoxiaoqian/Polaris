@@ -157,6 +157,8 @@ try {
   console.log(JSON.stringify({ phase: "active", ticks, calls }));
 
   const messages = [], latencies = [];
+  const todo = (...args) => schedules("todo", id, "--bot", bot, "--title", "Groceries", ...args);
+  let firstPreview;
   for (let i = 1; i <= ticks; i++) {
     failSend = i === 2;
     await until("timer " + i, () => out.feishu.length === i + 1, 82_000);
@@ -172,6 +174,9 @@ try {
     assert.deepEqual(latest, exact);
     assert.equal(exact.text, "Buy 2 tomatoes · " + i);
     assert.equal(exact.messageId, run.resultMessageId);
+    if (i === 1) firstPreview = await todo();
+    // A new result must invalidate the approval for "latest".
+    if (i === 2) await assert.rejects(todo("--revision", firstPreview.revision, "--yes"), { code: 1 });
     const list = await schedules("list", "--bot", bot);
     const { state } = list.briefs.find(b => b.channel === "feishu");
     assert.equal(state, failSend ? "unconfirmed" : "sent");
@@ -195,6 +200,30 @@ try {
   }
   await confirm("feishu", "off");
   await confirm("weixin", "off");
+  // Only explicit saves create tasks. Keep two distinct runs of the same
+  // plan, including one from history, and replay each confirmation.
+  const taskIds = new Set();
+  for (const answer of [oldest, await schedules("result", id, "--bot", bot)]) {
+    const args = ["--message", answer.messageId];
+    const preview = await todo(...args);
+    assert.equal(preview.notes, answer.text);
+    assert.equal(preview.preview, true);
+    args.push("--revision", preview.revision, "--yes");
+    const receipt = await todo(...args);
+    assert.equal(receipt.created, true);
+    assert.deepEqual(await todo(...args), { ...receipt, created: false });
+    const row = await hub.store.db.get(
+      "SELECT i.external_id,i.state,i.text,d.notes FROM task_plugin_items i JOIN task_plugin_details d ON d.task_id=i.id WHERE i.id=?",
+      [receipt.taskId],
+    );
+    assert.equal(row.external_id, answer.messageId);
+    assert.equal(row.text, "Groceries");
+    assert.equal(row.notes, answer.text);
+    assert.equal(row.state, "queued");
+    taskIds.add(receipt.taskId);
+  }
+  assert.equal(taskIds.size, 2);
+  assert.equal((await hub.store.db.get("SELECT COUNT(*) n FROM task_plugin_items")).n, taskIds.size);
   await wait(1500);
   assert.ok((await schedules("brief")).every(s => s.mode === "off"));
   assert.equal(blocked, 0);
@@ -205,7 +234,7 @@ try {
   assert.equal(chat.messages.filter(m => m.authorType === "bot" && m.status === "complete").length, ticks);
   console.log(JSON.stringify({
     phase: "complete", calls, turns, confirmed: ticks - 1, unconfirmed: 1, queries: out.weixin.length,
-    duplicateWakes: ticks * 5, extra: 0, retained: recentRuns.length, latencies,
+    duplicateWakes: ticks * 5, extra: 0, retained: recentRuns.length, saved: taskIds.size, latencies,
   }));
 } finally {
   await scheduler?.stop();

@@ -106,6 +106,28 @@ it("reads only a requested result, rejects unrelated responses and keeps reads f
   expect(HOST_CLI_HELP).toContain("schedules result");
 });
 
+it("only saves the exact previewed reply to personal notes, without passing arbitrary notes or dispatching", async () => {
+  const taskId = randomUUID();
+  const answer = { jobId: job.id, conversationId: job.conversationId, messageId: "msg_1", ranAt: updatedAt,
+    text: "Buy 2 tomatoes", todo: { version: 5 } };
+  const request = vi.fn(async (_path: string, method?: string, _body?: unknown) => method === "POST"
+    ? { jobId: job.id, messageId: answer.messageId, taskId, created: true } : answer);
+  const save = (options = {}) => runScheduleCommand({ request }, "todo", job.id, { bot: "alpha", title: "Groceries", ...options }, vi.fn());
+  const preview = await save() as { revision: string };
+  expect(preview).toMatchObject({ preview: true, title: "Groceries", notes: answer.text });
+  const approval = { revision: preview.revision, yes: true };
+  await expect(save({ yes: true })).rejects.toThrow();
+  await expect(save({ ...approval, title: "Something else" })).rejects.toThrow();
+  answer.todo.version++;
+  await expect(save(approval)).rejects.toThrow();
+  answer.todo.version--;
+  expect(await save(approval)).toMatchObject({ taskId, created: true });
+  expect(request.mock.calls.filter(c => c[1] === "POST")).toEqual([[
+    route + "/" + job.id + "/result", "POST", { action: "todo", title: "Groceries", messageId: answer.messageId, version: 5 },
+  ]]);
+  expect(HOST_CLI_HELP).toContain("schedules todo");
+});
+
 it("previews exactly one bound channel and rejects a stale confirmation without a write", async () => {
   await initializeHost(root, "Schedule CLI");
   const destination = "/api/schedule-briefs";

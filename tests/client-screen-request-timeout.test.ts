@@ -42,10 +42,11 @@ const open = { desktopId: "desktop_1", displayId: "display", displayRevision: 1,
 beforeEach(() => { vi.useFakeTimers(); network.calls.length = 0; network.late.length = 0; network.body.length = 0; network.mode = "stall"; });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-describe("schedule reads and brief consent have a bounded wait without replay", () => {
+describe("schedule reads, to-do saves and brief consent have a bounded wait without replay", () => {
   for (const [route, method] of [
     ["/api/bots/alpha/schedules", "GET"],
     ["/api/bots/alpha/schedules/ab123456/result?messageId=msg_1", "GET"],
+    ["/api/bots/alpha/schedules/ab123456/result", "POST"],
     ["/api/schedule-briefs", "POST"],
   ]) it(`settles a stalled ${method} ${route} body after 20 seconds`, async () => {
     network.mode = "stall-body";

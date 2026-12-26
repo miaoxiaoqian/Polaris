@@ -588,6 +588,15 @@ runs may be read locally. They never trigger mobile delivery. Missing
 references on older records are never inferred from the latest chat message.
 The original message remains authoritative for content and deletion.
 
+An explicit [save to tasks](polaris/11-user-guide.md#把这次的清单加入待办)
+creates a separate copy in `task_plugin_details.notes`. The existing
+`task_plugin_items` uniqueness constraint covers the owner, chat source,
+conversation and message ID. A new `personal_title` flag identifies
+user-titled chat items. It defaults to zero on existing installations.
+The source link keeps the original IDs. Removing or editing the original
+message cannot rewrite a saved task. Repeated saves preserve edits,
+completion and removal. No reply text is added to the scheduler file.
+
 The Hub's `task_plugin_briefs` table holds one selection per bound mobile
 channel. It stores a revision, binding digest, job and Bot IDs, plan digest,
 mode, activation and verification times, last attempt digest and status.

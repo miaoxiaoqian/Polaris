@@ -128,11 +128,19 @@
   width:100%; min-height:44px; padding:4px 0; text-align:left; color:var(--text); font-size:12px; line-height:1.6;
 }
 .schedule-result-row>button>span { display:flex; align-items:baseline; flex-wrap:wrap; column-gap:8px; }
-.schedule-result-row strong,.schedule-answer button { display:inline-flex; gap:4px; align-items:center; color:var(--accent); font-weight:600; }
+.schedule-result-row strong,.schedule-answer>button { display:inline-flex; gap:4px; align-items:center; color:var(--accent); font-weight:600; }
 .schedule-result-row>button[aria-expanded=true] svg { transform:rotate(90deg); }
 .schedule-result-row p { margin:4px 0 8px; font-size:13px; line-height:1.65; overflow-wrap:anywhere; }
 .schedule-result-row .schedule-answer-text { color:var(--text); font-size:14px; user-select:text; -webkit-user-select:text; white-space:pre-wrap; }
-.schedule-answer button { min-height:44px; padding:0 4px; font-size:12px; }
+.schedule-answer { display:flex; align-items:center; gap:0 12px; flex-wrap:wrap; min-width:0; }
+.schedule-answer>p,.schedule-answer>form { flex-basis:100%; min-width:0; }
+.schedule-answer>button { min-height:44px; padding:0 4px; font-size:12px; }
+.schedule-answer .schedule-saved { font-size:12px; color:var(--muted); }
+.schedule-todo { padding:10px 0 4px; }
+.schedule-todo label { display:grid; gap:6px; font-size:13px; font-weight:600; }
+.schedule-todo input { width:100%; min-width:0; min-height:44px; padding:8px 10px; background:var(--bg); color:var(--text); border:1px solid var(--border); border-radius:9px; font-size:16px; }
+.schedule-todo .schedule-actions { justify-content:flex-end; flex-wrap:wrap; }
+.schedule-todo .schedule-actions button { min-height:44px; }
 .schedule-prompt-preview { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; margin:13px 0; color:var(--grey); font-size:13px; line-height:1.65; }
 .scheduled-tasks .schedule-conversation { display:flex; align-items:center; gap:9px; width:100%; min-height:50px; border:1px solid var(--border); border-radius:8px; padding:9px 11px; background:var(--bg); color:var(--accent); text-align:left; }
 .schedule-conversation>svg { flex:none; }

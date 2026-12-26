@@ -139,8 +139,9 @@ it("App schedule HTTP operations are authorized, durable, replay-safe and fire t
     const result = async (id: string, messageId?: string, auth = phone) =>
       fetch(endpoint + "/" + id + "/result" + (messageId ? "?messageId=" + messageId : ""), { headers: { Authorization: "Bearer " + auth } });
     const expected = { jobId: done.id, conversationId: conversation.id, messageId: linked.resultMessageId, ranAt: linked.ranAt, text: "SCHEDULE_RESULT_OK" };
-    expect(await (await result(done.id)).json()).toEqual(expected);
-    expect(await (await result(done.id, linked.resultMessageId)).json()).toEqual(expected);
+    const actionable = await (await result(done.id)).json();
+    expect(actionable).toEqual({ ...expected, todo: { version: expect.any(Number) } });
+    expect(await (await result(done.id, linked.resultMessageId)).json()).toEqual(actionable);
     expect((await result(done.id, linked.resultMessageId, guest)).status).toBe(403);
     expect((await result(job.id, linked.resultMessageId)).status).toBe(404);
     expect((await result(done.id, "other_message")).status).toBe(404);
@@ -149,8 +150,39 @@ it("App schedule HTTP operations are authorized, durable, replay-safe and fire t
     await store.recordRun(done.id, { ranAt: new Date().toISOString(), success: false, error: "fixture" });
     // Never pass off the previous successful answer as the latest failure.
     expect((await result(done.id)).status).toBe(404);
-    expect(await (await result(done.id, linked.resultMessageId)).json()).toEqual(expected);
+    expect(await (await result(done.id, linked.resultMessageId)).json()).toEqual(actionable);
+    const save = (body: unknown, token = owner) => fetch(endpoint + "/" + done.id + "/result", {
+      method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const input = { action: "todo", title: "Pick up groceries", version: actionable.todo.version, messageId: linked.resultMessageId };
+    expect((await save(input, guest)).status).toBe(403);
+    expect((await save({ ...input, text: "different answer" })).status).toBe(400);
+    expect((await save({ ...input, title: " \n " })).status).toBe(400);
+    expect((await save({ ...input, version: input.version + 1 })).status).toBe(409);
+    expect((await save({ ...input, messageId: "unrelated" })).status).toBe(404);
+    const saved = () => hub.store.db.all(
+      "SELECT i.id,i.text,i.scope,i.external_id,i.source,i.state,d.notes,d.deadline,d.category FROM task_plugin_items i JOIN task_plugin_details d ON d.task_id=i.id WHERE i.owner_id='owner'",
+    );
+    expect(await saved()).toEqual([]);
+    const replies = await Promise.all([save(input, owner), save(input, phone)]);
+    expect(replies.map(r => r.status)).toEqual([200,200]);
+    const receipts = await Promise.all(replies.map(r => r.json()));
+    const taskId = receipts[0].taskId;
+    expect(receipts.map(r => r.created).sort()).toEqual([false,true]);
+    expect(receipts.every(r => r.taskId === taskId && r.messageId === linked.resultMessageId && r.jobId === done.id)).toBe(true);
+    expect(await saved()).toEqual([{ id: taskId, text: input.title, scope: conversation.id,
+      external_id: input.messageId, source: "chat", state: "queued", notes: expected.text, deadline: "", category: "" }]);
+    expect((await (await result(done.id, input.messageId)).json()).todo.taskId).toBe(taskId);
+    await hub.store.db.run("UPDATE task_plugin_details SET notes='Personal edit' WHERE task_id=?", [taskId]);
+    expect((await (await save({ ...input, title: "Second attempt" })).json()).created).toBe(false);
+    expect(await saved()).toMatchObject([{ text: input.title, notes: "Personal edit" }]);
+    await hub.store.db.run("UPDATE task_plugin_items SET state='dismissed' WHERE id=?", [taskId]);
+    expect((await save(input)).status).toBe(409);
+    expect((await (await result(done.id, input.messageId)).json()).todo).toMatchObject({ removed: true });
     await hub.store.db.run("INSERT INTO message_deletions(message_id,user_id,deleted_at) VALUES(?,?,?)", [linked.resultMessageId!, "owner", Date.now()]);
+    expect((await save(input)).ok).toBe(false);
+    expect(await saved()).toMatchObject([{ id: taskId, state: "dismissed", notes: "Personal edit" }]);
     expect((await result(done.id, linked.resultMessageId)).status).toBe(404);
     expect(seen).toHaveLength(1);
     // A replay after the one-time date has passed still returns the persisted receipt.

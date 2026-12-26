@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useState, useSyncExternalStore } from "re
 import { createPortal } from "react-dom";
 import { CalendarClock } from "lucide-react";
 import type { Conversation } from "../../src/client-protocol/index.js";
-import type { TaskHost } from "./PolarisTasks.js";
+import type { TaskFocus, TaskHost } from "./PolarisTasks.js";
 import { AvatarProvider } from "./Avatar.js";
 import { BotReferences } from "./BotReferences.js";
 import { RuntimeHostContext } from "./RuntimeHost.js";
@@ -14,10 +14,11 @@ type Props = {
   conversations: Conversation[];
   initialBot?: string;
   openConversation: (id: string) => void;
+  openTask: (task: TaskFocus) => void;
   newBot: () => void;
 };
 
-export function TaskScheduleEntry({ host, conversations, initialBot, openConversation, newBot }: Props) {
+export function TaskScheduleEntry({ host, conversations, initialBot, openConversation, openTask, newBot }: Props) {
   const { connection } = host;
   const subscribe = useCallback((notify: () => void) => connection.subscribe(notify), [connection]);
   const { user, status, bots } = useSyncExternalStore(subscribe, () => connection.state);
@@ -65,6 +66,12 @@ export function TaskScheduleEntry({ host, conversations, initialBot, openConvers
                   conversations={conversations}
                   initialBot={initialBot}
                   close={close}
+                  openTask={taskId => {
+                    const hub = connection.identity.hubPublicKey;
+                    if (!hub) return;
+                    close();
+                    openTask({ taskId, hostId: host.id, hub, owner });
+                  }}
                   newBot={() => {
                     close();
                     newBot();

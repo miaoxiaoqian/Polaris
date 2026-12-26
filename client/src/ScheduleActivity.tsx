@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ChevronRight, Copy } from "lucide-react";
-import { scheduleAnswerSchema, type ScheduleRun, type ScheduledTask } from "../../src/client-protocol/schedules.js";
+import { scheduleAnswerSchema, type ScheduleAnswer, type ScheduleRun, type ScheduledTask } from "../../src/client-protocol/schedules.js";
+import { ScheduleTodoAction } from "./ScheduleTodoAction.js";
 import { writeClipboardText } from "./clipboard-write.js";
 import type { HubConnection } from "./connection.js";
 import { localeIntlTag, t, type Locale } from "./i18n.js";
@@ -33,16 +34,17 @@ function runLabel(outcome: ScheduleRun["outcome"]) {
   }
 }
 
-type Props = { job: ScheduledTask; date: ReturnType<typeof scheduleDates>; reader?: HubConnection; botId: string };
+type Props = { job: ScheduledTask; date: ReturnType<typeof scheduleDates>; reader?: HubConnection; botId: string; openTask?: (id: string) => void };
 
 function RunLabel({ outcome }: { outcome: ScheduleRun["outcome"] }) {
   const warning = ["failed", "missed", "budget_exhausted", "unconfirmed"].includes(outcome);
   return <span className={warning ? "error-text" : undefined}>{runLabel(outcome)}</span>;
 }
 
-function AnswerText({ reader, botId, job, run }: Props & { reader: HubConnection; run: ScheduleRun }) {
-  const [text, setText] = useState<string | null>();
+function AnswerText({ reader, botId, job, run, openTask }: Props & { reader: HubConnection; run: ScheduleRun }) {
+  const [result, setResult] = useState<ScheduleAnswer | null>();
   const [copy, setCopy] = useState<"copied" | "failed">();
+  const [recheck, setRecheck] = useState<{ draft: string; version: number }>();
   const { id, conversationId } = job;
   const { resultMessageId, ranAt } = run;
   useEffect(() => {
@@ -55,7 +57,7 @@ function AnswerText({ reader, botId, job, run }: Props & { reader: HubConnection
       void reader.cache.isMessageDeleted(resultMessageId).then(deleted => {
         if (!deleted || controller.signal.aborted) return;
         controller.abort();
-        setText(null);
+        setResult(null);
       }).catch(() => {});
     };
     const unsubscribe = reader.subscribeConversationHistory?.(conversationId, checkDeletion);
@@ -63,18 +65,26 @@ function AnswerText({ reader, botId, job, run }: Props & { reader: HubConnection
     void reader.http(path, { signal: controller.signal }).then(raw => {
       if (controller.signal.aborted) return;
       const answer = scheduleAnswerSchema.parse(raw);
-      setText(answer.jobId === id && answer.conversationId === conversationId &&
-        answer.messageId === resultMessageId && answer.ranAt === ranAt ? answer.text : null);
-    }).catch(() => { if (!controller.signal.aborted) setText(null); });
+      setResult(answer.jobId === id && answer.conversationId === conversationId &&
+        answer.messageId === resultMessageId && answer.ranAt === ranAt ? answer : null);
+    }).catch(() => { if (!controller.signal.aborted) setResult(null); });
     return () => { controller.abort(); unsubscribe?.(); };
-  }, [reader, botId, id, conversationId, ranAt, resultMessageId]);
-  if (text === undefined) return <p role="status">{t("正在读取…")}</p>;
-  if (text === null) return <p role="alert" className="error-text">{t("无法查看这次结果，请核对原对话或稍后重试。")}</p>;
+  }, [reader, botId, id, conversationId, ranAt, resultMessageId, recheck]);
+  if (result === undefined) return <p role="status">{t("正在读取…")}</p>;
+  if (result === null) return <p role="alert" className="error-text">{t("无法查看这次结果，请核对原对话或稍后重试。")}</p>;
+  const { text } = result;
   return <div className="schedule-answer">
     <p className="schedule-answer-text" dir="auto">{text}</p>
     <button type="button" aria-label={copy === "copied" ? t("已复制") : t("复制结果")} onClick={async () => {
       try { await writeClipboardText(text); setCopy("copied"); } catch { setCopy("failed"); }
     }}><Copy size={14} aria-hidden="true"/><span aria-live="polite">{copy === "copied" ? t("已复制") : t("复制结果")}</span></button>
+    <ScheduleTodoAction answer={result} title={job.title} botId={botId} reader={reader} openTask={openTask}
+      initialDraft={recheck && recheck.version === result.todo?.version ? recheck.draft : undefined}
+      recheck={(draft, version) => {
+        setCopy(undefined);
+        setResult(undefined);
+        setRecheck({ draft, version });
+      }}/>
     {copy === "failed" && <p role="alert">{t("复制失败，请选择文字后复制。")}</p>}
   </div>;
 }

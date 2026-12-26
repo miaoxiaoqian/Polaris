@@ -4866,6 +4866,13 @@ host/CLI network suites. [Behavior and acceptance boundaries](client/local-conne
 - `src/hub/schedule-answer.ts` resolves a private final answer by run
   reference on owner GET `/api/bots/:id/schedules/:jobId/result`.
   `ScheduleActivity.tsx` and CLI `schedules result` use the same endpoint.
+  An owner POST on that route from `ScheduleTodoAction.tsx` or CLI
+  `schedules todo` revalidates the exact source version and copies the
+  displayed reply into personal notes. `task-panel/board.ts` deduplicates
+  by the existing chat key and marks the owner-supplied title editable.
+  Test edits, dismissal and ordinary chat imports with
+  `task-plugin/tests/board.test.mjs`. Use `brief-soak.mjs` to save two
+  different runs of the same plan via the built CLI.
   Keep prior runs bound to their own message IDs. Cover deletion in
   `client/e2e/schedules.spec.ts` and transport deadlines in
   `tests/client-screen-request-timeout.test.ts`.

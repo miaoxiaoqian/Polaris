@@ -8,6 +8,7 @@ import {
   compareTaskEdit,
   editedField,
   ended,
+  hasPersonalTitle,
   reviseTaskEdit,
   startTaskEdit,
   type TaskItem as Item,
@@ -435,7 +436,7 @@ export function NoteFields({
 }) {
   const notes = item.notes ?? "";
   const personal = !item.task_state && item.state === "queued";
-  const editableTitle = item.source === "manual" && personal;
+  const editableTitle = hasPersonalTitle(item) && personal;
   const revision = item.revision ?? 0;
   const fields = {
     text: item.text,

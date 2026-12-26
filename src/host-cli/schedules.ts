@@ -4,12 +4,13 @@ import { conversationSchema, idSchema } from "../client-protocol/index.js";
 import { briefChangeSchema, briefSettingsSchema, hostSchedulesSchema } from "../client-protocol/schedule-briefs.js";
 import {
   scheduleAnswerSchema, scheduleDestination, scheduleMutationSchema, scheduleResultSchema, scheduleSettingsSchema,
+  scheduleTodoReceiptSchema, scheduleTodoSchema,
 } from "../client-protocol/schedules.js";
 import { previewScheduleTime } from "../runtime/cron-timing.js";
 import { readInput } from "./read-input.js";
 
 type Options = {
-  bot?: string; conversation?: string; from?: string; revision?: string; yes?: boolean; message?: string;
+  bot?: string; conversation?: string; from?: string; revision?: string; yes?: boolean; message?: string; title?: string;
   "request-id"?: string; "confirm-group"?: string; mode?: string; channel?: string;
 };
 type Connection = { request(route: string, method?: string, body?: unknown): Promise<unknown> };
@@ -20,6 +21,7 @@ export function scheduleFlags(command?: string) {
     case "preview": return ["from"];
     case "list": return ["bot"];
     case "result": return ["bot", "message"];
+    case "todo": return ["bot", "message", "title", "revision", "yes"];
     case "brief": return ["bot", "channel", "mode", "revision", "yes"];
     case "create": return [...change, "from", "confirm-group"];
     case "update": return [...change, "revision", "from", "confirm-group"];
@@ -96,13 +98,31 @@ export async function runScheduleCommand(
   const botId = idSchema.safeParse(options.bot);
   if (!botId.success) throw new Error("请用 --bot 指定有效的 Bot ID。");
   const route = `/api/bots/${botId.data}/schedules`;
-  if (command === "result") {
+  if (command === "result" || command === "todo") {
     if (!id || !/^[a-f0-9]{8}$/.test(id)) throw new Error("请用 schedules list 核对任务 ID。");
     if (options.message !== undefined && !idSchema.safeParse(options.message).success) throw new Error("请核对结果消息 ID。");
     const query = options.message ? `?messageId=${options.message}` : "";
     const answer = scheduleAnswerSchema.parse(await client.request(`${route}/${id}/result${query}`));
     if (answer.jobId !== id || options.message && answer.messageId !== options.message) throw new Error("结果与所选记录不一致，请重新查看。");
-    return answer;
+    if (command === "result") return answer;
+    if (answer.text.length > 4000) throw Error("结果超过 4000 字，请复制所需部分另建待办。");
+    if (!answer.todo) throw Error("当前主机不支持将结果加入待办。");
+    if (answer.todo.removed) throw Error("此待办已移除。");
+    if (answer.todo.taskId) return { jobId: id, messageId: answer.messageId, taskId: answer.todo.taskId, created: false };
+    const task = scheduleTodoSchema.safeParse({
+      action: "todo", messageId: answer.messageId, version: answer.todo.version, title: options.title,
+    });
+    if (!task.success) throw Error("请用 --title 指定 1 到 200 字的单行待办标题。");
+    const revision = createHash("sha256").update(JSON.stringify([botId.data, id, answer, task.data])).digest("hex").slice(0, 24);
+    if (!options.yes && options.revision === undefined) return {
+      preview: true, jobId: id, messageId: answer.messageId, title: task.data.title, notes: answer.text,
+      notice: "回复将单独保存在个人备注里，删除原消息后备注仍在。不会自动派发。",
+      revision, confirm: `--revision ${revision} --yes`,
+    };
+    if (!options.yes || options.revision !== revision) throw Error("请核对结果和标题，重新预览后追加 --revision REV --yes。");
+    const saved = scheduleTodoReceiptSchema.parse(await client.request(`${route}/${id}/result`, "POST", task.data));
+    if (saved.jobId !== id || saved.messageId !== answer.messageId) throw Error("未能确认，先核对任务清单。");
+    return saved;
   }
   if (command === "list") {
     const { jobs, schedulerAvailable, briefs } = hostSchedulesSchema.parse(await client.request(route));

@@ -42,6 +42,8 @@ See the [weekly setup guide](../../../docs/polaris/11-user-guide.md#每周选几
 ## Mobile briefs
 
 The [phone recording](mobile-brief.gif) runs for 14.09 seconds at 585 × 798.
+It shows [the original sharing controls](https://github.com/miaoxiaoqian/Polaris/commit/c55953fa39e8e238b0e61334bec39f738c614d07).
+Newer builds also offer **Add to tasks** beside **Copy result**.
 Open a workout and grocery list from a specific run, choose **Send when done**
 for Feishu and confirm the selection. The last two states show the change
 after a simulated private message confirms the chat.
