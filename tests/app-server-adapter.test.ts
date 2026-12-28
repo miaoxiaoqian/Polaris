@@ -775,7 +775,9 @@ describe("Codex native user input lifecycle", () => {
       ["turn/start", { turn: { id: question.turnId } }],
     ] as const;
     for (const [method, result] of replies) {
-      await waitFor(() => frames().some(frame => frame.method === method));
+      // Configuration and thread discovery do real file I/O before the fake child sees a frame.
+      await vi.waitFor(() => expect(frames().some(frame => frame.method === method), method).toBe(true),
+        { interval: 5, timeout: 3000 });
       const request = frames().find(frame => frame.method === method)!;
       child.stdout.emitData(JSON.stringify({ id: request.id, result }) + "\n");
     }

@@ -385,7 +385,8 @@ test("UnifiedPush accepts real distributor endpoints (ntfy, Sunup, NextPush, Got
 
 test("Hub stops suppressing pushes when a silent foreground socket goes stale (e.g. Android Doze)", async () => {
   const hubDir = await mkdtemp(path.join(os.tmpdir(), "push-presence-"));
-  const hub = await HubServer.start({ stateDir: hubDir, foregroundTimeoutMs: 120 });
+  const foregroundTimeoutMs = 20_000;
+  const hub = await HubServer.start({ stateDir: hubDir, foregroundTimeoutMs });
   const keys = generateKeyPairSync("ed25519");
   const pair = await hub.auth.pair({ deviceId: "android_phone", name: "Phone", platform: "android", publicKey: keys.publicKey.export({ type: "spki", format: "der" }).toString("base64") }, "local");
   await hub.auth.approve(pair.code, "local-owner");
@@ -410,21 +411,31 @@ test("Hub stops suppressing pushes when a silent foreground socket goes stale (e
   try {
     await ready;
     ws.send(JSON.stringify({ v: 1, type: "presence", foreground: true }));
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    // Active foreground device suppresses push delivery.
-    const first = await hub.store.publishBotMessage("bot_presence", { conversationId: chat, blocks: [{ type: "text", text: "first while active" }] });
-    await hub.store.db.run("UPDATE push_outbox SET next_at=0 WHERE device_id='android_phone'");
-    await (hub as unknown as { pushWorker: PushWorker }).pushWorker.tick();
-    const firstRow = await hub.store.db.get<{ status: string }>("SELECT status FROM push_outbox WHERE payload_json LIKE ?", [`%${first.id}%`]);
-    expect(firstRow?.status).toBe("suppressed");
-    // Wait beyond foregroundTimeoutMs without sending any pings (simulates frozen background WebView).
-    await new Promise((resolve) => setTimeout(resolve, 180));
-    const second = await hub.store.publishBotMessage("bot_presence", { conversationId: chat, blocks: [{ type: "text", text: "second while frozen" }] });
-    await hub.store.db.run("UPDATE push_outbox SET next_at=0 WHERE device_id='android_phone' AND status='pending'");
-    await (hub as unknown as { pushWorker: PushWorker }).pushWorker.tick();
-    const secondRow = await hub.store.db.get<{ status: string }>("SELECT status FROM push_outbox WHERE payload_json LIKE ?", [`%${second.id}%`]);
-    // Because FCM isn't configured on this test Hub, a non-suppressed delivery stays pending (deferred unconfigured) instead of being permanently suppressed.
-    expect(secondRow?.status).toBe("pending");
+    const { clients, pushWorker } = hub as unknown as {
+      clients: Set<{ session?: { deviceId: string }; foreground: boolean; lastSeenAt: number }>;
+      pushWorker: PushWorker;
+    };
+    const phone = () => [...clients].find(client => client.session?.deviceId === "android_phone");
+    await vi.waitFor(() => expect(phone()?.foreground).toBe(true));
+    const deliver = async (text: string) => {
+      const message = await hub.store.publishBotMessage("bot_presence", { conversationId: chat, blocks: [{ type: "text", text }] });
+      const pattern = `%${message.id}%`;
+      await hub.store.db.run("UPDATE push_outbox SET next_at=0 WHERE payload_json LIKE ? AND status='pending'", [pattern]);
+      // A scheduled tick may already be selecting an earlier batch. Observe the delivery outcome.
+      return vi.waitFor(async () => {
+        await pushWorker.tick();
+        const row = await hub.store.db.get<{ status: string; next_at: number }>("SELECT status,next_at FROM push_outbox WHERE payload_json LIKE ?", [pattern]);
+        expect(row && (row.status !== "pending" || row.next_at > 0)).toBe(true);
+        return row!;
+      }, { timeout: 3000, interval: 10 });
+    };
+    expect((await deliver("first while active")).status).toBe("suppressed");
+    // Simulate silence on the same open socket, independent of the runner's scheduling latency.
+    phone()!.lastSeenAt = Date.now() - foregroundTimeoutMs - 1;
+    const deferred = await deliver("second while frozen");
+    // Unconfigured FCM defers a real delivery attempt. An untouched pending row is insufficient.
+    expect(deferred.status).toBe("pending");
+    expect(deferred.next_at).toBeGreaterThan(0);
   } finally {
     ws.close();
     await hub.close();

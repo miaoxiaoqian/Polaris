@@ -89,6 +89,11 @@ npm run build --prefix client
 - 在根目录执行 `node --import tsx --test --test-name-pattern="paired cancellation" task-plugin/tests/gateway.test.mjs`。[本机网关测试](../../task-plugin/tests/gateway.test.mjs)在同一会话放入两个模拟执行，配对用户取消其中一条。只有目标的停止信号生效。放行迟到回复后，任务仍为已取消。
 - 对复核任务分别模拟缺失、改派给原执行者、旧主机留下的自审结论和上一轮的迟到报告。不得自动通过。配对客户端再用当前版本提交有效的外部报告并重放一次。应只接受首次提交，仍需本人验收。
 
+## 慢速执行环境下的回归
+
+- [Codex 权限测试](../../tests/app-server-adapter.test.ts)等待初始化、恢复会话和开始回合的请求帧，逐步核对授权范围。逐次等待有上限，保留原有权限断言。
+- [手机前台推送测试](../../tests/hub-push.test.ts)先确认主机收到前台状态，再核对已抑制的推送。保持连接，模拟最后活动时间已过期。没有配置推送服务时，第二条记录需要同时处于待发送状态且已安排下次尝试。
+
 ## Agent 工作进程启动
 
 用 Node.js 24 在仓库根目录运行。[启动脚本](../../scripts/benchmark-worker-startup.mjs)在临时目录初始化网关桥接层，记录实际载入的适配器、耗时、主动回收后的 JavaScript 堆和进程 RSS。每次启动一个新进程，不发送模型请求。对照不同版本时在两边使用相同的脚本和运行时，交替执行并取中位数。构建还会[检查网关的静态依赖](../../scripts/check-standalone-graph.mjs)，同时保留动态导入的模块供打包。
@@ -223,6 +228,8 @@ node_modules/.bin/vitest run tests/desktop-update.test.ts tests/desktop-host.tes
 打包使用 `npm run pack:standalone`，随后对安装了生产依赖的独立目录运行 `node scripts/verify-standalone-package.mjs <目录>`。[安装校验](../../scripts/verify-standalone-package.mjs)在临时目录加载随包提供的 Claude 历史读取组件，防止开发机上已安装的依赖掩盖缺件。若其间单独执行过 TypeScript 编译，打包前重新运行完整构建。
 
 仅在明确要求本机替换时操作现有安装。核对应用标识、签名、用户目录和运行中的主机归属，保留旧版。等工作结束后按[桌面更新流程](../entrypoint-map.md#macos-app-replacement-and-running-host-compatibility)切换。独立运行的主机不随窗口切换。已停用的主机保持停用。
+
+更新第二台 Mac 时，先完成第一台的真实 Agent 长测。检查回复和文件读取结果、会话绑定、进程数量、内存趋势及退出后残留。核对目标架构、应用标识、签名权限和运行状态。只传已经复测的应用包及必要的校验工具。校验传输摘要和签名后，在目标机独立保留旧版并等待空闲。更新后对照该机原来的主机身份、任务、配对、对话、渠道设置和运行状态。两台机器的 Agent 数量可以不同，不能从第一台覆盖第二台的数据目录。
 
 重新打开后，检查实际加载的前端和主机版本。对照任务、会话与设备的原有标识，确认备注、分类、期限和收件模式保持不变。旧版升级与回退演练使用合成数据，单独记录验证范围。公开报告不写入本机路径、账号、消息或配对信息。
 
