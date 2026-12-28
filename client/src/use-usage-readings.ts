@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ContextUsage } from "../../src/client-protocol/context-usage.js";
 import type { HubConnection } from "./connection.js";
 import { HubHttpError } from "./http-error.js";
@@ -44,7 +44,7 @@ const isFreshHeld = (entry: StoredQuota | undefined, at: number): boolean =>
  * A known quota reading stays visible (marked old) past its fresh period until a window resets
  * or a newer reading arrives, and retries in the background with exponential backoff. */
 export function useUsageReadings(connection: HubConnection, input: {
-  conversationId?: string; botId?: string; model: string;
+  conversationId?: string; botId?: string; bindingId?: string; model: string;
   /** This user may see the Bot's quota (including device-cached readings before WS ready). */ quota: boolean;
   /** The Host is online and confirmed to serve engine quotas; network reads/polls are allowed. */ quotaLive?: boolean;
   /** The Host serves context usage and this view shows it. */ context: boolean;
@@ -56,9 +56,11 @@ export function useUsageReadings(connection: HubConnection, input: {
   // Separate from `redraw` so minute age-label ticks never cancel/reset a multi-minute backoff timer.
   const [pollSeq, setPollSeq] = useState(0);
   const [deniedFlag, setDeniedFlag] = useState(() => deniedConnections.has(connection));
-  const [usage, setUsage] = useState<{ key: string; value: ContextUsage }>();
-  const key = `${conversationId ?? ""}:${botId ?? ""}`;
-  const live = useRef({ connection, key }); live.current = { connection, key };
+  const [usage, setUsage] = useState<{ key: symbol; value: ContextUsage }>();
+  // A → B → A is a new view. Neither an old reading nor its pending request
+  // may follow a host switch or a change of native session.
+  const key = useMemo(() => Symbol(), [connection, conversationId, botId, context, context && input.bindingId, context && model]);
+  const live = useRef(key); live.current = key;
 
   const quotaDenied = deniedConnections.has(connection);
   void deniedFlag;
@@ -100,12 +102,12 @@ export function useUsageReadings(connection: HubConnection, input: {
   }, [connection, canShowQuota, botId]);
 
   // One read at a time per conversation; a request that arrives meanwhile runs once afterwards.
-  const reading = useRef<{ key: string; again?: number }>(undefined);
+  const reading = useRef<{ key: symbol; again?: number }>(undefined);
   const read = useCallback(async (olderThan: number) => {
     if (!botId) return;
-    const current = () => live.current.connection === connection && live.current.key === key;
+    const current = () => live.current === key;
     if (reading.current?.key === key) { reading.current.again = Math.min(reading.current.again ?? Infinity, olderThan); return; }
-    const mine = reading.current = { key } as { key: string; again?: number };
+    const mine = reading.current = { key } as { key: symbol; again?: number };
     const readings: Promise<void>[] = [];
     // A context read that fails has no answer: the ring goes rather than keep an old number.
     if (context && conversationId) readings.push(connection.readContextUsage(conversationId, botId).then(value => { if (current()) setUsage({ key, value }); }, () => { if (current()) setUsage(undefined); }));
@@ -174,15 +176,15 @@ export function useUsageReadings(connection: HubConnection, input: {
   }, [connection, conversationId, botId, key, canPoll, context]);
 
   const latest = useRef(read); latest.current = read;
-  const prevReadTrigger = useRef<{ connection: HubConnection; key: string; context: boolean; canPoll: boolean }>(undefined);
+  const prevReadTrigger = useRef<{ key: symbol; canPoll: boolean }>(undefined);
   useEffect(() => {
     const prev = prevReadTrigger.current;
-    prevReadTrigger.current = { connection, key, context, canPoll };
-    const onlyStoppedQuota = !!prev && prev.connection === connection && prev.key === key && prev.context === context && prev.canPoll && !canPoll;
+    prevReadTrigger.current = { key, canPoll };
+    const onlyStoppedQuota = prev?.key === key && prev.canPoll && !canPoll;
     if (!onlyStoppedQuota && (canPoll || (context && conversationId))) void read(QUOTA_READ_AGAIN_MS);
   }, [connection, conversationId, key, context, canPoll, read]);
 
-  const seen = useRef<{ key: string; turn: string | undefined }>(undefined);
+  const seen = useRef<{ key: symbol; turn: string | undefined }>(undefined);
   useEffect(() => {
     const previous = seen.current; seen.current = { key, turn };
     if (previous?.key === key && previous.turn !== undefined && turn !== undefined && previous.turn !== turn) void read(QUOTA_READ_AGAIN_MS);

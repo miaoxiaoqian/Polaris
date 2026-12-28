@@ -89,6 +89,21 @@ npm run build --prefix client
 - 在根目录执行 `node --import tsx --test --test-name-pattern="paired cancellation" task-plugin/tests/gateway.test.mjs`。[本机网关测试](../../task-plugin/tests/gateway.test.mjs)在同一会话放入两个模拟执行，配对用户取消其中一条。只有目标的停止信号生效。放行迟到回复后，任务仍为已取消。
 - 对复核任务分别模拟缺失、改派给原执行者、旧主机留下的自审结论和上一轮的迟到报告。不得自动通过。配对客户端再用当前版本提交有效的外部报告并重放一次。应只接受首次提交，仍需本人验收。
 
+## Agent 上下文与常驻内存
+
+在仓库根目录执行。脚本使用临时会话文件、模拟网关和模拟引擎，不读取个人会话，也不向模型发送请求。
+
+```bash
+npm run build
+node_modules/.bin/vitest run tests/gateway-conversation-cache.test.ts tests/gateway-context-usage.test.ts tests/hub-context-usage-http.test.ts tests/bridge-shared-session.test.ts tests/app-server-adapter.test.ts client/tests/usage-readings-hook.test.tsx
+node --expose-gc scripts/benchmark-agent-context.mjs
+node --expose-gc scripts/benchmark-agent-context.mjs --soak
+```
+
+- [基准脚本](../../scripts/benchmark-agent-context.mjs)预热 1,000 个会话，随后分四组各访问 5,000 个不同会话。记录垃圾回收后的 JavaScript 堆增量和缓存条目数。对比版本时使用同一脚本和 Node.js 版本。[测量结果](../polaris-technical-report.md#830-agent-上下文与常驻内存)
+- 长测模式额外运行 30 分钟，每 5 秒一轮，共 360 轮。每轮增加 500 个会话，用 64 个并发请求检查同一绑定，再在查询期间换绑、模拟一次引擎离线并恢复。断言旧读数被丢弃、后续读数成功、在途查询归零，缓存不超过 128 条。每 60 轮记录一次回收后的堆占用。测试不以单次堆大小波动判定通过。
+- 超时、停止等待、重新连接和迟到的压缩事件由单元测试覆盖。客户端在两台主机上复用会话和 Agent 编号，验证切换后不会显示旧数字。浏览器用例见[用量显示](../../client/e2e/usage-indicators.spec.ts)。
+
 ## 本机主机启动
 
 在根目录构建后执行。使用临时主机和回环端口，浏览器测试使用模拟的桌面接口。

@@ -65,6 +65,18 @@ describe("preventive compaction completion deadlines", () => {
     return { adapter, engine, request, destroy, events, start, outcome, completed, saturate, statuses, methods };
   }
 
+  it.each(["compacted", "closed", "archived", "deleted", "reverted"])("drops obsolete context pressure after native thread/%s", async event => {
+    const f = fixture();
+    try {
+      f.engine.threadContextUsage.set("other", { totalTokens: 42, modelContextWindow: 1000 });
+      f.engine.handleMessage(JSON.stringify({ method: "thread/" + event, params: { threadId: "original-context" } }));
+      expect(await f.adapter.getContextUsage("original-context")).toBeNull();
+      expect(await f.adapter.getContextUsage("other")).toMatchObject({ pressureTokens: 42 });
+      expect(await f.start()).toBe("original-context");
+      expect(f.methods()).toEqual([]);
+    } finally { f.adapter.destroy(); }
+  });
+
   it("keeps the original context when native compaction takes the observed 204 seconds", async () => {
     vi.useFakeTimers();
     const f = fixture();
@@ -79,6 +91,42 @@ describe("preventive compaction completion deadlines", () => {
       await expect(result).resolves.toBe("original-context");
       expect(f.statuses()).toEqual(["started", "completed"]);
     } finally { f.adapter.destroy(); vi.useRealTimers(); }
+  });
+
+  it("releases ordinary closed threads and resumes only the requested one with fresh defaults", async () => {
+    const { adapter, engine, request } = fixture();
+    try {
+      for (const id of ["first", "second"]) {
+        adapter["loadedThreads"].add(id);
+        adapter["resumedThreads"].add(id);
+        adapter["threadBaselineModel"].set(id, "old");
+        adapter["threadOverriddenEffort"].add(id);
+        adapter["threadObservedSpeed"].set(id, { serviceTier: "priority" });
+      }
+      const notify = (method: string) => engine.handleMessage(JSON.stringify({ method, params: { threadId: "first" } }));
+      notify("thread/reverted");
+      expect(adapter["loadedThreads"].has("first")).toBe(true);
+      notify("thread/closed");
+      expect([...adapter["loadedThreads"]]).toEqual(["second"]);
+      expect([...adapter["resumedThreads"]]).toEqual(["second"]);
+      expect([...adapter["threadOverriddenEffort"]]).toEqual(["second"]);
+      expect([...adapter["threadBaselineModel"].keys()]).toEqual(["second"]);
+      request.mockResolvedValueOnce({ thread: { id: "first" }, model: "fresh", serviceTier: "default" });
+      await adapter["ensureThreadLoaded"]("first");
+      expect(request.mock.calls[0]?.[0]).toBe("thread/resume");
+      expect(adapter["threadBaselineModel"].get("first")).toBe("fresh");
+      notify("thread/deleted");
+      expect(await adapter.getSpeedState("first")).toBeNull();
+    } finally { adapter.destroy(); }
+  });
+
+  it("keeps a newer reading when a settled compaction notification arrives late", async () => {
+    const { adapter, engine } = fixture();
+    try {
+      adapter["rememberCompactionTurnId"]("done");
+      engine.handleMessage(JSON.stringify({ method: "thread/compacted", params: { threadId: "original-context", turnId: "done" } }));
+      expect(await adapter.getContextUsage("original-context")).toMatchObject({ pressureTokens: 235369 });
+    } finally { adapter.destroy(); }
   });
 
   it("reports an unknown deadline, fences retries as still waiting and accepts a late success", async () => {

@@ -4062,6 +4062,15 @@ retired; see [scope and regression mapping](adapter-retirement-2026-10-21.md).
 
 See `docs/state-model.md` before changing on-disk semantics.
 
+## Passive conversation context readings
+
+The desktop view in `client/src/use-usage-readings.ts` scopes the meter to the
+current connection and binding. The Hub checks membership before and after
+`gateway/context-usage.ts` requests a passive sample. `runtime/bridge.ts` shares
+only pending reads, rechecks the native session and leaves explicit commands
+independent. `gateway/channel.ts` bounds conversation metadata separately from
+the message cache. See [context and memory checks](polaris/10-testing.md#agent-上下文与常驻内存).
+
 ## Native model quota reads
 
 - `client-protocol/engine-quota.ts` owns the strict `engines.quota.v1` public DTO.

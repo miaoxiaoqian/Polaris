@@ -12,7 +12,7 @@ import { unavailableQuota } from "../../src/codex/account-quota.js";
 import type { QuotaSnapshot } from "../../src/client-protocol/engine-quota.js";
 import type { CoreBridgeLike } from "../../src/core/types.js";
 import { clickAppAction } from "./fixtures/desktop-actions.js";
-import { selectConversation, waitForClientOnline } from "./fixtures/mobile.js";
+import { mobileHome, openMobileHome, selectConversation, waitForClientOnline } from "./fixtures/mobile.js";
 import { createServer } from "./fixtures/vite.js";
 import type { multipleHosts } from "./fixtures/multiple-hosts.js";
 
@@ -380,9 +380,14 @@ for (const platform of ["ios", "android"] as const) test(`${platform} phone with
     const hostName = platform === "ios" ? "办公室电脑" : "办公室的开发电脑与测试工作台";
     const conversation = await a.store.createConversation("owner", ["alpha"], "有读数", "both");
     await pair(a, hostName); await pair(b, "家里电脑", true);
-    const hosts = page.getByRole("combobox", { name: "筛选运行主机", exact: true });
-    await expect(hosts.getByRole("option")).toHaveText(["全部主机", hostName, "家里电脑"]);
     await page.setViewportSize({ width: 390, height: 844 });
+    await openMobileHome(page);
+    const home = mobileHome(page);
+    await home.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: /^消息/ }).click();
+    await home.locator(".mh-host-trigger").click();
+    const hosts = home.getByRole("menu", { name: "筛选运行主机", exact: true });
+    await expect(hosts.getByRole("menuitemradio")).toHaveText(["全部主机", hostName, "家里电脑"]);
+    await hosts.getByRole("menuitemradio", { name: "全部主机", exact: true }).click();
     await selectConversation(page, conversation.title);
     const header = workspace(page).locator(".conversation-header"), low = header.getByRole("button", { name: `运行于 ${hostName}，额度快用完了，查看额度`, exact: true });
     await expect(page.locator("html")).toHaveAttribute("data-platform", platform);

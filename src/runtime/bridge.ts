@@ -1,4 +1,5 @@
 import { bindTaskEventSink } from "./task-input.js";
+import { raceAbort } from "./abort-race.js";
 import { EngineHistoryBusyError } from "../codex/adapter.js";
 import { piSessionCommands } from "../client-protocol/pi-commands.js";
 import type { NativeInputAction, NativeInputCapability, NativeInputControlResult, NativeInputObserver } from "../client-protocol/native-input.js";
@@ -264,6 +265,10 @@ async function piRejectionDetail(error: PiNativeRejectedError, model: PiModelRef
   return { kind: signedIn ? "model_not_found" : "provider_unavailable" };
 }
 
+// Leave time for the Hub to revalidate membership within its six-second RPC deadline.
+const PASSIVE_CONTEXT_TIMEOUT_MS = 5000;
+const MAX_PASSIVE_CONTEXT_READS = 128;
+
 export class Bridge {
   readonly supportsTurnScopedEnv: boolean;
   private authenticatedSurface = false;
@@ -273,6 +278,7 @@ export class Bridge {
   private sessionRestarts = new Map<string, Promise<void>>();
   private sideSessionReaders = new Map<string, number>();
   private historyMutations = new Set<string>();
+  private passiveContextReads = new Map<string, { controller: AbortController; result: Promise<EngineContextUsage | null> }>();
   private readonly history: ConversationHistoryController;
 
   constructor(
@@ -307,6 +313,7 @@ export class Bridge {
   }
 
   async destroy(): Promise<void> {
+    for (const read of this.passiveContextReads.values()) read.controller.abort();
     await this.adapter.destroy?.();
   }
 
@@ -325,6 +332,7 @@ export class Bridge {
     surface.sessionRestarts = this.sessionRestarts;
     surface.sideSessionReaders = this.sideSessionReaders;
     surface.historyMutations = this.historyMutations;
+    surface.passiveContextReads = this.passiveContextReads;
     return surface;
   }
 
@@ -363,16 +371,46 @@ export class Bridge {
       throw new Error("Context usage is not available for this runtime");
     }
     const scope = this.conversationScope(input);
+    if (input.passive) return this.readPassiveContext(scope, input.workspaceOverride);
     const session = this.sessionManager.getExistingSession
       ? await this.sessionManager.getExistingSession(scope)
       : await this.sessionManager.getOrCreateSession(scope);
-    if (!session) {
-      return null;
-    }
-    return await this.adapter.getContextUsage(session.sessionId, {
-      ...(input.passive ? { passive: true } : {}),
-      workspaceOverride: input.workspaceOverride,
+    if (!session) return null;
+    return this.adapter.getContextUsage(session.sessionId, { workspaceOverride: input.workspaceOverride });
+  }
+
+  private async readPassiveContext(scope: BridgeConversationScope, workspaceOverride?: string): Promise<EngineContextUsage | null> {
+    const lookup = this.sessionManager.getExistingSession?.bind(this.sessionManager);
+    if (!lookup) return null;
+    // Share the initial file read. Once the session is known, later polls must
+    // check the binding before joining that session's in-flight engine request.
+    let key = JSON.stringify([scope.chatId, scope.messageThreadId, scope.conversationKey, workspaceOverride]);
+    const pending = this.passiveContextReads.get(key);
+    if (pending) return pending.result;
+    if (this.passiveContextReads.size >= MAX_PASSIVE_CONTEXT_READS) return null;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), PASSIVE_CONTEXT_TIMEOUT_MS);
+    timeout.unref();
+    const result = raceAbort(async () => {
+      const session = await lookup(scope);
+      if (!session || controller.signal.aborted) return null;
+      const { sessionId } = session;
+      const read = this.passiveContextReads.get(key)!;
+      this.passiveContextReads.delete(key);
+      key += ":" + sessionId;
+      const active = this.passiveContextReads.get(key);
+      if (active) return active.result;
+      this.passiveContextReads.set(key, read);
+      const usage = await this.adapter.getContextUsage!(sessionId, { passive: true, workspaceOverride });
+      if (!usage || controller.signal.aborted) return null;
+      const current = await lookup(scope);
+      return current?.sessionId === sessionId ? usage : null;
+    }, controller.signal, () => null).finally(() => {
+      clearTimeout(timeout);
+      if (this.passiveContextReads.get(key)?.controller === controller) this.passiveContextReads.delete(key);
     });
+    this.passiveContextReads.set(key, { controller, result });
+    return result;
   }
 
   supportsConversationRestart(): boolean {

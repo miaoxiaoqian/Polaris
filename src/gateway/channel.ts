@@ -50,6 +50,8 @@ import { buildCoreGroupTaskKey, type CoreGroupTaskTurn } from "../core/message-n
 
 const context = new AsyncLocalStorage<{ conversationId: string; scheduled?: boolean; messageId?: string; workbench?: WorkbenchContext; workbenchContextOmitted?: WorkbenchContextOmitted; queueSlot?: boolean; canvasConnected?: boolean; connectedPlugins?: PluginAgentTurnSummary[]; ticket?: Conversation["ticket"]; botSource?: Message["botSource"]; teamworkHandoff?: boolean; ticketNotice?: boolean; groupDiscussion?: GroupDiscussionDispatch; groupSession?: GroupLocalSessionDispatch; groupTaskBinding?: Conversation; admit?: () => void; turnConfigReady?: () => void; turnOutcome?: DeliveryTurnOutcome }>();
 const MAX_ACTIVE_GROUP_TASK_TURNS = 2;
+const MAX_RECENT_CONVERSATIONS = 128;
+type ConversationInfo = { type: Conversation["type"]; workspace?: string };
 const inputSchema = z.object({ widget: z.unknown().optional(), text: z.string().optional(), markdown: z.string().optional(), card: z.unknown().optional(), post: z.unknown().optional(), image: z.unknown().optional(), file: z.unknown().optional(), audio: z.unknown().optional(), video: z.unknown().optional() });
 /** Upload failed before any publish request. Safe to repair with a new call ID. */
 export class GatewayArtifactUploadError extends Error {
@@ -63,9 +65,35 @@ export class GatewayChannel implements CoreRuntimeChannelLike {
   private readonly events = new EventEmitter();
   private readonly messageCache = new Map<string, { message: Message; bytes: number }>();
   private cachedMessageBytes = 0;
-  private readonly conversations = new Map<string, Conversation>();
+  private conversations = new Map<string, ConversationInfo>();
   private readonly processing = new Set<string>();
   private readonly processingConversations = new Map<string, string>();
+  // A worker can live through thousands of chats. Keep only routing metadata,
+  // never titles, participants, native session IDs or per-Bot settings.
+  private rememberConversation(conversation: Conversation): ConversationInfo {
+    const info = { type: conversation.type, workspace: conversation.ticket?.workspace ?? conversation.workspacePath };
+    this.conversations.delete(conversation.id);
+    this.conversations.set(conversation.id, info);
+    if (this.conversations.size > MAX_RECENT_CONVERSATIONS) this.conversations.delete(this.conversations.keys().next().value!);
+    return info;
+  }
+
+  private async conversationInfo(id: string, needWorkspace: boolean): Promise<ConversationInfo> {
+    const cache = this.conversations;
+    const cached = cache.get(id);
+    // A legacy chat without a directory can be pinned after the first message.
+    if (cached && (!needWorkspace || cached.workspace)) {
+      cache.delete(id);
+      cache.set(id, cached);
+      return cached;
+    }
+    const fetched = conversationSchema.parse(await this.transport.request("conversation", { conversationId: id }));
+    if (fetched.id !== id) throw new Error("gateway_conversation_scope_mismatch");
+    if (this.disconnecting || cache !== this.conversations) throw new Error("gateway_disconnected");
+    const newer = cache.get(id);
+    return newer && newer !== cached ? newer : this.rememberConversation(fetched);
+  }
+
   async conversationWorkspace(conversationId: string): Promise<string | undefined> {
     const activeTurn = context.getStore();
     const boundSession = activeTurn && activeTurn.conversationId === conversationId && !activeTurn.groupDiscussion
@@ -73,14 +101,8 @@ export class GatewayChannel implements CoreRuntimeChannelLike {
       : undefined;
     if (boundSession?.workspacePath) return boundSession.workspacePath;
     const targetId = boundSession?.sessionId ?? conversationId;
-    const cached = this.conversations.get(targetId);
-    const known = cached?.ticket?.workspace ?? cached?.workspacePath;
-    if (known) return known;
-    try {
-      const fetched = conversationSchema.parse(await this.transport.request("conversation", { conversationId: targetId }));
-      this.conversations.set(fetched.id, fetched);
-      return fetched.ticket?.workspace ?? fetched.workspacePath;
-    } catch { return undefined; }
+    try { return (await this.conversationInfo(targetId, true)).workspace; }
+    catch { return undefined; }
   }
   isConversationProcessing(conversationId: string): boolean { return [...this.processingConversations.values()].includes(conversationId); }
   isInputProcessing(conversationId: string, messageId: string): boolean { return this.processingConversations.get(messageId) === conversationId; }
@@ -150,7 +172,7 @@ export class GatewayChannel implements CoreRuntimeChannelLike {
       }
       const teamworkController = teamworkScoped && !groupTask ? new AbortController() : undefined;
       if (teamworkController) this.teamworkTurns.set(message.id, { conversationId: conversation.id, controller: teamworkController, engineEntered: false });
-      this.processing.add(message.id); this.processingConversations.set(message.id, conversation.id); if (agentBus) this.processingAgentBus.set(message.id, agentBus.runId); this.rememberMessage(message); this.conversations.set(conversation.id, conversation);
+      this.processing.add(message.id); this.processingConversations.set(message.id, conversation.id); if (agentBus) this.processingAgentBus.set(message.id, agentBus.runId); this.rememberMessage(message); this.rememberConversation(conversation);
       const admissionKey = groupTask ? buildCoreGroupTaskKey(conversation.id, groupTask.memberConversationId, groupTask.id) : conversation.id;
       const previous = this.admissions.get(admissionKey);
       let release!: () => void;
@@ -594,7 +616,7 @@ export class GatewayChannel implements CoreRuntimeChannelLike {
    * or failed as a delivery, and its own receipt runs the turn at most once. */
   dispatchNativeTurn(message: Message, conversation: Conversation, admission: Required<Pick<NormalizedMessage, "reviewAdmission" | "nativeInput">>): Promise<void> {
     if (this.processing.has(message.id)) return Promise.resolve();
-    this.processing.add(message.id); this.rememberMessage(message); this.conversations.set(conversation.id, conversation);
+    this.processing.add(message.id); this.rememberMessage(message); this.rememberConversation(conversation);
     const previous = this.admissions.get(conversation.id);
     let release!: () => void;
     const admitted = new Promise<void>((resolve) => { release = resolve; });
@@ -664,7 +686,7 @@ export class GatewayChannel implements CoreRuntimeChannelLike {
     const journalStop = this.runWriter.stop(), scopedStop = this.scopedRunWriter.stop();
     await this.transport.disconnect(); await Promise.allSettled([journalStop, scopedStop, ...this.tasks]);
     await this.afterDisconnect?.();
-    this.messageCache.clear(); this.cachedMessageBytes = 0; this.conversations.clear();
+    this.messageCache.clear(); this.cachedMessageBytes = 0; this.conversations = new Map();
     this.runWriter = new GatewayRunWriter(input => this.transport.request("run.write", input));
     this.scopedRunWriter = new GatewayRunWriter(input => this.transport.request("run.scope.write", input));
   }
@@ -1044,7 +1066,7 @@ export class GatewayChannel implements CoreRuntimeChannelLike {
   async removeReaction(id: string, reactionId: string): Promise<void> { const message = await this.message(id); await this.transport.request("reaction", { conversationId: message.conversationId, payload: { messageId: id, reactionId, removed: true } }); }
   async removeReactionByEmoji(id: string, emojiType: string): Promise<boolean> { await this.removeReaction(id, emojiType); return true; }
   async fetchMessage(id: string): Promise<CoreFetchedMessage | null> { const m = await this.message(id); return { messageId: m.id, messageType: "text", content: JSON.stringify({ text: blocksText(m.blocks) }), senderId: m.authorId, createTime: String(m.createdAt) }; }
-  async getChatMode(id: string): Promise<"p2p" | "group"> { const c = this.conversations.get(id) ?? conversationSchema.parse(await this.transport.request("conversation", { conversationId: id })); return c.type === "direct" ? "p2p" : "group"; }
+  async getChatMode(id: string): Promise<"p2p" | "group"> { return (await this.conversationInfo(id, false)).type === "direct" ? "p2p" : "group"; }
   async getChatTopicForm(): Promise<boolean> { return false; }
   async downloadResource(id: string): Promise<Buffer> { const response = await fetch(`${this.transport.httpUrl}/api/instance/attachments/${encodeURIComponent(id)}`, { headers: { authorization: this.transport.authHeader } }); if (!response.ok) throw new Error("resource_download_failed"); return Buffer.from(await response.arrayBuffer()); }
   private async http(endpoint: string, method: string, body?: string | Buffer, signal?: AbortSignal): Promise<unknown> {

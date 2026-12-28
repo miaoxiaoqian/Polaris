@@ -131,6 +131,36 @@ describe("useUsageReadings and useEngineQuota hook regression tests (#137)", () 
     vi.unstubAllGlobals();
   });
 
+  it("isolates context readings across host changes, rebindings and returning to a previous view", async () => {
+    const first = makeConnection("one"), second = makeConnection("two");
+    const sample = (usedTokens: number) => ({ supported: true, usedTokens, windowTokens: 1000 });
+    let finish!: (value: ReturnType<typeof sample>) => void;
+    first.readContextUsage.mockResolvedValueOnce(sample(10)).mockResolvedValueOnce(sample(40));
+    second.readContextUsage.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(sample(30));
+    function Meter({ conn, bindingId }: { conn: FakeConnection; bindingId: string }) {
+      const usage = useUsageReadings(conn, {
+        conversationId: "chat", botId: "alpha", bindingId, model: "model", quota: false, context: true, turn: undefined,
+      });
+      return createElement("span", null, usage.context?.usedTokens ?? "none");
+    }
+    const show = async (conn: FakeConnection, bindingId: string) => {
+      await act(async () => { root!.render(createElement(Meter, { conn, bindingId })); });
+    };
+    await show(first, "a");
+    expect(container!.textContent).toBe("10");
+    await show(second, "a");
+    expect(container!.textContent).toBe("none");
+    await show(second, "b");
+    expect(container!.textContent).toBe("30");
+    await show(first, "a");
+    expect(container!.textContent).toBe("40");
+    await act(async () => { finish(sample(20)); });
+    expect(container!.textContent).toBe("40");
+    expect(first.readEngineQuota).not.toHaveBeenCalled();
+    expect(second.readEngineQuota).not.toHaveBeenCalled();
+  });
+
   it("re-arms stale redraw timer every minute and auto-hides the battery right at window reset (Bug 3)", async () => {
     const conn = makeConnection("host-bug3");
     // Persisted reading observed 30m ago whose single window resets in 3m30s.

@@ -2470,6 +2470,9 @@ export class CodexAppServerAdapter implements CodexAdapter {
       const pending = threadId ? this.pendingCompactions.get(threadId) : undefined;
       if (threadId && pending && (!pending.turnId || !turnId || pending.turnId === turnId)) {
         this.settleCompaction(threadId);
+      } else if (threadId && !pending && (!turnId || !this.settledCompactionTurnIds.has(turnId))) {
+        // Native auto-compaction can complete without a compact request from us.
+        this.threadContextUsage.delete(threadId);
       }
       return;
     }
@@ -2477,8 +2480,21 @@ export class CodexAppServerAdapter implements CodexAdapter {
     if (parsed.method === "thread/closed" || parsed.method === "thread/archived" || parsed.method === "thread/deleted" || parsed.method === "thread/reverted") {
       const threadId = this.readString(parsed.params?.threadId);
       if (threadId) {
+        this.threadContextUsage.delete(threadId);
         this.revokeArtifactOwners(threadId, true);
         if (parsed.method !== "thread/reverted") {
+          // Closed ordinary threads need a fresh resume just like wake-enabled ones.
+          // A non-default speed on a resumable thread must still be reset on resume.
+          this.loadedThreads.delete(threadId);
+          this.resumedThreads.delete(threadId);
+          this.wakeEnabledThreads.delete(threadId);
+          this.threadBaselineModel.delete(threadId);
+          this.threadOverriddenModel.delete(threadId);
+          this.threadBaselineEffort.delete(threadId);
+          this.threadOverriddenEffort.delete(threadId);
+          if (parsed.method === "thread/deleted" || this.threadObservedSpeed.get(threadId)?.serviceTier === "default") {
+            this.threadObservedSpeed.delete(threadId);
+          }
           for (const owner of this.artifactOwners.values()) {
             const child = owner.childWork?.children.get(threadId);
             if (child?.live) {
@@ -2487,7 +2503,6 @@ export class CodexAppServerAdapter implements CodexAdapter {
             }
           }
         }
-        if (parsed.method !== "thread/reverted" && this.wakeEnabledThreads.delete(threadId)) this.loadedThreads.delete(threadId);
         this.finishArtifactWake(threadId);
       }
     }
@@ -5125,6 +5140,7 @@ export class CodexAppServerAdapter implements CodexAdapter {
     if (!side || side.disposed) return;
     side.disposed = true;
     this.sideThreads.delete(threadId);
+    this.threadContextUsage.delete(threadId);
     // A replaced child already dropped this ephemeral thread with its memory.
     if (side.childGeneration !== this.childGeneration || !this.child) return;
     const pending = this.pendingTurns.get(threadId);

@@ -2538,6 +2538,7 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
   const usageBot = !pane && visible && chatVisible && current && usageCandidate && !usageCandidate.deletedAt ? usageCandidate : undefined;
   const quotaAllowed = !!usageBot && state.user?.role === "owner" && !connection.isReadOnly && state.engineQuotaAvailable !== false;
   const usage = useUsageReadings(connection, { conversationId: usageBot ? current?.id : undefined, botId: usageBot?.id, model: (usageBot ? (current?.modelOverrides?.[usageBot.id] || usageBot.model) : "") ?? "",
+    bindingId: usageBot ? current?.bindingId ?? current?.sessionId : undefined,
     quota: quotaAllowed,
     quotaLive: quotaAllowed && state.status === "online" && state.engineQuotaAvailable === true,
     // The phone shows no context anywhere, so it does not ask for it.

@@ -413,6 +413,86 @@ describe("Bridge native turn ownership for a shared session", () => {
   });
 });
 
+describe("passive context accounting", () => {
+  const input = { ...scope(A), passive: true };
+  const sample = { pressureTokens: 12, contextWindow: 1000 };
+  function fixture() {
+    const getExistingSession = vi.fn(async () => ({ sessionId: "one" }));
+    const getContextUsage = vi.fn(async (): Promise<typeof sample | null> => sample);
+    const bridge = new Bridge(access, { getOrCreateSession: vi.fn(), bindSession: vi.fn(), getExistingSession },
+      { createSession: vi.fn(), sendUserMessage: vi.fn(), getContextUsage });
+    return { bridge, getExistingSession, getContextUsage };
+  }
+
+  it("never creates a session to display a reading on a legacy manager", async () => {
+    const getOrCreateSession = vi.fn(async () => ({ sessionId: "created" }));
+    const bridge = new Bridge(access, { getOrCreateSession, bindSession: vi.fn() },
+      { createSession: vi.fn(), sendUserMessage: vi.fn(), getContextUsage: async () => sample });
+    expect(await bridge.getContextUsage(input)).toBeNull();
+    expect(getOrCreateSession).not.toHaveBeenCalled();
+    expect(await bridge.getContextUsage(scope(A))).toEqual(sample);
+  });
+
+  it("shares only pending passive reads, keeping workspaces, conversations and commands independent", async () => {
+    const { bridge, getContextUsage, getExistingSession } = fixture();
+    const surface = bridge.createAuthenticatedSurface();
+    let finish!: (value: typeof sample) => void;
+    getContextUsage.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const batch = Array.from({ length: 64 }, (_, i) => (i % 2 ? surface : bridge).getContextUsage(input));
+    await until(() => !!finish);
+    expect(getContextUsage).toHaveBeenCalledTimes(1);
+    expect(getExistingSession).toHaveBeenCalledTimes(1);
+    const joined = bridge.getContextUsage(input);
+    await bridge.getContextUsage({ ...input, workspaceOverride: "other" });
+    await bridge.getContextUsage({ ...input, conversationKey: B });
+    await bridge.getContextUsage(scope(A));
+    expect(getContextUsage).toHaveBeenCalledTimes(4);
+    finish(sample);
+    expect(await joined).toEqual(sample);
+    expect(await Promise.all(batch)).toEqual(Array(64).fill(sample));
+    await bridge.getContextUsage(input);
+    expect(getContextUsage).toHaveBeenCalledTimes(5);
+  });
+
+  it("drops a late answer after rebinding and lets the new session report immediately", async () => {
+    const { bridge, getExistingSession, getContextUsage } = fixture();
+    let finish!: (value: typeof sample) => void;
+    getContextUsage.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const old = bridge.getContextUsage(input);
+    await until(() => !!finish);
+    getExistingSession.mockResolvedValue({ sessionId: "two" });
+    expect(await bridge.getContextUsage(input)).toEqual(sample);
+    finish({ ...sample, pressureTokens: 999 });
+    expect(await old).toBeNull();
+  });
+
+  it("releases a failed or stalled reading so the next poll can recover", async () => {
+    vi.useFakeTimers();
+    try {
+      const { bridge, getContextUsage } = fixture();
+      getContextUsage.mockRejectedValueOnce(new Error("offline")).mockImplementationOnce(() => new Promise(() => {}));
+      await expect(bridge.getContextUsage(input)).rejects.toThrow("offline");
+      const stalled = bridge.getContextUsage(input);
+      await vi.advanceTimersByTimeAsync(5500);
+      expect(bridge["passiveContextReads"].size).toBe(0);
+      expect(await stalled).toBeNull();
+      expect(await bridge.getContextUsage(input)).toEqual(sample);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("limits outstanding reads and stops waiting when the worker shuts down", async () => {
+    const { bridge, getContextUsage } = fixture();
+    getContextUsage.mockImplementation(() => new Promise(() => {}));
+    const reads = Array.from({ length: 128 }, (_, i) => bridge.getContextUsage({ ...input, conversationKey: "c" + i }));
+    await until(() => getContextUsage.mock.calls.length === 128);
+    expect(await bridge.getContextUsage(input)).toBeNull();
+    await bridge.destroy();
+    expect(await Promise.all(reads)).toEqual(Array(128).fill(null));
+    expect(bridge["passiveContextReads"].size).toBe(0);
+  });
+});
+
 describe("Bridge wait for another conversation's turn", () => {
   type Hold = { scopeLockId: string; lockedSessionId: string; released: Promise<void>; ended?: true };
   type WaitOptions = { signal?: AbortSignal; waitNotifyAfterMs?: number; onWait?: (event: unknown) => void };
