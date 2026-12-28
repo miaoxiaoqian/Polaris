@@ -116,6 +116,15 @@ export type ExternalReviewInput = {
 
 export type HealthFlag = { taskId: string; code: string; detail: string; detectedAt: number };
 
+type StoredHealthFlag = { task_id: string; code: string; detail: string; detected_at: number };
+const HEALTH_STATES = "('accepted','running','waiting_input')";
+// Start with the small flags table, including persisted subtask warnings.
+const VISIBLE_FLAGS = `SELECT f.* FROM sa_health_flags f CROSS JOIN sa_tasks t ON t.id=f.task_id
+  WHERE t.owner_id=? AND (t.state IN ${HEALTH_STATES} OR (t.kind!='task' AND t.state NOT IN ('completed','failed','cancelled')))`;
+function toHealthFlag(f: StoredHealthFlag): HealthFlag {
+  return { taskId: f.task_id, code: f.code, detail: f.detail, detectedAt: f.detected_at };
+}
+
 type HubDb = MigrationDb & { serial<T>(operation: () => Promise<T>): Promise<T> };
 
 type TaskRowDb = Record<string, unknown> & { id: string };
@@ -147,6 +156,7 @@ export class SuperAgentEngine {
   readonly resources: SuperAgentResources;
   private migrationsReady: Promise<void> | null = null;
   private reconcileInFlight: Promise<{ changed: number }> | null = null;
+  private readonly reconcileAfter = new Map<string, { updated_at: number; id: string }>();
   private autoDispatchInFlight: Promise<void> | null = null;
   private readonly dispatchAfter: Partial<Record<"queued" | "retrying", DispatchRow>> = {};
   private healthInFlight = false;
@@ -1206,10 +1216,8 @@ export class SuperAgentEngine {
         const child = s.child_task_id ? childById.get(String(s.child_task_id)) : undefined;
         states[key] = { status: mapTaskStateToSubtask(child?.state), retries: child?.retryCount ?? 0 };
       }
-      const blockedKeys = propagateBlockedSubtasks(root.plan!, states);
-      for (const key of blockedKeys) {
+      for (const key of propagateBlockedSubtasks(root.plan!, states)) {
         states[key] = { status: "blocked", retries: states[key]?.retries ?? 0 };
-        await this.db.run("UPDATE sa_subtasks SET status='blocked', updated_at=? WHERE task_id=? AND key=?", [now, rootId, key]);
       }
       for (const s of subs) {
         const key = String(s.key);
@@ -1282,30 +1290,48 @@ export class SuperAgentEngine {
     return run;
   }
 
+  // Keep only the last key per unfinished scan. A restart simply starts at the oldest row.
+  private reconcileBatch<T>(ownerId: string, lane: "receipts" | "reviews" | "plans", limit: number, columns: string, filter: string) {
+    return this.db.serial(async () => {
+      const key = `${lane}:${ownerId}`;
+      const after = this.reconcileAfter.get(key);
+      const rows = await this.db.all<T & { updated_at: number; id: string }>(
+        `SELECT ${columns} FROM sa_tasks WHERE owner_id=? AND ${filter}
+         ${after ? "AND (updated_at,id) > (?,?)" : ""} ORDER BY updated_at,id LIMIT ?`,
+        after ? [ownerId, after.updated_at, after.id, limit + 1] : [ownerId, limit + 1],
+      );
+      if (rows.length > limit) {
+        rows.pop();
+        const { updated_at, id } = rows[limit - 1];
+        this.reconcileAfter.set(key, { updated_at, id });
+      } else {
+        this.reconcileAfter.delete(key);
+      }
+      return rows;
+    });
+  }
+
   private async runReconcile(targetOwnerId?: string): Promise<{ changed: number }> {
     await this.init();
     const owners = targetOwnerId
       ? [targetOwnerId]
-      : (await this.db.serial(() => this.db.all<{ owner_id: string }>("SELECT DISTINCT owner_id FROM sa_tasks", []))).map(r => r.owner_id);
+      : (await this.db.serial(() => this.db.all<{ owner_id: string }>("SELECT DISTINCT owner_id FROM sa_tasks WHERE state IN ('accepted','running','waiting_input','dispatching','reviewing','planning')", []))).map(r => r.owner_id);
 
     let changed = 0;
     const reviewSpawns: Array<{ ownerId: string; parentTaskId: string }> = [];
     const reviewFollowUps: ReviewFollowUp[] = [];
 
     for (const ownerId of owners) {
-      const activeRows = await this.db.serial(() => this.db.all<TaskRowDb>(
-        "SELECT * FROM sa_tasks WHERE owner_id=? AND (state IN ('accepted','running','waiting_input','dispatching','retrying','reviewing')) ORDER BY updated_at LIMIT 300",
-        [ownerId],
-      ));
+      // Retry backoff and independent reviews have their own scans.
+      const activeRows = await this.reconcileBatch<Pick<SuperAgentTask, "state" | "version" | "conversationId" | "messageId" | "targetBotId">>(
+        ownerId, "receipts", 300,
+        "id, updated_at, state, version, conversation_id AS conversationId, message_id AS messageId, target_bot_id AS targetBotId",
+        `state IN ('accepted','running','waiting_input','dispatching','reviewing')
+         AND (state!='reviewing' OR reviewer_task_id IS NULL)
+         AND (state='dispatching' OR (message_id IS NOT NULL AND target_bot_id IS NOT NULL))`,
+      );
 
-      for (const raw of activeRows) {
-        const task = rowToTask(raw);
-        if (task.state === "retrying") {
-          // Retry backoff handled by tickAutoDispatch; reconcile only ensures stale retrying tasks are picked up.
-          continue;
-        }
-        // Reviewing parent orchestrates a separate reviewer task; handled below.
-        if (task.state === "reviewing" && task.reviewerTaskId) continue;
+      for (const task of activeRows) {
         if (!task.messageId || !task.targetBotId) {
           if (task.state === "dispatching") {
             const recovered = await this.db.transaction(async () => {
@@ -1428,22 +1454,21 @@ export class SuperAgentEngine {
       }
 
       // Reviewing parents: inspect their reviewer tasks.
-      const reviewingParents = await this.db.serial(() => this.db.all<TaskRowDb>(
-        "SELECT * FROM sa_tasks WHERE owner_id=? AND state='reviewing' AND reviewer_task_id IS NOT NULL ORDER BY updated_at LIMIT 100",
-        [ownerId],
-      ));
-      for (const row of reviewingParents) {
-        const parent = rowToTask(row);
+      const reviewingParents = await this.reconcileBatch<Pick<SuperAgentTask, "version" | "reviewerTaskId" | "targetBotId" | "reviewRound" | "maxReviewRounds">>(
+        ownerId, "reviews", 100,
+        "id, updated_at, version, reviewer_task_id AS reviewerTaskId, target_bot_id AS targetBotId, review_round AS reviewRound, max_review_rounds AS maxReviewRounds",
+        "state='reviewing' AND reviewer_task_id IS NOT NULL",
+      );
+      for (const parent of reviewingParents) {
         const round = { ownerId, taskId: parent.id, version: parent.version };
-        const reviewRow = await this.db.serial(() => this.db.get<TaskRowDb>(
-          "SELECT * FROM sa_tasks WHERE id=? AND owner_id=? AND parent_id=? AND kind='review'",
+        const reviewTask = await this.db.serial(() => this.db.get<Pick<SuperAgentTask, "state" | "targetBotId" | "result">>(
+          "SELECT state,target_bot_id AS targetBotId,result FROM sa_tasks WHERE id=? AND owner_id=? AND parent_id=? AND kind='review'",
           [parent.reviewerTaskId!, ownerId, parent.id],
         ));
-        if (!reviewRow) {
+        if (!reviewTask) {
           reviewFollowUps.push({ ...round, kind: "attention", reason: "复核子任务记录不存在，无法确认独立复核结果" });
           continue;
         }
-        const reviewTask = rowToTask(reviewRow);
         if (reviewTask.state === "completed" && reviewTask.result) {
           if (!reviewTask.targetBotId || reviewTask.targetBotId === parent.targetBotId) {
             reviewFollowUps.push({ ...round, kind: "attention", reason: "无法确认复核者独立于执行者，请人工核对。" });
@@ -1459,10 +1484,9 @@ export class SuperAgentEngine {
       }
 
       // Advance root DAG tasks.
-      const rootTasks = await this.db.serial(() => this.db.all<TaskRowDb>(
-        "SELECT * FROM sa_tasks WHERE owner_id=? AND plan_json IS NOT NULL AND state IN ('planning','running') ORDER BY updated_at LIMIT 50",
-        [ownerId],
-      ));
+      const rootTasks = await this.reconcileBatch<TaskRowDb>(
+        ownerId, "plans", 50, "*", "plan_json IS NOT NULL AND state IN ('planning','running')",
+      );
       for (const raw of rootTasks) await this.advanceGraphForTask(rowToTask(raw)).catch(() => undefined);
 
       // Persist review spawn jobs outside current loops.
@@ -1983,49 +2007,78 @@ export class SuperAgentEngine {
   async inspectHealth(ownerId: string): Promise<HealthFlag[]> {
     await this.init();
     const now = Date.now();
-    const flags: HealthFlag[] = [];
-    const rows = await this.db.serial(() => this.db.all<TaskRowDb>(
-      "SELECT * FROM sa_tasks WHERE owner_id=? AND state IN ('accepted','running','waiting_input','pending','queued') AND kind='task'",
-      [ownerId],
-    ));
-    for (const raw of rows) {
-      const t = rowToTask(raw);
+    type Probe = {
+      id: string; version: number; state: TaskState; updated_at: number; workspace_path: string | null;
+      target_bot_id: string | null; online: number | null; deleted_at: number | null; delivery: string | null;
+    };
+    const { rows, previous } = await this.db.serial(async () => {
+      const rows = await this.db.all<Probe>(
+        `SELECT t.id,t.version,t.state,t.updated_at,t.workspace_path,t.target_bot_id,b.online,b.deleted_at,d.status AS delivery
+         FROM sa_tasks t LEFT JOIN bots b ON b.id=t.target_bot_id
+         LEFT JOIN deliveries d ON d.message_id=t.message_id AND d.bot_id=t.target_bot_id
+         WHERE t.owner_id=? AND t.kind='task' AND t.state IN ${HEALTH_STATES}`, [ownerId],
+      );
+      const stored = await this.db.all<{ id: string; version: number; code: string; detail: string }>(
+        `SELECT t.id,t.version,f.code,f.detail FROM sa_health_flags f CROSS JOIN sa_tasks t ON t.id=f.task_id
+         WHERE t.owner_id=? AND t.kind='task'`, [ownerId],
+      );
+      return { rows, previous: new Map(stored.map(f => [f.id, f])) };
+    });
+
+    const directories = new Map<string, boolean>();
+    const changes: Array<{ id: string; version: number; code: string | null; detail: string }> = [];
+    for (const t of rows) {
       let code: string | null = null;
       let detail = "";
-      if (["accepted", "running"].includes(t.state)) {
-        const lastActivity = t.updatedAt;
-        if (now - lastActivity > 20 * 60_000) { code = "stalled_run"; detail = `任务已超过 20 分钟无新回执推进（当前状态 ${t.state}），请检查执行智能体是否在线。`; }
-        if (t.targetBotId) {
-          const bot = await this.db.serial(() => this.db.get<{ online: number; deleted_at: number | null }>("SELECT online, deleted_at FROM bots WHERE id=?", [t.targetBotId]));
-          if (!bot || bot.deleted_at || Number(bot.online) !== 1) {
-            const del = await this.db.serial(() => this.db.get<{ status: string | null }>("SELECT status FROM deliveries WHERE message_id=? AND bot_id=?", [t.messageId ?? "", t.targetBotId]));
-            if (!del || !["accepted", "failed", "cancelled"].includes(del.status ?? "")) {
-              code = "bot_offline_unreceipted"; detail = `执行智能体当前离线且投递回执尚未结算（${t.state}），网络恢复后将继续核实回执。`;
-            }
-          }
+      if (t.state !== "waiting_input") {
+        if (now - t.updated_at > 20 * 60_000) {
+          code = "stalled_run"; detail = `任务已超过 20 分钟无新回执推进（当前状态 ${t.state}），请检查执行智能体是否在线。`;
+        }
+        if (t.target_bot_id && (t.deleted_at || t.online !== 1) && !["accepted", "failed", "cancelled"].includes(t.delivery ?? "")) {
+          code = "bot_offline_unreceipted"; detail = `执行智能体当前离线且投递回执尚未结算（${t.state}），网络恢复后将继续核实回执。`;
         }
       }
-      if (!code && t.workspacePath && t.state !== "pending" && t.state !== "queued") {
-        const ok = this.hooks.checkWorkspaceDirectory ? await this.hooks.checkWorkspaceDirectory(t.workspacePath).catch(() => false) : await stat(t.workspacePath).then(s => s.isDirectory()).catch(() => false);
-        if (!ok) { code = "workspace_missing"; detail = `任务工作目录当前不可访问：${t.workspacePath}`; }
+      const path = t.workspace_path;
+      if (!code && path) {
+        if (!directories.has(path)) {
+          const ok = this.hooks.checkWorkspaceDirectory
+            ? await this.hooks.checkWorkspaceDirectory(path).catch(() => false)
+            : await stat(path).then(s => s.isDirectory()).catch(() => false);
+          directories.set(path, ok);
+        }
+        if (!directories.get(path)) { code = "workspace_missing"; detail = `任务工作目录当前不可访问：${path}`; }
       }
-      await this.db.run("DELETE FROM sa_health_flags WHERE task_id=?", [t.id]);
-      if (code) {
-        await this.db.run("INSERT OR REPLACE INTO sa_health_flags(task_id,code,detail,detected_at) VALUES(?,?,?,?)", [t.id, code, detail, now]);
-        flags.push({ taskId: t.id, code, detail, detectedAt: now });
+      const old = previous.get(t.id);
+      previous.delete(t.id);
+      if (old ? old.code !== code || old.detail !== detail : code !== null) {
+        changes.push({ id: t.id, version: t.version, code, detail });
       }
     }
-    // Also surface persisted flags for subtasks.
-    const stored = await this.db.serial(() => this.db.all<{ task_id: string; code: string; detail: string; detected_at: number }>("SELECT * FROM sa_health_flags ORDER BY detected_at DESC"));
-    const merged = [...flags, ...stored.map(r => ({ taskId: r.task_id, code: r.code, detail: r.detail, detectedAt: r.detected_at }))];
-    return merged.filter((f, i, arr) => arr.findIndex(x => x.taskId === f.taskId) === i);
+    // Remaining flags belong to tasks that left the monitored states.
+    for (const { id, version } of previous.values()) changes.push({ id, version, code: null, detail: "" });
+    if (changes.length) {
+      await this.db.transaction(async () => {
+        for (const { id, version, code, detail } of changes) {
+          // No database lock is held during filesystem checks. Discard outdated observations.
+          if (!await this.db.get("SELECT 1 FROM sa_tasks WHERE id=? AND owner_id=? AND version=?", [id, ownerId, version])) continue;
+          if (code) {
+            await this.db.run("INSERT OR REPLACE INTO sa_health_flags(task_id,code,detail,detected_at) VALUES(?,?,?,?)", [id, code, detail, now]);
+          } else {
+            await this.db.run("DELETE FROM sa_health_flags WHERE task_id=?", [id]);
+          }
+        }
+      });
+    }
+    return this.db.serial(async () => (await this.db.all<StoredHealthFlag>(`${VISIBLE_FLAGS} ORDER BY f.detected_at DESC,f.task_id`, [ownerId])).map(toHealthFlag));
   }
 
   private async inspectAllHealth(): Promise<void> {
     if (this.healthInFlight || this.stopped) return;
     this.healthInFlight = true;
     try {
-      const owners = await this.db.serial(() => this.db.all<{ owner_id: string }>("SELECT DISTINCT owner_id FROM sa_tasks", []));
+      const owners = await this.db.serial(() => this.db.all<{ owner_id: string }>(`
+        SELECT owner_id FROM sa_tasks WHERE state IN ${HEALTH_STATES}
+        UNION SELECT t.owner_id FROM sa_health_flags f CROSS JOIN sa_tasks t ON t.id=f.task_id WHERE t.kind='task'`));
       for (const o of owners) await this.inspectHealth(o.owner_id);
     } finally { this.healthInFlight = false; }
   }
@@ -2116,7 +2169,7 @@ export class SuperAgentEngine {
         this.db.all<Record<string, unknown>>("SELECT * FROM sa_artifacts WHERE task_id=? ORDER BY created_at DESC LIMIT 100", [taskId]).catch(() => []),
         this.db.all<TaskRowDb>("SELECT * FROM sa_tasks WHERE parent_id=? AND kind!='review' ORDER BY created_at", [taskId]),
         this.db.all<Record<string, unknown>>("SELECT * FROM sa_subtasks WHERE task_id=? ORDER BY position", [taskId]),
-        this.db.all<Record<string, unknown>>("SELECT * FROM sa_health_flags WHERE task_id=?", [taskId]),
+        this.db.all<StoredHealthFlag>(`${VISIBLE_FLAGS} AND f.task_id=?`, [ownerId, taskId]),
       ]);
       const parent = task.parentId ? await this.db.get<TaskRowDb>("SELECT id,title,state,kind FROM sa_tasks WHERE id=?", [task.parentId]) : undefined;
       return {
@@ -2157,7 +2210,7 @@ export class SuperAgentEngine {
       const memories = (await this.db.all<Record<string, unknown>>("SELECT * FROM sa_memories WHERE owner_id=? ORDER BY pinned DESC, updated_at DESC LIMIT 300", [ownerId])).map(r => ({
         id: String(r.id), scope: r.scope, scopeId: r.scope_id ?? null, kind: r.kind, content: String(r.content), sourceTaskId: r.source_task_id ?? null, pinned: Number(r.pinned) === 1, createdAt: Number(r.created_at), updatedAt: Number(r.updated_at),
       }));
-      const flags = await this.db.all<Record<string, unknown>>("SELECT * FROM sa_health_flags ORDER BY detected_at DESC LIMIT 200");
+      const flags = await this.db.all<StoredHealthFlag>(`${VISIBLE_FLAGS} ORDER BY f.detected_at DESC,f.task_id LIMIT 200`, [ownerId]);
       const now = Date.now();
       const byState: Record<string, number> = {};
       for (const t of allTasks) byState[t.state] = (byState[t.state] ?? 0) + 1;
@@ -2172,7 +2225,7 @@ export class SuperAgentEngine {
         projects,
         approvals,
         memories,
-        healthFlags: flags.map(f => ({ taskId: f.task_id, code: f.code, detail: f.detail, detectedAt: f.detected_at })),
+        healthFlags: flags.map(toHealthFlag),
         metrics: {
           total: allTasks.length,
           unfinished: unfinished.length,

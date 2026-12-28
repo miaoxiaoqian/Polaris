@@ -70,6 +70,126 @@ describe("SuperAgent 主机引擎集成测试（真实 Hub SQLite 持久化与�
     await rm(root, { recursive: true, force: true });
   });
 
+  async function seedTasks(count: number, state: string) {
+    await store.db.run(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?)
+      INSERT INTO sa_tasks(id,owner_id,request_id,title,prompt,state,risk,created_at,updated_at)
+      SELECT printf('%s_%04d',?,i),?,printf('%s_%04d',?,i),'fixture','fixture',?,'low',1,1 FROM n`,
+    [count, state, OWNER, state, state]);
+  }
+
+  it("checks receipts past 300 unchanged deliveries, then wraps around without resending", async () => {
+    const create = async (requestId: string) => (await engine.createTask(OWNER, {
+      requestId, prompt: "整理项目说明", targetBotId: "bot_a", autoStart: true, independentReview: false,
+    })).task;
+    const pending = await create("pending-receipt");
+    const last = await create("last-receipt");
+    await seedTasks(299, "accepted");
+    await store.db.run(`UPDATE sa_tasks SET message_id=?,conversation_id=?,target_bot_id='bot_a'
+      WHERE updated_at=1`, [pending.messageId!, pending.conversationId!]);
+    await store.db.run("UPDATE sa_tasks SET updated_at=2 WHERE id=?", [pending.id]);
+    expect((await finishDelivery(last.id, "已完成说明")).state).toBe("accepted");
+    await engine.reconcile();
+    expect((await engine.getTask(OWNER, last.id)).state).toBe("completed");
+    await store.db.run("DELETE FROM sa_tasks WHERE updated_at=1");
+    expect((await finishDelivery(pending.id, "已核实")).state).toBe("completed");
+    expect(await countRows("SELECT count(*) AS n FROM sa_execution_attempts")).toBe(2);
+  });
+
+  it("advances independent review and plan scans past tied timestamps", async () => {
+    await seedTasks(101, "reviewing");
+    await store.db.run("UPDATE sa_tasks SET reviewer_task_id='child_'||id");
+    await store.db.run(`INSERT INTO sa_tasks(id,owner_id,request_id,title,prompt,kind,parent_id,state,risk,created_at,updated_at)
+      SELECT reviewer_task_id,owner_id,reviewer_task_id,title,prompt,'review',id,'pending',risk,1,1
+      FROM sa_tasks WHERE id!='reviewing_0101'`);
+    await seedTasks(51, "planning");
+    await store.db.run("UPDATE sa_tasks SET plan_json='{}' WHERE state='planning'");
+    const seen: string[] = [];
+    engine["advanceGraphForTask"] = async task => { seen.push(task.id); };
+    await engine.reconcile(OWNER);
+    expect(seen).toHaveLength(50);
+    expect((await engine.getTask(OWNER, "reviewing_0101")).state).toBe("reviewing");
+    await engine.reconcile("other");
+    await engine.reconcile(OWNER);
+    expect(seen.slice(50)).toEqual(["planning_0051"]);
+    expect((await engine.getTask(OWNER, "reviewing_0101")).state).toBe("needs_attention");
+  });
+
+  it("skips idle tasks, checks a shared workspace once per pass and writes only changed flags", async () => {
+    await seedTasks(500, "pending");
+    await seedTasks(2, "running");
+    await store.db.run("UPDATE sa_tasks SET workspace_path='fixture',updated_at=?,target_bot_id='bot_a'", [Date.now()]);
+    const check = vi.fn(async () => false);
+    engine["hooks"].checkWorkspaceDirectory = check;
+    const writes = vi.spyOn(store.db, "run");
+    const flags = await engine.inspectHealth(OWNER);
+    expect(flags).toHaveLength(2);
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(writes.mock.calls.filter(([sql]) => sql.includes("sa_health_flags"))).toHaveLength(2);
+    writes.mockClear();
+    expect(await engine.inspectHealth(OWNER)).toEqual(flags);
+    expect(writes.mock.calls.filter(([sql]) => sql.includes("sa_health_flags"))).toHaveLength(0);
+    check.mockResolvedValue(true);
+    expect(await engine.inspectHealth(OWNER)).toEqual([]);
+    expect(check).toHaveBeenCalledTimes(3);
+    expect(await countRows("SELECT count(*) AS n FROM sa_health_flags")).toBe(0);
+  });
+
+  it("scopes health flags to their owner and hides resolved tasks before the next scan", async () => {
+    await seedTasks(2, "waiting_input");
+    await store.db.run("UPDATE sa_tasks SET workspace_path='/nonexistent-dir'");
+    await store.db.run("UPDATE sa_tasks SET owner_id='other' WHERE id='waiting_input_0002'");
+    expect(await engine.inspectHealth("other")).toHaveLength(1);
+    const flags = await engine.inspectHealth(OWNER);
+    expect(flags.map(f => f.taskId)).toEqual(["waiting_input_0001"]);
+    expect((await engine.overview(OWNER)).healthFlags).toEqual(flags);
+    await engine.cancelTask(OWNER, "waiting_input_0001");
+    expect((await engine.taskDetail(OWNER, "waiting_input_0001")).healthFlags).toEqual([]);
+    expect((await engine.overview(OWNER)).healthFlags).toEqual([]);
+    await engine["inspectAllHealth"]();
+    expect(await countRows("SELECT count(*) AS n FROM sa_health_flags")).toBe(1);
+    expect(await engine.inspectHealth(OWNER)).toEqual([]);
+  });
+
+  it("prioritizes unsettled offline delivery over a stall and clears both when activity resumes", async () => {
+    const { task } = await engine.createTask(OWNER, {
+      requestId: "health-offline", prompt: "整理记录", targetBotId: "bot_a", autoStart: true,
+    });
+    await store.db.run("UPDATE bots SET online=0 WHERE id='bot_a'");
+    await store.db.run("UPDATE sa_tasks SET updated_at=1 WHERE id=?", [task.id]);
+    expect(await engine.inspectHealth(OWNER)).toMatchObject([{ taskId: task.id, code: "bot_offline_unreceipted" }]);
+    await store.db.run("UPDATE deliveries SET status='accepted' WHERE message_id=?", [task.messageId!]);
+    expect(await engine.inspectHealth(OWNER)).toMatchObject([{ taskId: task.id, code: "stalled_run" }]);
+    await store.db.run("UPDATE sa_tasks SET updated_at=? WHERE id=?", [Date.now(), task.id]);
+    expect(await engine.inspectHealth(OWNER)).toEqual([]);
+  });
+
+  it("leaves a plan's blocked steps untouched while an independent step is still running", async () => {
+    const plan: TaskPlan = { goal: "整理资料", maxParallel: 2, maxRetriesPerNode: 0, replanCount: 0, subtasks:
+      ["first", "dependent", "other"].map(key => ({
+        key, title: key, prompt: "阅读说明", role: "developer", dependsOn: key === "dependent" ? ["first"] : [],
+      })) };
+    const { task } = await engine.createTask(OWNER, { requestId: "blocked", prompt: plan.goal, plan, autoStart: false });
+    await store.db.run("UPDATE sa_tasks SET state='planning' WHERE id=?", [task.id]);
+    await store.db.run(`UPDATE sa_tasks SET state=CASE title WHEN 'first' THEN 'failed' ELSE 'running' END
+      WHERE parent_id=? AND title!='dependent'`, [task.id]);
+    await engine.reconcile(OWNER);
+    expect(await countRows("SELECT count(*) AS n FROM sa_subtasks WHERE status='blocked'")).toBe(1);
+    const writes = vi.spyOn(store.db, "run");
+    await engine.reconcile(OWNER);
+    expect(writes.mock.calls.filter(([sql]) => sql.includes("UPDATE sa_subtasks"))).toHaveLength(0);
+  });
+
+  it("does not publish a stale workspace warning after cancellation during a directory check", async () => {
+    await seedTasks(1, "waiting_input");
+    await store.db.run("UPDATE sa_tasks SET workspace_path='fixture'");
+    engine["hooks"].checkWorkspaceDirectory = async () => {
+      await engine.cancelTask(OWNER, "waiting_input_0001");
+      return false;
+    };
+    expect(await engine.inspectHealth(OWNER)).toEqual([]);
+    expect(await countRows("SELECT count(*) AS n FROM sa_health_flags")).toBe(0);
+  });
+
   it("withdraws only the unclaimed input and leaves other messages in the same conversation alone", async () => {
     const { task } = await engine.createTask(OWNER, {
       requestId: "withdraw-one", prompt: "核对本周计划", autoStart: true, targetBotId: "bot_a",
