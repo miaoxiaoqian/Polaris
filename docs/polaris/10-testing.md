@@ -89,6 +89,20 @@ npm run build --prefix client
 - 在根目录执行 `node --import tsx --test --test-name-pattern="paired cancellation" task-plugin/tests/gateway.test.mjs`。[本机网关测试](../../task-plugin/tests/gateway.test.mjs)在同一会话放入两个模拟执行，配对用户取消其中一条。只有目标的停止信号生效。放行迟到回复后，任务仍为已取消。
 - 对复核任务分别模拟缺失、改派给原执行者、旧主机留下的自审结论和上一轮的迟到报告。不得自动通过。配对客户端再用当前版本提交有效的外部报告并重放一次。应只接受首次提交，仍需本人验收。
 
+## 主机调度和会话检索
+
+在仓库根目录执行。使用临时主机和合成消息，避免填写个人主机目录。
+
+```bash
+npm run build
+node_modules/.bin/vitest run tests/cron-scheduler.test.ts tests/cron-run-once-claim.test.ts tests/hub-search.test.ts
+node scripts/benchmark-hub-search.mjs
+```
+
+- 定时测试用模拟时钟验证临近触发点的修改。检查其他周期任务的计时器是否保留、实际执行是否读取新内容，以及停用、一次性补发和重试行为。测量刷新开销时用同一会话的 50 条周期计划，逐次修改其中一条并调用 `refresh()`。预热一次后记录 21 次的耗时和 `scheduleJob` 调用次数。
+- 搜索脚本的 `scopedPages` 使用 30,000 条较长的合成正文。核对 60、512、513 和 30,000 条范围内的首条结果、页大小和无结果查询。自动化测试检查查询顺序和结果，不按单机耗时判定成败。
+- 复测[技术报告](../polaris-technical-report.md#827-主机调度和会话检索)中的短正文对照时，以提交 `171d3fb` 为基线。每条将「早上训练，记得核对采购和饮食计划。」重复六次并附序号，时间戳取序号。比较单会话 30,000 条和另有 60 条的小会话。按相同参数交替调用新旧 `searchPage`，不计前三次预热。日期组取时间戳 1 至 513，单独测三次。核对新旧返回值时还要比较下一页游标。
+
 ## 定时任务
 
 在仓库根目录完成构建。先运行只读预览。随后在临时主机和浏览器测试夹具上验证。Playwright 需可用的 Chromium。

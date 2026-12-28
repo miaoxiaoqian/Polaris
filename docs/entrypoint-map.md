@@ -3840,6 +3840,8 @@ recovery and the first page script budget.
   Literal history search, membership/conversation/Bot/date/attachment filters, bounded input
   and independent readonly WAL connections. Paged search uses 50 bounded excerpts
   and timestamp/ID cursors bound to the applied query, conversation scope and user.
+  For scoped windows up to 512 rows, look up aligned FTS rowids from the
+  conversation index. Larger pages start with FTS to avoid nested table scans.
   Desktop chat headers expose current-conversation search and Cmd+F/Ctrl+F;
   sidebar and phone inbox search remain host-wide. Pending search UI
   is cancellable; older pages cannot replace a newer query. Tests: `hub-search`,
@@ -4924,7 +4926,9 @@ host/CLI network suites. [Behavior and acceptance boundaries](client/local-conne
   pause, resume and remove. Offline preview and App drafts use
   `src/runtime/cron-timing.ts`. See [CLI examples](polaris/11-user-guide.md#用命令行管理定时任务).
 - `src/state/cron-store.ts` and `src/runtime/cron-scheduler.ts` distinguish
-  scheduling changes from run metadata. `src/gateway/group-schedules.ts`
+  scheduling changes from run metadata. Refresh preserves running recurring
+  timers with unchanged schedule revision, timezone and expression.
+  `src/gateway/group-schedules.ts`
   rechecks the conversation and its parent before private delivery.
 - `schedule-cadence.ts` recognizes one or more numeric weekdays at one
   time. The editor and list use the same interpretation. Verify the full

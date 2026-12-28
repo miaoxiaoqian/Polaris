@@ -1,5 +1,6 @@
 // Run after npm run build. Temporary synthetic history only; removed on exit.
 import { mkdtemp, rm } from 'node:fs/promises';
+import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 import { HubStore } from '../dist/src/hub/store.js';
@@ -13,7 +14,7 @@ try {
     await store.db.run(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?)
       INSERT INTO messages(id,conversation_id,author_id,author_type,blocks_json,status,version,created_at)
       SELECT 'fixture_'||i,?,'alpha','bot',json_array(json_object('type','text','text',?||CASE WHEN i=15000 THEN '独有检索词 abc%def' ELSE '' END)),'complete',1,i FROM n`, [count,c.id,body]);
-    await store.db.exec("INSERT INTO messages_fts SELECT id,conversation_id,json_extract(blocks_json,'$[0].text') FROM messages");
+    await store.db.exec("INSERT INTO messages_fts(rowid,message_id,conversation_id,body) SELECT rowid,id,conversation_id,json_extract(blocks_json,'$[0].text') FROM messages");
   });
   const report = {count,bodyChars:body.length,plans:{},queries:[]};
   const patterns = [
@@ -39,13 +40,26 @@ try {
       cursor=result.nextCursor;
     }
   }
+  // A date bound can flip SQLite's join order. Probe both sides of the
+  // cutoff with a common two-character term and a miss. Keep timing advisory.
+  report.scopedPages = [];
+  for (const to of [60, 512, 513, count]) {
+    for (const query of ['历史', '缺货']) {
+      const at = performance.now();
+      const page = await store.searchPage('owner', query, { conversationId: c.id, from: 1, to });
+      const ms = performance.now() - at;
+      assert.equal(page.items.length, query === '历史' ? 50 : 0);
+      if (page.items.length) assert.equal(page.items[0].id, 'fixture_' + to);
+      report.scopedPages.push({ to, query, ms, matches: page.items.length });
+    }
+  }
   // A small number of large answers is enough to expose full-body response cost.
   const longBody='长回答正文'.repeat(9000)+'长文分页检索'+ '结束';
   await store.db.transaction(async () => {
     await store.db.run(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<125)
       INSERT INTO messages(id,conversation_id,author_id,author_type,blocks_json,status,version,created_at)
       SELECT 'long_'||i,?,'alpha','bot',json_array(json_object('type','text','text',?)),'complete',1,40000+i FROM n`, [c.id,longBody]);
-    await store.db.run("INSERT INTO messages_fts SELECT id,conversation_id,json_extract(blocks_json,'$[0].text') FROM messages WHERE id LIKE 'long_%'");
+    await store.db.run("INSERT INTO messages_fts(rowid,message_id,conversation_id,body) SELECT rowid,id,conversation_id,json_extract(blocks_json,'$[0].text') FROM messages WHERE id LIKE 'long_%'");
   });
   const legacyAt=performance.now(), legacy=await store.search('owner','长文分页检索');
   report.longLegacy={ms:performance.now()-legacyAt,matches:legacy.length,bytes:Buffer.byteLength(JSON.stringify(legacy))};

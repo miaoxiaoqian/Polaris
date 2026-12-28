@@ -132,7 +132,27 @@ export function compatGroupSettings(settings: GroupSettingsSnapshot, designatedC
 export type BotPublishInput = { runPlanRefresh?: true; id?: string; conversationId: string; blocks: Block[]; status?: Message["status"]; replyTo?: string; version?: number };
 export function newId(prefix: string): string { return `${prefix}_${randomUUID().replaceAll("-", "")}`; }
 const historyCursorSchema = z.object({ v: z.literal(1), scope: z.string().regex(/^[a-f0-9]{64}$/), at: z.number().int().safe(), id: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/) }).strict();
-function historySearchWhere(userId: string, query: string, filters: SearchFilters, joined = false): { conditions: string[]; params: SqlValue[] } {
+async function historySearchQuery(db: HubDatabase, userId: string, query: string, filters: SearchFilters, paged = false) {
+  const bounds: string[] = [], values: SqlValue[] = [];
+  if (filters.conversationId) { bounds.push("m.conversation_id=?"); values.push(filters.conversationId); }
+  if (filters.from !== undefined) { bounds.push("m.created_at>=?"); values.push(filters.from); }
+  if (filters.to !== undefined) { bounds.push("m.created_at<=?"); values.push(filters.to); }
+  // Two-character terms have no trigram. Check the conversation/date index
+  // for a 513th row to choose a plan without limiting the results. Check
+  // membership both here and in the actual query in case access changes.
+  let small = false;
+  if (filters.conversationId) {
+    const scope = await db.get<{ large: number }>(
+      `SELECT EXISTS(SELECT 1 FROM messages m WHERE ${bounds.join(" AND ")} LIMIT 1 OFFSET 512) AS large
+       FROM conversation_members WHERE conversation_id=? AND member_type='user' AND member_id=?`,
+      [...values, filters.conversationId, userId]);
+    if (!scope) return;
+    small = !scope.large;
+  }
+  // CROSS JOIN fixes loop order. A date bound can otherwise make SQLite
+  // scan the entire FTS table once per message in a large window.
+  const from = small ? "messages m CROSS JOIN messages_fts f ON f.rowid=m.rowid AND f.message_id=m.id"
+    : paged ? "messages_fts f CROSS JOIN messages m ON m.id=f.message_id" : "messages m";
   const conditions = ["m.status!='deleted'", "EXISTS(SELECT 1 FROM conversation_members c WHERE c.conversation_id=m.conversation_id AND c.member_type='user' AND c.member_id=?)"];
   conditions.push("NOT EXISTS(SELECT 1 FROM message_deletions d WHERE d.user_id=? AND d.message_id=m.id)");
   // Scheduler inputs only borrow note resources; they are not searchable shares.
@@ -140,17 +160,16 @@ function historySearchWhere(userId: string, query: string, filters: SearchFilter
   const params: SqlValue[] = [userId, userId];
   // LIKE without ESCAPE lets FTS5 use trigrams. With literal wildcards, first
   // select indexed candidates and then apply the escaped exact substring filter.
-  const wildcard = /[%_]/.test(query), body = joined ? "f.body" : "body";
+  // Unary + keeps SQLite from also building a trigram candidate set per row.
+  const wildcard = /[%_]/.test(query), body = small ? "+f.body" : paged ? "f.body" : "body";
   const match = `${body} LIKE ?${wildcard ? ` AND ${body} LIKE ? ESCAPE '\\'` : ""}`;
-  conditions.push(joined ? `(${match})` : `m.id IN (SELECT message_id FROM messages_fts WHERE ${match})`);
+  conditions.push(paged || small ? `(${match})` : `m.id IN (SELECT message_id FROM messages_fts WHERE ${match})`);
   params.push(`%${query}%`);
   if (wildcard) params.push(`%${query.replace(/[\\%_]/g, (s) => `\\${s}`)}%`);
   if (filters.botId) { conditions.push("EXISTS(SELECT 1 FROM conversation_members b WHERE b.conversation_id=m.conversation_id AND b.member_type='bot' AND b.member_id=?)"); params.push(filters.botId); }
-  if (filters.conversationId) { conditions.push("m.conversation_id=?"); params.push(filters.conversationId); }
-  if (filters.from !== undefined) { conditions.push("m.created_at>=?"); params.push(filters.from); }
-  if (filters.to !== undefined) { conditions.push("m.created_at<=?"); params.push(filters.to); }
+  conditions.push(...bounds); params.push(...values);
   if (filters.hasFile) conditions.push("EXISTS(SELECT 1 FROM json_tree(m.blocks_json) media WHERE media.key='attachmentId' AND media.type='text')");
-  return { conditions, params };
+  return { from, conditions, params };
 }
 export class HubStore {
   private listeners = new Set<(event: HubEvent) => void>();
@@ -3041,8 +3060,10 @@ export class HubStore {
   }
   search(userId: string, query: string, filters: SearchFilters = {}): Promise<Message[]> {
     return this.readSearch(async (db) => {
-      const { conditions, params } = historySearchWhere(userId, query, filters);
-      return (await db.all<MessageRow>(`SELECT m.* FROM messages m WHERE ${conditions.join(" AND ")} ORDER BY m.created_at DESC,m.id DESC LIMIT 100`, params)).map((r) => this.decodeMessage(r));
+      const plan = await historySearchQuery(db, userId, query, filters);
+      if (!plan) return [];
+      const { from, conditions, params } = plan;
+      return (await db.all<MessageRow>(`SELECT m.* FROM ${from} WHERE ${conditions.join(" AND ")} ORDER BY m.created_at DESC,m.id DESC LIMIT 100`, params)).map((r) => this.decodeMessage(r));
     });
   }
   searchPage(userId: string, query: string, filters: SearchFilters = {}, cursor?: string): Promise<SearchPage> {
@@ -3061,7 +3082,9 @@ export class HubStore {
         if (parsed.data.scope !== scope) throw new HubError("search_cursor_mismatch");
         before = parsed.data;
       }
-      const { conditions, params } = historySearchWhere(userId, query, filters, true);
+      const plan = await historySearchQuery(db, userId, query, filters, true);
+      if (!plan) return { items: [], nextCursor: null };
+      const { from, conditions, params } = plan;
       if (before) { conditions.push("(m.created_at<? OR (m.created_at=? AND m.id<?))"); params.push(before.at, before.at, before.id); }
       // Slice in SQLite before crossing into Node. Returning full message blocks
       // would make even a small page enormous for long answers and tool output.
@@ -3071,7 +3094,7 @@ export class HubStore {
         FROM (
           SELECT m.id,m.conversation_id AS conversationId,m.created_at AS createdAt,f.body,
             max(1,instr(lower(f.body),lower(?))-80) AS start
-          FROM messages_fts f JOIN messages m ON m.id=f.message_id
+          FROM ${from}
           WHERE ${conditions.join(" AND ")}
           ORDER BY m.created_at DESC,m.id DESC LIMIT ?
         ) ORDER BY createdAt DESC,id DESC`, [SEARCH_EXCERPT_CHARS, SEARCH_EXCERPT_CHARS, query, ...params, SEARCH_PAGE_SIZE + 1]);

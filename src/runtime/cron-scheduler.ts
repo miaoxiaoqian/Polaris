@@ -61,6 +61,7 @@ export interface CronSchedulerOptions {
 
 interface RunningJob {
   stop: () => void;
+  matchesRecurring?: (job: CronJobRecord) => boolean;
 }
 
 const SHUTDOWN_DRAIN_TIMEOUT_MS = 30_000;
@@ -135,6 +136,9 @@ export class CronScheduler {
     for (const job of jobs) {
       seen.add(job.id);
       if (job.enabled) {
+        // Keep the pending tick across unrelated edits and run bookkeeping.
+        // One-shots must still recheck wall time, claims and missed deadlines.
+        if (!job.runOnce && !this.waitingForRetry.has(job.id) && this.running.get(job.id)?.matchesRecurring?.(job)) continue;
         this.scheduleJob(job);
       } else {
         this.isWaitingForRetry(job);
@@ -172,7 +176,11 @@ export class CronScheduler {
       return;
     }
     const cron = new Cron(job.cronExpr, { timezone: job.timezone }, () => this.runScheduled(job));
-    this.running.set(job.id, { stop: () => cron.stop() });
+    this.running.set(job.id, {
+      stop: () => cron.stop(),
+      matchesRecurring: next => cron.isRunning() && next.cronExpr === job.cronExpr && next.timezone === job.timezone
+        && (next.scheduleUpdatedAt ?? next.createdAt) === (job.scheduleUpdatedAt ?? job.createdAt),
+    });
   }
 
   unscheduleJob(id: string): void {

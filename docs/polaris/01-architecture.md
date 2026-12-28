@@ -4,6 +4,8 @@
 
 | 排查问题 | 入口 | 核心责任 |
 | --- | --- | --- |
+| 会话搜索耗时 | [主机搜索](../../src/hub/store.ts) · [全文索引](../../src/hub/database.ts) · [合成数据测量](../../scripts/benchmark-hub-search.mjs) | 小范围按行号读取并核对消息 ID，大范围先查全文表。每页读取时复查成员资格和个人删除状态 |
+| 编辑计划后的计时器 | [调度器](../../src/runtime/cron-scheduler.ts) · [计划存储](../../src/state/cron-store.ts) | 按计划修订、表达式、时区和计时器状态判断能否复用。执行时重新读取最新版本 |
 | 清单、勾选、收件和详情 | [TaskPanel](../../client/src/TaskPanel.tsx) · [TaskFields](../../client/src/TaskFields.tsx) | 选择主机，区分个人待办和已委托任务 |
 | 待确认与执行者 | [同一份清单](../../src/hub/task-panel/list.ts) · [名称和编号](../../client/src/bot-references.ts) · [审批与验收](../../client/src/PolarisTasks.tsx) | 先将子任务和验收状态折算到主任务，再筛选与分页。根据主机内完整 ID 区分同名 Agent，界面标签不参与派发 |
 | 个人备注中的检查项 | [解析与定位](../../src/task-checklist.ts) · [编辑与勾选](../../client/src/TaskChecklist.tsx) · [按修订号保存](../../src/hub/task-panel/board.ts) | 列表按页给出完成数。桌面、手机和 CLI 按同一版备注的序号勾选，不改主任务状态 |

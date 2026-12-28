@@ -92,6 +92,13 @@ with current user membership; every page rechecks access. Scoped cursors bind
 to the conversation ID and cannot be reused for another scope. Existing
 host-wide cursor hashes remain compatible. No database migration is required.
 
+The conversation and date index can answer whether a scoped window has
+more than 512 messages without loading bodies. Smaller windows use aligned
+FTS rowids and verify message IDs. Larger paged queries start with FTS so a
+date restriction cannot cause one full scan per candidate message. The
+cutoff only selects the query plan. Every page still checks membership when
+reading results. See the [benchmark](../../scripts/benchmark-hub-search.mjs).
+
 Hosts predating this filter reject it as `invalid_request`; the client prompts
 for a TaroBot host update, with no host-wide fallback. A response containing
 an out-of-scope hit is also rejected before rendering. Mac 1.0.51 bundles the

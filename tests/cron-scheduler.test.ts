@@ -141,6 +141,40 @@ describe("CronScheduler", () => {
     }
   });
 
+  it("retains unrelated recurring timers and replaces the edited revision before it fires", async () => {
+    await withDeps(async ({ store, scheduler, executor }) => {
+      const common = { chatId: 1, userId: 1, cronExpr: "0 7 * * *", timezone: "Asia/Shanghai", timeoutMins: 0 };
+      const daily = await store.add({ ...common, prompt: "training" });
+      const other = await store.add({ ...common, prompt: "groceries" });
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      const schedule = vi.spyOn(scheduler, "scheduleJob");
+      const run = vi.spyOn(scheduler as unknown as { runJob(id: string): Promise<void> }, "runJob");
+      try {
+        vi.setSystemTime(new Date("2026-06-01T22:59:59Z"));
+        await scheduler.refresh();
+        schedule.mockClear();
+        await scheduler.refresh();
+        expect(schedule).not.toHaveBeenCalled();
+        await store.update(other.id, { cronExpr: "30 8 * * *" });
+        await scheduler.refresh();
+        expect(schedule.mock.calls.map(([job]) => job.id)).toEqual([other.id]);
+        await store.update(daily.id, { prompt: "revised training" });
+        await scheduler.refresh();
+        expect(schedule.mock.calls.map(([job]) => job.id)).toEqual([other.id, daily.id]);
+        await vi.advanceTimersByTimeAsync(1000);
+        await Promise.all(run.mock.results.map(result => result.value));
+        expect(executor).toHaveBeenCalledTimes(1);
+        expect(executor.mock.calls[0]![0]).toMatchObject({ id: daily.id, prompt: "revised training" });
+        schedule.mockClear();
+        await scheduler.refresh();
+        expect(schedule).not.toHaveBeenCalled();
+        scheduler.pauseAdmission();
+      } finally {
+        schedule.mockRestore(); run.mockRestore(); vi.useRealTimers();
+      }
+    });
+  });
+
   it("loads existing enabled jobs at start()", async () => {
     await withDeps(async ({ store, scheduler }) => {
       const a = await store.add({ chatId: 1, userId: 1, cronExpr: "0 9 * * *", prompt: "a" });

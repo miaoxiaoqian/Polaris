@@ -31,6 +31,7 @@ describe("Hub literal history search", () => {
     await store.db.close(); store = await HubStore.open(directory);
     expect(await aligned()).toEqual([]);
     expect((await store.search("owner", "updated first")).map(m => m.id)).toEqual([first.id]);
+    expect((await store.searchPage("owner", "updated first", { conversationId })).items.map(m => m.id)).toEqual([first.id]);
     expect((await store.search("owner", "second text")).map(m => m.id)).toEqual([second.id]);
     const writes = vi.spyOn(store.db, "run");
     await store.publishBotMessage("alpha", { id: first.id, conversationId, blocks: [{ type: "text", text: "updated first" }], status: "complete" });
@@ -51,6 +52,7 @@ describe("Hub literal history search", () => {
       await restored.publishBotMessage("alpha", { id: first.id, conversationId, blocks: [{ type: "text", text: "restored update" }] });
       expect(await restored.search("owner", "retained alpha")).toEqual([]);
       expect((await restored.search("owner", "restored update")).map(message => message.id)).toEqual([first.id]);
+      expect((await restored.search("owner", "restored update", { conversationId })).map(message => message.id)).toEqual([first.id]);
       expect((await restored.search("owner", "retained beta")).map(message => message.id)).toEqual([second.id]);
       const added = await restored.publishBotMessage("alpha", { conversationId, blocks: [{ type: "text", text: "new after restore" }] });
       expect((await restored.search("owner", "new after restore")).map(message => message.id)).toEqual([added.id]);
@@ -77,6 +79,7 @@ describe("Hub literal history search", () => {
     ] as const) {
       expect((await store.search("owner", query)).map((m) => m.id).sort(), query).toEqual(indexes.map((index) => messages[index]!.id).sort());
       expect((await store.searchPage("owner", query)).items.map((m) => m.id).sort(), query).toEqual(indexes.map((index) => messages[index]!.id).sort());
+      expect((await store.searchPage("owner", query, { conversationId })).items.map(m => m.id).sort(), query).toEqual(indexes.map(index => messages[index]!.id).sort());
     }
     expect(plans.some((plan) => /messages_fts VIRTUAL TABLE INDEX .*L2/.test(plan))).toBe(true);
     expect(await store.db.get("SELECT id FROM messages LIMIT 1")).toBeDefined();
@@ -104,6 +107,7 @@ describe("Hub literal history search", () => {
     await store.publishBotMessage("beta", { id: third.id, conversationId: other.id, version: 2, blocks: [{ type: "file", attachmentId: "attachment", name: "历史附件.txt", size: 3, mime: "text/plain" }] });
     const nested = await store.publishBotMessage("alpha", { conversationId, blocks: [{ type: "card", title: "包含图片", elements: [{ type: "columns", children: [{ type: "column", children: [{ type: "image", attachmentId: "nested_image" }] }] }] }] });
     expect((await store.search("owner", "", { hasFile: true })).map((m) => m.id).sort()).toEqual([third.id, nested.id].sort());
+    expect((await store.searchPage("owner", "", { conversationId, hasFile: true })).items.map(m => m.id)).toEqual([nested.id]);
   });
 
   it("bounds results and consistently orders equal timestamps", async () => {
@@ -113,6 +117,60 @@ describe("Hub literal history search", () => {
     const expected = messages.map((m) => m.id).sort().reverse().slice(0, 100);
     expect((await store.search("owner", "重复命中")).map((m) => m.id)).toEqual(expected);
     expect((await store.search("owner", "")).map((m) => m.id)).toEqual(expected);
+  });
+
+  it("looks up small conversation windows by rowid and keeps large searches indexed", async () => {
+    const hit = await publish("采购 100% file_1");
+    await publish("采购 1000 fileX1");
+    const other = await store.createConversation("owner", ["beta"], "Large", "large");
+    await store.db.run(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<600)
+      INSERT INTO messages(id,conversation_id,author_id,author_type,blocks_json,status,version,created_at)
+      SELECT 'large_'||i,?,'beta','bot','[{"type":"text","text":"采购清单"}]','complete',1,i FROM n`, [other.id]);
+    await store.db.run("INSERT INTO messages_fts(rowid,message_id,conversation_id,body) SELECT rowid,id,conversation_id,'采购清单' FROM messages WHERE conversation_id=?", [other.id]);
+    const snapshot = HubDatabase.snapshot.bind(HubDatabase);
+    let plan = "";
+    vi.spyOn(HubDatabase, "snapshot").mockImplementation(async file => {
+      const db = await snapshot(file), all = db.all.bind(db);
+      vi.spyOn(db, "all").mockImplementation(async (sql, params) => {
+        plan = (await all<{ detail: string }>("EXPLAIN QUERY PLAN " + sql, params)).map(row => row.detail).join("\n");
+        return all(sql, params);
+      });
+      return db;
+    });
+    expect((await store.searchPage("owner", "采购", { conversationId })).items).toHaveLength(2);
+    expect(plan).toMatch(/messages_conversation.*\n[\s\S]*VIRTUAL TABLE INDEX .*=/);
+    expect((await store.search("owner", "100% file_1", { conversationId })).map(m => m.id)).toEqual([hit.id]);
+    expect(plan).toMatch(/VIRTUAL TABLE INDEX .*=/);
+    expect((await store.searchPage("owner", "采购清单", { conversationId: other.id })).items).toHaveLength(50);
+    expect(plan).toMatch(/VIRTUAL TABLE INDEX .*L2/);
+    expect((await store.searchPage("owner", "采购", { conversationId: other.id, from: 599 })).items.map(m => m.id)).toEqual(["large_600", "large_599"]);
+    expect(plan).toMatch(/VIRTUAL TABLE INDEX .*=/);
+    // A date bound can otherwise make SQLite rescan all FTS rows for every
+    // candidate in a large conversation. Check both sides of the cutoff.
+    for (const n of [512, 513]) {
+      const window = { conversationId: other.id, from: 1, to: n };
+      expect((await store.searchPage("owner", "缺货", window)).items).toEqual([]);
+      expect(plan).toMatch(n === 512 ? /VIRTUAL TABLE INDEX .*=/ : /VIRTUAL TABLE INDEX .*L2[\s\S]*SEARCH m USING INDEX/);
+      const page = await store.searchPage("owner", "采购", window);
+      expect(page.items[0]!.id).toBe("large_" + n);
+      expect((await store.searchPage("owner", "采购", window, page.nextCursor!)).items[0]!.id).toBe("large_" + (n - 50));
+    }
+  });
+
+  it("rechecks membership if access is revoked between planning and fetching scoped results", async () => {
+    await publish("private");
+    const snapshot = HubDatabase.snapshot.bind(HubDatabase);
+    const revoke = vi.fn(async () => {
+      await store.db.run("DELETE FROM conversation_members WHERE conversation_id=? AND member_type='user'", [conversationId]);
+    });
+    vi.spyOn(HubDatabase, "snapshot").mockImplementation(async file => {
+      const db = await snapshot(file), all = db.all.bind(db);
+      vi.spyOn(db, "all").mockImplementation(async (sql, params) => { await revoke(); return all(sql, params); });
+      return db;
+    });
+    expect(await store.searchPage("owner", "private", { conversationId })).toEqual({ items: [], nextCursor: null });
+    expect(await store.search("owner", "private", { conversationId })).toEqual([]);
+    expect(revoke).toHaveBeenCalledTimes(1);
   });
 
   it("scopes both search routes and every page to one conversation, including topics and membership", async () => {
