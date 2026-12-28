@@ -1,10 +1,12 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { desktopHost } from "../src/hub/desktop.js";
-import { inspectHubService } from "../src/hub/service.js";
+import { hubServiceCommand, inspectHubService, startHubControl } from "../src/hub/service.js";
+import { initializeHost } from "../src/host-cli/setup.js";
+import { acquireInstanceLock } from "../src/state/instance-lock.js";
 import { HubStore } from "../src/hub/store.js";
 import { HubDatabase } from "../src/hub/database.js";
 import { readHostSchema } from "../src/host-cli/schema-guard.js";
@@ -85,12 +87,32 @@ describe("explicitly restarting a stopped desktop host", () => {
     expect(await enabled(directory)).toBe("false");
   }, 60_000);
 
+  it("waits for the winning host when a second launcher loses the instance lock", async () => {
+    const directory = await hostDirectory();
+    const { publicKey } = await initializeHost(directory, "Fixture");
+    const lock = await acquireInstanceLock(directory);
+    let stop: (() => Promise<void>) | undefined;
+    try {
+      const started = hubServiceCommand("start", directory, entry).catch(error => error);
+      await vi.waitFor(async () => {
+        expect(await readFile(path.join(directory, "hub.log"), "utf8")).toContain("Instance lock already held");
+      }, { timeout: 10000 });
+      // Wait past a readiness poll before exposing the winning host's socket.
+      await new Promise(resolve => setTimeout(resolve, 300));
+      stop = await startHubControl(directory, { running: true, pid: process.pid, url: "http://127.0.0.1", publicKey }, () => {});
+      expect(await started).toMatchObject({ running: true, pid: process.pid, publicKey });
+    } finally {
+      await stop?.();
+      await lock.release();
+    }
+  }, 30_000);
+
   it("a start that fails (port in use) leaves the host stopped and starts on the next click", async () => {
     const directory = await hostDirectory();
     await stoppedAt(directory, 27);
     const { port } = JSON.parse(await readFile(path.join(directory, "config.json"), "utf8")) as { port: number };
     const blocker = net.createServer(); await new Promise<void>(resolve => blocker.listen(port, "127.0.0.1", resolve));
-    try { await expect(start(directory)).rejects.toThrow("Hub did not become ready"); }
+    try { await expect(start(directory)).rejects.toMatchObject({ code: "EADDRINUSE" }); }
     finally { await new Promise<void>(resolve => blocker.close(() => resolve())); }
     expect(await enabled(directory)).toBe("false");
     expect(await desktopHost("resume", directory, entry)).toMatchObject({ running: false, hostEnabled: false });

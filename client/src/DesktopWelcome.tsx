@@ -13,7 +13,7 @@ import { linuxSecretServiceMessage } from "./connection-verification.js";
 import { wireDevicePlatform } from "../../src/client-protocol/device-platform.js";
 import { hostNameSchema } from "../../src/client-protocol/host-profile.js";
 import { startupAttempt } from "./startup-diagnostics.js";
-import { localControllerMessage, localHostStartIssueMessage } from "./local-controller-message.js";
+import { localControllerMessage, localHostStartIssueMessage, localHostStartupAdvice } from "./local-controller-message.js";
 import type { DesktopStartIssue } from "../../src/client-protocol/desktop-runtime.js";
 import type { LocalControllerIssue } from "./local-controller.js";
 import "./desktop-host.css";
@@ -71,11 +71,7 @@ export function DesktopWelcome({ remote, connected, save, beforePair, discard, c
       const message = storageError ?? (
         started ? t("本机服务已启动，但设备设置未完成。请检查配对状态。") :
         directoryIssue ? localControllerMessage(directoryIssue) :
-        code === "desktop_host_runtime_missing" ? t("此安装包缺少主机组件，请下载包含主机的桌面版本。") :
-        reason === "permission_denied" ? t("无法访问主机数据，请检查本机文件权限。") :
-        reason === "database_corrupt" || reason === "database_unavailable" ? t("无法读取主机数据库，请先检查数据和备份。") :
-        busyDb ? t("本机数据库正忙，请稍后重试。") :
-        timeout ? t("本机服务响应超时，请稍后重试。") : t("主机未能启动，已有数据不会被覆盖。"));
+        localHostStartupAdvice(diagnostic) ?? t("主机未能启动，已有数据不会被覆盖。"));
       setError({ message, retry: !started && !storageError && !directoryIssue && transient,
         detail: [code, reason, diagnostic.error].filter(Boolean).join(" · ") });
     } finally { setBusy(false); }

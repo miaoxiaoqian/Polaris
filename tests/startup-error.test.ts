@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import os from "node:os";
 import { transform } from "esbuild";
-import { desktopStartupError } from "../src/runtime/startup-error.js";
+import { desktopStartupError, hubStartupExitCode, HubStartupExitError } from "../src/runtime/startup-error.js";
 
 const directories: string[] = [];
 afterEach(async () => { for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true }); });
@@ -17,6 +17,19 @@ it("keeps coded causes without serializing paths, secrets, arbitrary names or cy
   Object.assign(error, { cause: error });
   expect(desktopStartupError(error, "desktop_module")).toBe("TAROBOT_STARTUP_V1|phase=desktop_module");
   expect(desktopStartupError("private string", "desktop_module")).toBe("TAROBOT_STARTUP_V1|phase=desktop_module");
+});
+
+it("passes only known startup failures through detached child exit codes", () => {
+  for (const code of ["EADDRINUSE", "EACCES", "EPERM", "SQLITE_BUSY", "SQLITE_LOCKED", "SQLITE_CANTOPEN", "SQLITE_CORRUPT", "SQLITE_NOTADB"]) {
+    const status = hubStartupExitCode(new Error("private", { cause: { code, path: "private" } }));
+    const failure = new HubStartupExitError(status, null);
+    expect(failure.code).toBe(code);
+    expect(desktopStartupError(failure, "desktop_command")).toContain(`|error=${code}|`);
+    expect(failure.message).not.toContain("private");
+  }
+  expect(hubStartupExitCode(new Error("EADDRINUSE"))).toBe(1);
+  expect(new HubStartupExitError(1, null).code).toBeUndefined();
+  expect(new HubStartupExitError(null, "SIGTERM").message).toContain("SIGTERM");
 });
 
 async function entrypointFixture(desktopModule?: string, corruptAddon = false) {

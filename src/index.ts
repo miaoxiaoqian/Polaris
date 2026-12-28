@@ -1,6 +1,8 @@
-import { desktopStartupError, type DesktopStartupPhase } from "./runtime/startup-error.js";
+import { desktopStartupError, hubStartupExitCode, type DesktopStartupPhase } from "./runtime/startup-error.js";
 // Capture before the Hub removes this launch-only capability from child envs.
 const supervisedStartup = !!process.env.TAROBOT_HOST_SUPERVISOR;
+const reportHubExit = !supervisedStartup && process.argv[2] === "hub" && process.argv[3] === "run" && process.env.POLARIS_HUB_STARTUP_V1 === "1";
+delete process.env.POLARIS_HUB_STARTUP_V1;
 let desktopStartupPhase: DesktopStartupPhase | undefined;
 async function main(): Promise<void> {
  const [command, ...args] = process.argv.slice(2);
@@ -32,6 +34,7 @@ void main().catch((error: unknown) => {
  console.error(error instanceof Error ? error.message : String(error));
  const code = error && typeof error === "object" && "exitCode" in error ? error.exitCode : undefined;
  process.exitCode = code === 0 ? 0 : code === 130 ? 130 : code === 78 ? process.platform === "darwin" && supervisedStartup ? 0 : 78 : 1;
+ if (reportHubExit && process.exitCode === 1) process.exitCode = hubStartupExitCode(error);
  // Gateway cleanup has already run. Lingering engine handles must not leave a
  // failed worker alive and prevent its owning Hub from replacing it.
  if (process.argv[2] === "gateway") process.exit(process.exitCode);

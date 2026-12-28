@@ -1,6 +1,7 @@
 import { t } from "./i18n.js";
 import type { LocalControllerIssue } from "./local-controller.js";
 import type { DesktopStartIssue } from "../../src/client-protocol/desktop-runtime.js";
+import type { StartupAttempt } from "./startup-diagnostics.js";
 export function localControllerMessage(issue?: LocalControllerIssue): string {
   switch (issue) {
     case "redirected": return t("当前启动环境会重定向主机数据。请从开始菜单打开 TaroBird，或使用普通终端运行 CLI；原数据未修改。");
@@ -27,6 +28,15 @@ export function localControllerMessage(issue?: LocalControllerIssue): string {
 export function localHostStartIssueMessage(issue: DesktopStartIssue): string {
   return t("未启动：主机数据来自更新版本的 TaroBird。请先更新 App，再启动本机主机。数据未改动。");
 }
+export function localHostStartupAdvice({ code, reason, error }: StartupAttempt): string | undefined {
+  if (code === "desktop_host_runtime_missing") return localHostStartFailureMessage(true);
+  if (error === "EADDRINUSE") return t("本机主机的监听地址已被占用。请检查是否有其他主机实例或端口冲突，然后重试。");
+  if (reason === "permission_denied") return t("无法访问主机数据，请检查本机文件权限。");
+  if (reason === "database_corrupt" || reason === "database_unavailable") return t("无法读取主机数据库，请先检查数据和备份。");
+  if (reason === "database_busy" || error === "SQLITE_BUSY" || error === "SQLITE_LOCKED") return t("本机数据库正忙，请稍后重试。");
+  if (code === "desktop_host_timeout" || reason === "control_timeout" || reason === "host_not_ready") return t("本机服务响应超时，请稍后重试。");
+}
+
 export function localHostStartFailureMessage(runtimeMissing = false): string {
   return runtimeMissing ? t("此安装包缺少主机组件，请下载包含主机的桌面版本。") : t("本机主机未能启动，原数据已保留。请重试；仍失败时在终端运行 tarobot start 查看原因。");
 }

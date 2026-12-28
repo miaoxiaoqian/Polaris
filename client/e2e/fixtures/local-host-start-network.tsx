@@ -23,9 +23,11 @@ const remote = { identity: { routes: [{ name: "Direct", url: "https://remote.tes
   state: { status: "online", networkAvailable: true, user: { id: "owner", role: "owner", name: "Owner" }, hostProfile: { name: "工作电脑", revision: 0 }, network },
   subscribe: () => () => {}, refreshNetwork: async () => network, confirmNetworkChange: async () => {}, resume() {}, http: async () => ({}) };
 const host = (publicKey: string, name: string, index: number) => ({ id: runtimeHostId(publicKey), publicKey, name, registrationId: `fixture-${index}`, state: "ready", deviceId: `device-${index}`, databaseName: `fixture-${index}`, createdAt: index });
-// A listed member saved on this device but without a connection keeps its
-// existing presentation; only this desktop's stopped host is special-cased.
-const entries = [{ host: host(localKey, "macmini", 0) }, { host: host(remoteKey, "工作电脑", 1), connection: remote }, { host: host(offlineKey, "离线工作机", 2) }] as unknown as ConnectedHost[];
+// Only the first three saved hosts belong to the network.
+const entries = [
+  { host: host(localKey, "macmini", 0) }, { host: host(remoteKey, "工作电脑", 1), connection: remote },
+  { host: host(offlineKey, "离线工作机", 2) }, { host: host(key(4), "独立工作机", 3) },
+] as unknown as ConnectedHost[];
 const starts: number[] = [];
 let release: (() => void) | undefined;
 (window as unknown as { startFixture: unknown }).startFixture = { starts, release: () => release?.() };

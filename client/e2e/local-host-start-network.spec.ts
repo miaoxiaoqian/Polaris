@@ -16,10 +16,12 @@ test("the stopped coordinator's network status offers the local start entry", as
     const members = page.getByRole("region", { name: "网络成员" });
     await expect(members.getByRole("button", { name: /macmini.*协调.*本机.*本机主机已停用，App 不会自动重新启用。.*已停止/ })).toBeVisible();
     const rowStart = members.getByRole("button", { name: "启动本机主机" });
-    // This desktop's stopped coordinator is a listed member, not "not joined";
-    // another saved member without a connection keeps its existing place.
+    // Membership survives a disconnect. Only the standalone host belongs below.
+    await expect(members.getByRole("button", { name: /离线工作机.*未连接/ })).toBeVisible();
+    await expect(members.getByText("独立工作机")).toHaveCount(0);
     const unjoined = page.getByRole("region", { name: "未加入网络" });
-    await expect(unjoined.getByRole("button", { name: /离线工作机/ })).toBeVisible();
+    await expect(unjoined.getByRole("button", { name: /独立工作机/ })).toBeVisible();
+    await expect(unjoined.getByText("离线工作机")).toHaveCount(0);
     await expect(unjoined.getByText("macmini")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "启动本机主机" })).toHaveCount(2);
     await expect(summaryStart).toBeEnabled(); await expect(rowStart).toBeEnabled();

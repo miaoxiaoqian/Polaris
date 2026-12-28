@@ -12,6 +12,7 @@ import * as manager from "../src/host-cli/service-manager.js";
 import * as desktop from "../src/hub/desktop.js";
 import { HubStore } from "../src/hub/store.js";
 import { readHostSchema } from "../src/host-cli/schema-guard.js";
+import { HubStartupExitError, hubStartupExitCode } from "../src/runtime/startup-error.js";
 
 // Issue #63: `tarobot start` for a desktop-managed host (no OS service, no
 // separately selected runtime) starts it like the App does: the Hub upgrades
@@ -62,6 +63,22 @@ it("explains a database from a newer version and exits non-zero without enrollin
   await expect(failure).rejects.toThrow("来自更新版本的 Polaris");
   await expect(failure).rejects.toThrow("数据库未修改");
   expect(LocalHostClient.connect).not.toHaveBeenCalled();
+  expect(f.output).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["EADDRINUSE", "端口冲突"], ["EACCES", "权限"], ["SQLITE_BUSY", "数据库正忙"],
+  ["SQLITE_NOTADB", "备份"], ["unknown", "就绪前退出"],
+])("distinguishes early exit from a timeout for %s", async (code, expected) => {
+  const f = await fixture();
+  vi.spyOn(desktop, "desktopHost").mockImplementation(async action => {
+    if (action === "status") return { available: true, running: false } as never;
+    throw new HubStartupExitError(hubStartupExitCode({ code }), null);
+  });
+  const failure = runHostCli(["start", "--state-dir", f.directory]);
+  await expect(failure).rejects.toThrow(expected);
+  await expect(failure).rejects.toThrow("tarobot logs");
+  await expect(failure).rejects.not.toThrow("15 秒");
   expect(f.output).not.toHaveBeenCalled();
 });
 

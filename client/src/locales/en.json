@@ -1,5 +1,6 @@
 {
   "加入已有网络": "Join an existing network",
+  "本机主机的监听地址已被占用。请检查是否有其他主机实例或端口冲突，然后重试。": "The local host address is already in use. Check for another host instance or a port conflict, then try again.",
   "本机数据库正忙，请稍后重试。": "The local database is busy. Try again shortly.",
   "本机服务响应超时，请稍后重试。": "The local service timed out. Try again shortly.",
   "无法访问主机数据，请检查本机文件权限。": "Cannot access host data. Check local file permissions.",

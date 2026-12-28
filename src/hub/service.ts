@@ -1,5 +1,6 @@
 import { HostDirectoryError, guardHostDirectory, assertHostStateIntegrity, assertWindowsRuntimeAdmission } from "../host-cli/windows-state-admission.js";
 import { readHubLogTail } from "./log-rotation.js";
+import { HubStartupExitError } from "../runtime/startup-error.js";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmod, lstat, mkdir, open, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -184,12 +185,22 @@ export async function hubServiceCommand(command: string, directory: string, entr
   await stat(entrypoint).catch(() => { throw new Error("Build Polaris before starting its Hub service: npm run build"); });
   await mkdir(directory, { recursive: true, mode: 0o700 }); await chmod(directory, 0o700);
   const log = await open(path.join(directory, "hub.log"), "a", 0o600); await log.chmod(0o600);
+  let child: ReturnType<typeof spawn>;
   try {
-    const child = spawn(runtime.executable, [entrypoint, "hub", "run", "--state-dir", directory], { detached: true, windowsHide: true, stdio: ["ignore", log.fd, log.fd], cwd: path.dirname(entrypoint), env: hostProcessEnvironment({ executable: runtime.executable }) });
+    child = spawn(runtime.executable, [entrypoint, "hub", "run", "--state-dir", directory], {
+      detached: true, windowsHide: true, stdio: ["ignore", log.fd, log.fd], cwd: path.dirname(entrypoint),
+      env: { ...hostProcessEnvironment({ executable: runtime.executable }), POLARIS_HUB_STARTUP_V1: "1" },
+    });
     await new Promise<void>((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); }); child.unref();
   } finally { await log.close(); }
   const deadline = Date.now() + 15_000;
-  do { await new Promise((resolve) => setTimeout(resolve, 100)); status = await inspectHubService(directory); } while (!status.running && Date.now() < deadline);
-  if (!status.running) throw new Error("Hub did not become ready. Inspect hub service logs.");
-  return status;
+  do {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const { exitCode, signalCode } = child;
+    status = await inspectHubService(directory);
+    if (status.running) return status;
+    // Exit 78 can mean another starter won the instance lock and is still opening its control socket.
+    if ((exitCode !== null && exitCode !== 78) || signalCode !== null) throw new HubStartupExitError(exitCode, signalCode);
+  } while (Date.now() < deadline);
+  throw new Error("Hub did not become ready. Inspect hub service logs.");
 }

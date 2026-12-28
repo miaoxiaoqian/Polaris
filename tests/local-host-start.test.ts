@@ -36,6 +36,16 @@ it("starts through the same native start action as the welcome page", async () =
   expect(request).toHaveBeenCalledExactlyOnceWith({ action: "start" });
 });
 
+it("explains a port conflict only for a verified address error and keeps private output hidden", async () => {
+  const failure = async (error: string) => startLocalHost(async () => {
+    throw new Error(`desktop_host_operation_failed|reason=resource_busy|error=${error}|extra=private-test`);
+  });
+  const result = await failure("EADDRINUSE");
+  expect(result).toMatchObject({ ok: false, message: expect.stringContaining("端口冲突") });
+  expect(JSON.stringify(result)).not.toContain("private-test");
+  expect(await failure("EBUSY")).toEqual({ ok: false, message: localHostStartFailureMessage() });
+});
+
 it("explains every refusal and keeps it actionable", async () => {
   for (const startIssue of issues) {
     const result = await startLocalHost(async () => ({ available: true, running: false, hostEnabled: false, startIssue }));

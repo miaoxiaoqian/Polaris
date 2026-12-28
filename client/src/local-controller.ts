@@ -4,7 +4,7 @@ import type { HostConnections } from "./host-connections.js";
 import { LocalControllerStartupError, startupAttempt, type StartupAttempt } from "./startup-diagnostics.js";
 import { desktopControllerSupported, type DesktopRuntimeIssue, type DesktopStartIssue } from "../../src/client-protocol/desktop-runtime.js";
 import { wireDevicePlatform } from "../../src/client-protocol/device-platform.js";
-import { localControllerMessage, localHostStartFailureMessage, localHostStartIssueMessage } from "./local-controller-message.js";
+import { localControllerMessage, localHostStartFailureMessage, localHostStartIssueMessage, localHostStartupAdvice } from "./local-controller-message.js";
 
 export type LocalControllerIssue = DesktopRuntimeIssue | "directory_missing" | "redirected" | "shadow_only" | "conflict" | "incomplete" | "probe_failed" | "foreign_runtime" | "identity_changed" | "credentials" | "keychain" | "controller_failed" | "background" | "stopped";
 type NativeHostStatus = { available?: boolean; publicKey?: string; running?: boolean; directoryState?: string; hostEnabled?: boolean; runtimeIssue?: DesktopRuntimeIssue; startIssue?: DesktopStartIssue; controlCapabilities?: string[] };
@@ -51,7 +51,7 @@ export async function startLocalHost(request: NativeStartRequest = args => invok
   catch (error) {
     const diagnostic = startupAttempt("start", error), directoryIssue = diagnostic.reason?.startsWith("state_") ? diagnostic.reason.slice(6) : undefined;
     if (directoryIssue && directoryIssues.has(directoryIssue)) return { ok: false, message: localControllerMessage(directoryIssue as LocalControllerIssue) };
-    return { ok: false, message: localHostStartFailureMessage(diagnostic.code === "desktop_host_runtime_missing") };
+    return { ok: false, message: localHostStartupAdvice(diagnostic) ?? localHostStartFailureMessage() };
   }
   if (host.startIssue) return { ok: false, message: localHostStartIssueMessage(host.startIssue) };
   if (host.runtimeIssue && runtimeIssues.has(host.runtimeIssue)) return { ok: false, message: localControllerMessage(host.runtimeIssue) };

@@ -676,6 +676,13 @@ before any Hub starts. Hosts run by an OS service manager keep requiring
 `host-cli-start-migration`, `local-host-start`, browser `local-host-start`,
 `local-host-start-network`.
 
+The desktop and standalone CLI share the detached startup check in
+[`hub/service.ts`](../src/hub/service.ts). The [entry point](../src/index.ts)
+consumes a launch-only flag and reports known failures with
+[private exit statuses](../src/runtime/startup-error.ts). A competing process
+may still be starting after exit 78. Preserve the readiness window in that case.
+See [startup checks](polaris/10-testing.md#本机主机启动).
+
 ## Stopping the local Host from the App and at Quit (#814)
 
 Devices & network ▸ this computer's Host ▸ "运行" offers "Stop local host" only

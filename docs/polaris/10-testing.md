@@ -89,6 +89,21 @@ npm run build --prefix client
 - 在根目录执行 `node --import tsx --test --test-name-pattern="paired cancellation" task-plugin/tests/gateway.test.mjs`。[本机网关测试](../../task-plugin/tests/gateway.test.mjs)在同一会话放入两个模拟执行，配对用户取消其中一条。只有目标的停止信号生效。放行迟到回复后，任务仍为已取消。
 - 对复核任务分别模拟缺失、改派给原执行者、旧主机留下的自审结论和上一轮的迟到报告。不得自动通过。配对客户端再用当前版本提交有效的外部报告并重放一次。应只接受首次提交，仍需本人验收。
 
+## 本机主机启动
+
+在根目录构建后执行。使用临时主机和回环端口，浏览器测试使用模拟的桌面接口。
+
+```bash
+npm run build
+node_modules/.bin/vitest run tests/desktop-host-reenable.test.ts tests/windows-host-directory.test.ts tests/host-cli-start-migration.test.ts tests/startup-error.test.ts tests/local-host-start.test.ts --maxWorkers=2
+cd client
+node_modules/.bin/playwright test e2e/welcome-compact.spec.ts e2e/local-host-start.spec.ts e2e/local-host-start-network.spec.ts e2e/startup-failure.spec.ts
+```
+
+- [端口冲突和并发启动](../../tests/desktop-host-reenable.test.ts)使用真实子进程。占用端口后检查错误码和停用状态，释放后重试。另一个用例持有实例锁，等竞争进程退出再提供模拟控制接口，验证启动方仍能识别已就绪的主机。
+- 核对欢迎页重试保留名称和加入意图，已加入的离线设备仍在网络成员中，独立设备只在未加入列表中。错误提示不得带出原始日志或私人路径。
+- 对比耗时可在两个版本分别构建后，执行 `node_modules/.bin/vitest run tests/desktop-host-reenable.test.ts -t 'port in use' --reporter=verbose`。比较该用例的耗时，包含正常启动、停止、冲突和恢复。[测量范围](../polaris-technical-report.md#829-本机主机启动)
+
 ## 执行回执与健康检查
 
 在根目录执行 `node_modules/.bin/vitest run tests/superagent*.test.ts`。其中[引擎集成测试](../../tests/superagent-engine.test.ts)在临时 SQLite 主机中模拟投递、目录访问和重启。

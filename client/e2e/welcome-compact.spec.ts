@@ -53,6 +53,7 @@ test('retry preserves join intent, name and limits diagnostics to safe reasons',
       if(cmd==='desktop_host'&&args.action==='start'){
         calls.push(args.device.hostName);
         if(calls.length===1) throw new Error('desktop_host_operation_failed|reason=database_busy|extra=private-test');
+        if(calls.length===2) throw new Error('desktop_host_operation_failed|reason=resource_busy|error=EADDRINUSE|extra=private-test');
         return {running:true,url:'http://127.0.0.1:8789',publicKey:'fixture-host'};
       }
       if(cmd==='device_create')return {deviceId:'device_local',keyRef:'device_local',publicKey:'device-key'};
@@ -66,7 +67,10 @@ test('retry preserves join intent, name and limits diagnostics to safe reasons',
   await expect(page.getByRole('alert')).toContainText('数据库正忙',{timeout:1800});
   await expect(page.locator('body')).not.toContainText('private-test');
   await page.getByRole('button',{name:'重试',exact:true}).click();
+  await expect(page.getByRole('alert')).toContainText('端口冲突');
+  await expect(page.locator('body')).not.toContainText('private-test');
+  await page.getByRole('button',{name:'重试',exact:true}).click();
   await expect(page.getByRole('heading',{name:'连接你的 Polaris'})).toBeVisible();
   await expect(page.locator('.pairing-journey')).toBeVisible();
-  expect(await page.evaluate(()=>(window as any).calls)).toEqual(['本机测试','本机测试']);
+  expect(await page.evaluate(()=>(window as any).calls)).toEqual(['本机测试','本机测试','本机测试']);
 });

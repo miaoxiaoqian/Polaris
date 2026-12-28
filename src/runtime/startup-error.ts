@@ -11,15 +11,40 @@ const errorCodes = new Set([
 const errorKinds = new Set(["Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "AggregateError", "ZodError"]);
 export type DesktopStartupPhase = "desktop_module" | "desktop_command";
 
-export function desktopStartupError(error: unknown, phase: DesktopStartupPhase): string {
-  let current = error, code: string | undefined;
+function startupCode(error: unknown): string | undefined {
+  let current = error;
   const seen = new Set<unknown>();
   for (let depth = 0; depth < 4 && current && typeof current === "object" && !seen.has(current); depth++) {
     seen.add(current);
     const candidate = "code" in current ? current.code : undefined;
-    if (typeof candidate === "string" && errorCodes.has(candidate)) { code = candidate; break; }
+    if (typeof candidate === "string" && errorCodes.has(candidate)) return candidate;
     current = "cause" in current ? current.cause : undefined;
   }
+}
+
+// Private, stable child exit statuses. Never relay stderr, paths or log lines to the launcher.
+const hubFailures = new Map<number, string>([
+  [40, "EADDRINUSE"], [41, "EACCES"], [42, "EPERM"], [43, "SQLITE_BUSY"],
+  [44, "SQLITE_LOCKED"], [45, "SQLITE_CANTOPEN"], [46, "SQLITE_CORRUPT"], [47, "SQLITE_NOTADB"],
+]);
+
+export function hubStartupExitCode(error: unknown): number {
+  const code = startupCode(error);
+  for (const [status, name] of hubFailures) if (name === code) return status;
+  return 1;
+}
+
+export class HubStartupExitError extends Error {
+  readonly code?: string;
+  constructor(exitCode: number | null, signal: NodeJS.Signals | null) {
+    const code = exitCode === null ? undefined : hubFailures.get(exitCode);
+    super(`Hub exited before readiness (${code ?? signal ?? exitCode}). Inspect hub service logs.`);
+    this.code = code;
+  }
+}
+
+export function desktopStartupError(error: unknown, phase: DesktopStartupPhase): string {
+  const code = startupCode(error);
   const name = error instanceof Error ? error.name : undefined;
   return `TAROBOT_STARTUP_V1|phase=${phase}${code ? `|error=${code}` : ""}${name && errorKinds.has(name) ? `|kind=${name}` : ""}`;
 }

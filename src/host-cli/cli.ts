@@ -31,6 +31,7 @@ import { exists, resolveHostDirectory } from "./paths.js";
 import { initializeHost, requireInitialized, readHostProfile } from "./setup.js";
 import { inspectHost, inspectEngines } from "./doctor.js";
 import { desktopHost, type DesktopStartIssue } from "../hub/desktop.js";
+import { HubStartupExitError } from "../runtime/startup-error.js";
 import { selfCheckNetworkRoute } from "../hub/desktop-network.js";
 import { hostRouteSelfCheckCautionMessage, hostRouteSelfCheckConflictMessage } from "../hub/route-self-check-messages.js";
 import { hostRouteSelfCheckEntrySchema, type HostRouteSelfCheckEntry } from "../client-protocol/host-routes.js";
@@ -681,7 +682,14 @@ export async function runHostCli(argv: string[]): Promise<void> {
     if (!result.running) {
       await startCompatible(true);
       result = await desktopHost("start", directory, entrypoint).catch((error: unknown) => {
-        // The Hub was started but never answered; its log has the reason.
+        if (error instanceof HubStartupExitError) {
+          const reason = error.code === "EADDRINUSE" ? "主机监听地址已被占用，请检查端口冲突"
+            : error.code === "EACCES" || error.code === "EPERM" ? "主机访问被拒绝，请检查权限"
+            : error.code === "SQLITE_BUSY" || error.code === "SQLITE_LOCKED" ? "数据库正忙，请稍后重试"
+            : error.code?.startsWith("SQLITE_") ? "无法打开主机数据库，请先检查数据和备份"
+            : "后台进程在就绪前退出";
+          throw new Error(`主机未启动，${reason}。运行 tarobot logs 查看详情，解决后再运行 tarobot start。`, { cause: error });
+        }
         if (error instanceof Error && error.message.startsWith("Hub did not become ready")) throw new Error("主机未启动：主机进程没有在 15 秒内就绪。请运行 tarobot logs 查看原因（例如端口被占用），处理后重新运行 tarobot start。", { cause: error });
         throw error;
       });
