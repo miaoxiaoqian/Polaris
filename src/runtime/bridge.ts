@@ -9,9 +9,8 @@ import { EngineSteeringRejectedError } from "../codex/adapter.js";
 import { botInstructionsGuidance } from "./bot-instructions.js";
 import type { EngineTask, EngineTaskDetail, EngineTaskSnapshot, EngineTaskControlResult } from "../client-protocol/engine-tasks.js";
 import { createHash } from "node:crypto";
-import { getPiNativeControls } from "../codex/pi-rpc-adapter.js";
 import { decodePiModel, encodePiModel, parsePiModels } from "../codex/pi-models.js";
-import { PiNativeRejectedError, type PiNativeState, type PiNativeLiveSession } from "../codex/pi-native-types.js";
+import { getPiNativeControls, PiNativeRejectedError, type PiNativeState, type PiNativeLiveSession } from "../codex/pi-native-types.js";
 import { piSessionSnapshotSchema, piSessionThinkingSchema, type PiSessionSnapshot, type PiSessionResult, type PiSessionChange, type PiSessionThinking } from "../client-protocol/pi-session.js";
 import type { PiModelRef } from "../codex/pi-rpc-protocol.js";
 import type {

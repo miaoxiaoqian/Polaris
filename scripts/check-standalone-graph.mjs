@@ -2,6 +2,16 @@ import { retiredTransportPath, checkRetiredTransportSources } from './retired-tr
 import { build } from 'esbuild';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 const result = await build({ entryPoints: ['src/index.ts', 'src/codex/claude-permission-mcp-server.ts', 'src/codex/claude-history-native-helper.ts', 'src/codex/deepseek-app-plugin.ts', 'src/codex/pi-bridge-extension.ts', 'src/codex/omp-bridge-extension.ts'], outdir: 'standalone-graph', bundle: true, platform: 'node', format: 'esm', packages: 'external', write: false, metafile: true, logLevel: 'silent' });
+// Every Bot runs this entry in its own process. Engine selection may load
+// adapters dynamically, but shared utilities must not pull them all in.
+const startup = new Set(['src/gateway/worker.ts']);
+for (const file of startup) {
+  for (const edge of result.metafile.inputs[file].imports) {
+    if (!edge.external && edge.kind !== 'dynamic-import') startup.add(edge.path);
+  }
+}
+const eagerAdapters = [...startup].filter(file => /^src\/codex\/.+-adapter\.ts$/.test(file));
+if (eagerAdapters.length) throw new Error(`Gateway eagerly imports engine adapters: ${eagerAdapters.join(', ')}`);
 // Runtime and TypeScript/test imports must both stay independent.
 const forbidden = Object.keys(result.metafile.inputs).filter(retiredTransportPath);
 const externals = Object.values(result.metafile.outputs).flatMap(o => o.imports).filter(i => i.path.includes('larksuite'));

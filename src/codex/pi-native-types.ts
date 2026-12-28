@@ -1,3 +1,4 @@
+import type { CodexAdapter } from "./adapter.js";
 import type { PiModelRef, PiQueueMode, PiThinkingLevel } from "./pi-rpc-protocol.js";
 
 /**
@@ -252,4 +253,10 @@ export class PiNativeRejectedError extends Error {
   constructor(message: string, readonly reason: "model-unavailable" | "thinking-unsupported" | "not-found" | "invalid", readonly allowed?: string[]) {
     super(message); this.name = "PiNativeRejectedError";
   }
+}
+
+/** Pi-native controls of an adapter, when it has them. Prefer this over `instanceof` so tests can substitute a fake. */
+export function getPiNativeControls(adapter: CodexAdapter | undefined): PiNativeControls | undefined {
+  const controls = (adapter as { piNative?: unknown } | undefined)?.piNative;
+  return controls && typeof controls === "object" && typeof (controls as PiNativeControls).getState === "function" ? controls as PiNativeControls : undefined;
 }

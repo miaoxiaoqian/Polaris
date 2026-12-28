@@ -4,6 +4,7 @@
 
 | 排查问题 | 入口 | 核心责任 |
 | --- | --- | --- |
+| Agent 启动占用 | [选择引擎](../../src/core/engine-factory.ts) · [构建检查](../../scripts/check-standalone-graph.mjs) | 先解析引擎配置，再加载需要的适配器。检查公共入口是否经由错误类、原生控制或迁移代码间接加载了其他引擎 |
 | 上下文读数和常驻内存 | [桌面读数](../../client/src/use-usage-readings.ts) · [网关](../../src/gateway/channel.ts) · [会话桥接](../../src/runtime/bridge.ts) · [Codex](../../src/codex/app-server-adapter.ts) | 按视图隔离读数。网关保留有限的会话定位信息。桥接层合并正在进行的被动查询。Codex 线程结束时释放对应的运行状态 |
 | 本机主机启动失败 | [启动进程](../../src/hub/service.ts) · [入口](../../src/index.ts) · [错误码](../../src/runtime/startup-error.ts) · [桌面提示](../../client/src/local-controller-message.ts) | 先核对控制接口，再处理本次启动进程的退出状态。桌面与 CLI 复用同一判定。系统托管服务沿用原有启动规则 |
 | 会话搜索耗时 | [主机搜索](../../src/hub/store.ts) · [全文索引](../../src/hub/database.ts) · [合成数据测量](../../scripts/benchmark-hub-search.mjs) | 小范围按行号读取并核对消息 ID，大范围先查全文表。每页读取时复查成员资格和个人删除状态 |

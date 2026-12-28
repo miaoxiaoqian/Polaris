@@ -89,6 +89,19 @@ npm run build --prefix client
 - 在根目录执行 `node --import tsx --test --test-name-pattern="paired cancellation" task-plugin/tests/gateway.test.mjs`。[本机网关测试](../../task-plugin/tests/gateway.test.mjs)在同一会话放入两个模拟执行，配对用户取消其中一条。只有目标的停止信号生效。放行迟到回复后，任务仍为已取消。
 - 对复核任务分别模拟缺失、改派给原执行者、旧主机留下的自审结论和上一轮的迟到报告。不得自动通过。配对客户端再用当前版本提交有效的外部报告并重放一次。应只接受首次提交，仍需本人验收。
 
+## Agent 工作进程启动
+
+用 Node.js 24 在仓库根目录运行。[启动脚本](../../scripts/benchmark-worker-startup.mjs)在临时目录初始化网关桥接层，记录实际载入的适配器、耗时、主动回收后的 JavaScript 堆和进程 RSS。每次启动一个新进程，不发送模型请求。对照不同版本时在两边使用相同的脚本和运行时，交替执行并取中位数。构建还会[检查网关的静态依赖](../../scripts/check-standalone-graph.mjs)，同时保留动态导入的模块供打包。
+
+```bash
+npm run build
+for engine in codex claude pi kimi; do
+  node --expose-gc scripts/benchmark-worker-startup.mjs "$engine"
+done
+```
+
+[对照结果和边界](../polaris-technical-report.md#831-agent-工作进程启动)。使用真实引擎的长测另行授权运行。隔离测试工作区和会话，只发送合成输入。逐次确认回复、会话标签、文件读取和上下文用量。定时采样桌面、主机、网关、测试驱动与引擎子进程，区分进程物理内存占用和 RSS。核对测试结束后进程是否退出。只保留汇总数字。
+
 ## Agent 上下文与常驻内存
 
 在仓库根目录执行。脚本使用临时会话文件、模拟网关和模拟引擎，不读取个人会话，也不向模型发送请求。

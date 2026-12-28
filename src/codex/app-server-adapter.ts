@@ -42,7 +42,7 @@ import type {
   SideCapability,
 } from "./adapter.js";
 import { normalizeCodexServiceTier } from "../client-protocol/speed.js";
-import { CodexModelUnavailableError, EngineCancellationUnconfirmedError, EngineContextCompactionPendingError, EngineIncompleteResponseError, EngineSteeringRejectedError, EngineStopTooLateError, EngineTurnCancelledError, withFailedTurnUsage } from "./adapter.js";
+import { CodexThreadMissingError, CodexModelUnavailableError, EngineCancellationUnconfirmedError, EngineContextCompactionPendingError, EngineIncompleteResponseError, EngineSteeringRejectedError, EngineStopTooLateError, EngineTurnCancelledError, withFailedTurnUsage } from "./adapter.js";
 import { appendUniqueSendImageTag, extractGeneratedImagePath, sendImageTag } from "./generated-files.js";
 import { killProcessTree } from "./process-tree.js";
 import { normalizeCodexUserInput } from "./codex-user-input.js";
@@ -160,16 +160,10 @@ class ThreadReadTimeoutError extends CodexAppServerRequestTimeoutError {
   }
 }
 
+export { CodexThreadMissingError };
+
 /** How the app-server says that it has neither this thread loaded nor a rollout for it. */
 const THREAD_GONE_PATTERN = /thread not found|no rollout found/i;
-
-/** The native thread an operation was addressed to no longer exists. */
-export class CodexThreadMissingError extends Error {
-  constructor(readonly threadId: string, detail: string) {
-    super(`Codex thread ${threadId} no longer exists: ${detail}`);
-    this.name = "CodexThreadMissingError";
-  }
-}
 
 const NO_CODEX_THREAD = "This chat has no Codex thread yet, so it has no goal";
 

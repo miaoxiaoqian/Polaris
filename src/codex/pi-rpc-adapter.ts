@@ -2516,11 +2516,7 @@ export class PiRpcAdapter implements CodexAdapter {
   }
 }
 
-/** Pi-native controls of an adapter, when it has them. Prefer this over `instanceof` so tests can substitute a fake. */
-export function getPiNativeControls(adapter: CodexAdapter | undefined): PiNativeControls | undefined {
-  const controls = (adapter as { piNative?: unknown } | undefined)?.piNative;
-  return controls && typeof controls === "object" && typeof (controls as PiNativeControls).getState === "function" ? controls as PiNativeControls : undefined;
-}
+export { getPiNativeControls } from "./pi-native-types.js";
 
 /** Client-safe model rows for a session, in the Bot setting's `provider/model` form. */
 export async function listPiModelChoices(controls: PiNativeControls, sessionId: string) {

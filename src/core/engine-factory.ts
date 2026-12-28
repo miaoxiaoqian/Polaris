@@ -8,20 +8,10 @@ import path from "node:path";
 import { resolveBridgeConfig, resolveConfig, resolveInstanceStateDir, resolveInstanceName, type EnvSource } from "../config.js";
 import { Bridge } from "../runtime/bridge.js";
 import { prepareBotInstructions } from "../runtime/bot-instructions.js";
-import { ProcessCodexAdapter } from "../codex/process-adapter.js";
-import { ClaudeStreamAdapter } from "../codex/claude-stream-adapter.js";
-import { PiRpcAdapter } from "../codex/pi-rpc-adapter.js";
-import { OmpRpcAdapter } from "../codex/omp-rpc-adapter.js";
 import { hasCorePostTurnDelivery } from "./delivery.js";
-import { KimiAcpAdapter } from "../codex/kimi-acp-adapter.js";
-import { ProcessAntigravityAdapter } from "../codex/antigravity-adapter.js";
-import { AntigravityAcpAdapter } from "../codex/antigravity-acp-adapter.js";
-import { OpenCodeAcpAdapter } from "../codex/opencode-acp-adapter.js";
-import { CustomAcpAdapter } from "../codex/custom-acp-adapter.js";
 import { readCustomAgentById } from "../runtime/custom-acp-agents.js";
-import { CodexAppServerAdapter } from "../codex/app-server-adapter.js";
 import { decodeDeepSeekModel } from "../codex/deepseek-models.js";
-import { DeepSeekHarnessAdapter, type DeepSeekHarnessModelSelection } from "../codex/deepseek-harness-adapter.js";
+import type { DeepSeekHarnessModelSelection } from "../codex/deepseek-harness-adapter.js";
 import { resolveDeepSeekConfigHome } from "../runtime/deepseek-config-source.js";
 import { DeepSeekHarnessHost } from "../codex/deepseek-harness-host.js";
 import { createNativeSearchMcpPlanner } from "../runtime/native-search-mcp.js";
@@ -552,8 +542,10 @@ async function createAdapter(
   const searchRouting = await resolveSearchRouting(childEnv);
   const nativeSearchMcp = createNativeSearchMcpPlanner(childEnv);
 
+  // A separate process runs each Bot. Keep other engines and their SDKs out of its startup graph.
   if (engine === "omp") {
     await mkdir(workspacePath, { recursive: true });
+    const { OmpRpcAdapter } = await import("../codex/omp-rpc-adapter.js");
     return new OmpRpcAdapter({
       launch: { command: config.ompExecutable, args: [] },
       workspacePath,
@@ -566,6 +558,7 @@ async function createAdapter(
 
   if (engine === "opencode") {
     await mkdir(workspacePath, { recursive: true });
+    const { OpenCodeAcpAdapter } = await import("../codex/opencode-acp-adapter.js");
     return new OpenCodeAcpAdapter(config.opencodeExecutable, {
       childEnv,
       configPath,
@@ -585,6 +578,7 @@ async function createAdapter(
       throw new Error(`Host-local custom ACP agent "${customAgentId}" is not registered on this Host.`);
     }
     const instanceConfig = await loadInstanceConfig(config.stateDir);
+    const { CustomAcpAdapter } = await import("../codex/custom-acp-adapter.js");
     return new CustomAcpAdapter(agent, {
       childEnv,
       configPath,
@@ -595,6 +589,7 @@ async function createAdapter(
 
   if (engine === "pi") {
     await mkdir(workspacePath, { recursive: true });
+    const { PiRpcAdapter } = await import("../codex/pi-rpc-adapter.js");
     return new PiRpcAdapter({
       launch: { command: config.piExecutable, args: [] },
       workspacePath, stateDir: config.stateDir, childEnv, configPath,
@@ -628,6 +623,7 @@ async function createAdapter(
     // auto-memory survive the upgrade.
     await migrateClaudeEngineHomeIfPresent(config.stateDir, env);
     await mkdir(workspacePath, { recursive: true });
+    const { ClaudeStreamAdapter } = await import("../codex/claude-stream-adapter.js");
     return new ClaudeStreamAdapter(resolveClaudeExecutable(env), {
       childEnv,
       configPath,
@@ -642,6 +638,7 @@ async function createAdapter(
 
   if (engine === "antigravity" && engineRuntime === "acp") {
     await mkdir(workspacePath, { recursive: true });
+    const { AntigravityAcpAdapter } = await import("../codex/antigravity-acp-adapter.js");
     return new AntigravityAcpAdapter(resolveAntigravityExecutable(env, config.antigravityExecutable), {
       childEnv,
       configPath,
@@ -651,6 +648,7 @@ async function createAdapter(
 
   if (engine === "antigravity") {
     await mkdir(workspacePath, { recursive: true });
+    const { ProcessAntigravityAdapter } = await import("../codex/antigravity-adapter.js");
     return new ProcessAntigravityAdapter(
       resolveAntigravityExecutable(env, config.antigravityExecutable),
       childEnv,
@@ -664,6 +662,7 @@ async function createAdapter(
   if (engine === "kimi") {
     await mkdir(workspacePath, { recursive: true });
     await linkKimiSharedSkills(env, workspacePath);
+    const { KimiAcpAdapter } = await import("../codex/kimi-acp-adapter.js");
     const adapter = new KimiAcpAdapter(config.kimiExecutable, {
       childEnv,
       configPath,
@@ -686,6 +685,7 @@ async function createAdapter(
     }
     const source = instanceConfig.deepseekConfigSource ?? "web";
     const sharedHome = source === "desktop" ? () => resolveDeepSeekConfigHome(searchRouting.env, source) : config.deepseekHome;
+    const { DeepSeekHarnessAdapter } = await import("../codex/deepseek-harness-adapter.js");
     const host = new DeepSeekHarnessHost({
       executable: config.deepseekExecutable,
       sharedHome,
@@ -716,6 +716,7 @@ async function createAdapter(
   // refresh-token race at the cost of a wider blast radius.
   if (engineRuntime === "app-server") {
     await mkdir(workspacePath, { recursive: true });
+    const { CodexAppServerAdapter } = await import("../codex/app-server-adapter.js");
     return new CodexAppServerAdapter(
       config.codexExecutable,
       workspacePath,
@@ -732,6 +733,7 @@ async function createAdapter(
   }
 
   await mkdir(workspacePath, { recursive: true });
+  const { ProcessCodexAdapter } = await import("../codex/process-adapter.js");
   return new ProcessCodexAdapter(config.codexExecutable, childEnv, undefined, undefined, configPath, undefined, workspacePath, undefined, undefined, { nativeSearchMcp });
 }
 

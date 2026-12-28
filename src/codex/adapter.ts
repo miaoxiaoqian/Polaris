@@ -48,6 +48,14 @@ export class KimiTurnFailedError extends EngineIncompleteResponseError {
   }
 }
 
+/** The native thread an operation was addressed to no longer exists. */
+export class CodexThreadMissingError extends Error {
+  constructor(readonly threadId: string, detail: string) {
+    super(`Codex thread ${threadId} no longer exists: ${detail}`);
+    this.name = "CodexThreadMissingError";
+  }
+}
+
 /** Codex reported an unavailable model in a failed native turn. */
 export class CodexModelUnavailableError extends Error {
   constructor(message: string) { super(message); this.name = "CodexModelUnavailableError"; }

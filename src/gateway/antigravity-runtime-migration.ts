@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { createBotSchema } from "../client-protocol/bots.js";
-import { probeAntigravityAcpResume } from "../codex/antigravity-acp-adapter.js";
 import { probeAntigravityAcpVersion, resolveAntigravityExecutable } from "../codex/antigravity-acp-support.js";
 import { normalizeApprovalMode, resolveApprovalModeForEngine, type ApprovalMode } from "../state/approval-mode.js";
 import { readValidatedConfigFile, updateInstanceConfig } from "../state/instance-config.js";
@@ -32,6 +31,7 @@ export async function migrateManagedLegacyAntigravityRuntime(stateDir: string, e
     console.warn(`antigravity_runtime_migration_deferred version_${version}`);
     return;
   }
+  const { probeAntigravityAcpResume } = await import("../codex/antigravity-acp-adapter.js");
   const resume = await probeAntigravityAcpResume(executable, env, approval === "normal" ? "full-auto" : approval);
   if (resume !== "supported") {
     console.warn(`antigravity_runtime_migration_deferred acp_${resume}`);
