@@ -1,4 +1,5 @@
 import { antigravityPreset } from "../client-protocol/antigravity-presets.js";
+import { appendProcessTail } from "./process-text.js";
 import { resolveAntigravityTurnModel } from "./antigravity-turn-model.js";
 import { raceAbort } from "../runtime/abort-race.js";
 import { createAcpReadable } from "./acp-jsonl-stream.js";
@@ -1816,7 +1817,7 @@ export class AntigravityAcpAdapter implements CodexAdapter {
     this.workers.set(requestedId, worker);
     const decoder = new TextDecoder();
     child.stderr.on("data", (chunk) => {
-      worker.stderrTail = `${worker.stderrTail}${typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true })}`.slice(-MAX_STDERR_TAIL_CHARS);
+      worker.stderrTail = appendProcessTail(worker.stderrTail, typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true }), MAX_STDERR_TAIL_CHARS);
     });
     child.stdin.on?.("error", (error) => this.failWorker(worker, error));
     child.once("error", (error) => this.failWorker(worker, error));

@@ -2542,7 +2542,7 @@ export function Workspace({ connection, forget, shell, pane }: WorkspaceProps) {
     quota: quotaAllowed,
     quotaLive: quotaAllowed && state.status === "online" && state.engineQuotaAvailable === true,
     // The phone shows no context anywhere, so it does not ask for it.
-    context: !!usageBot && !phone && state.contextUsageAvailable === true, turn: messagesReady ? lastBotReply : undefined });
+    context: !!usageBot && !phone && state.status === "online" && state.contextUsageAvailable === true, turn: messagesReady ? lastBotReply : undefined });
   const [quotaDetails, setQuotaDetails] = useState(false);
   useEffect(() => { setQuotaDetails(false); }, [current?.id]);
   const openQuotaDetails = () => { setChatActions(false); usage.readForDetails(); setQuotaDetails(true); };

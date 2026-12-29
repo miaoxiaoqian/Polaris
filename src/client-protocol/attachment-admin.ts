@@ -6,7 +6,7 @@ const idSchema = z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/);
 
 /** Owner-only attachment management (File Center › 附件管理, `tarobot attachments`).
  * Advertised in `ready.serverCapabilities`; older Hubs omit it. */
-export const ATTACHMENT_ADMIN_CAPABILITY = "attachments.admin.v1";
+export { ATTACHMENT_ADMIN_CAPABILITY } from "./host-feature-names.js";
 export const ATTACHMENT_ADMIN_SUMMARY_PATH = "/api/attachment-admin/summary";
 export const ATTACHMENT_ADMIN_LIST_PATH = "/api/attachment-admin/list";
 export const ATTACHMENT_ADMIN_DELETE_PATH = "/api/attachment-admin/delete";

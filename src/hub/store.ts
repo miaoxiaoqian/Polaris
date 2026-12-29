@@ -29,6 +29,7 @@ import { extractLinks, normalizedLink, linkPreviewSchema, linkPreviewStyleSchema
 import { forwardedBlocks, messageAttachmentIds } from "../client-protocol/forwarding.js";
 import { isGeneratedVoiceFilename } from "../client-protocol/voice-presentation.js";
 import { createHash, randomUUID } from "node:crypto";
+import { newId } from "../runtime/new-id.js";
 import { z } from "zod";
 import { MAX_FRAME_BYTES, MESSAGE_ATTACHMENT_LIMIT, crossHostForwardInputSchema, idSchema, blocksText, conversationSchema, eventSchema, messageSchema, type Block, type CardElement, type ClientFrame, type Conversation, type CrossHostForwardInput, type HubEvent, type Json, type Message } from "../client-protocol/index.js";
 import type { SnapshotFrame } from "../client-protocol/snapshot.js";
@@ -130,7 +131,7 @@ export function compatGroupSettings(settings: GroupSettingsSnapshot, designatedC
   };
 }
 export type BotPublishInput = { runPlanRefresh?: true; id?: string; conversationId: string; blocks: Block[]; status?: Message["status"]; replyTo?: string; version?: number };
-export function newId(prefix: string): string { return `${prefix}_${randomUUID().replaceAll("-", "")}`; }
+export { newId };
 const historyCursorSchema = z.object({ v: z.literal(1), scope: z.string().regex(/^[a-f0-9]{64}$/), at: z.number().int().safe(), id: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/) }).strict();
 async function historySearchQuery(db: HubDatabase, userId: string, query: string, filters: SearchFilters, paged = false) {
   const bounds: string[] = [], values: SqlValue[] = [];

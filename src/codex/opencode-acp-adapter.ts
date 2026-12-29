@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { appendProcessTail } from "./process-text.js";
 import { readFileSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
@@ -1363,7 +1364,7 @@ export class OpenCodeAcpAdapter implements CodexAdapter {
 
     child.stderr?.on("data", (chunk) => {
       const text = typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
-      worker.stderrTail = (worker.stderrTail + text).slice(-MAX_STDERR_TAIL_CHARS);
+      worker.stderrTail = appendProcessTail(worker.stderrTail, text, MAX_STDERR_TAIL_CHARS);
     });
     child.stderr?.on("error", () => undefined);
     child.stdin.on?.("error", (error) => {

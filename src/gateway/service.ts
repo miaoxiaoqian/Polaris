@@ -16,7 +16,7 @@ import { gatewayContextUsage } from "./context-usage.js";
 import { gatewayPiSession } from "./pi-session.js";
 import { gatewaySideSessions, instanceAttachmentDownload } from "./side.js";
 import { readBotDiagnostics } from "../runtime/diagnostics.js";
-import { routeAlertSchema, type RouteAlert } from "../hub/route-monitor.js";
+import { routeAlertSchema, type RouteAlert } from "../client-protocol/routes.js";
 import path from "node:path";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";

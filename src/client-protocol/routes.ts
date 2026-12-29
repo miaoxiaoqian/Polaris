@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { idSchema } from "./id.js";
 import { isLoopbackOrUnspecified } from "./loopback-address.js";
 
 export const MAX_VPS_ROUTES = 8;
@@ -14,6 +15,15 @@ export const routeUrlSchema = z.string().trim().max(2048).url().refine((value) =
 }, "Route must be an HTTPS origin (loopback HTTP is allowed)").transform((value) => new URL(value).origin);
 export const routeLabelSchema = z.string().trim().min(1).max(40).regex(/^[^\u0000-\u001f\u007f]+$/);
 export const routeNameSchema = z.enum(["Tailscale", "Direct", "VPS", "Cloudflare"]);
+export const routeAlertSchema = z.object({
+  id: idSchema,
+  route: routeNameSchema,
+  label: z.string().max(40).optional(),
+  url: z.string().url().optional(),
+  since: z.number().int().nonnegative(),
+  text: z.string().max(1000),
+}).strict();
+export type RouteAlert = z.infer<typeof routeAlertSchema>;
 export const deploymentSchema = z.enum(["computer", "vps-direct", "vps-relay"]);
 export type Deployment = z.infer<typeof deploymentSchema>;
 export const isDirectRoute = (route: { name: string }): boolean => route.name === "Direct" || route.name === "Tailscale";

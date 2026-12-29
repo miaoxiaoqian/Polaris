@@ -12,6 +12,11 @@ for (const file of startup) {
 }
 const eagerAdapters = [...startup].filter(file => /^src\/codex\/.+-adapter\.ts$/.test(file));
 if (eagerAdapters.length) throw new Error(`Gateway eagerly imports engine adapters: ${eagerAdapters.join(', ')}`);
+// Route alerts, IDs and capability names must stay usable without Host storage or admin schemas.
+const hostModules = [...startup].filter(file =>
+  /^src\/hub\/(store|database|auth|route-monitor)\.ts$/.test(file) ||
+  /^src\/client-protocol\/(plugins|workspace-files|host-resources)\.ts$/.test(file));
+if (hostModules.length) throw new Error(`Gateway eagerly imports Host modules: ${hostModules.join(', ')}`);
 // Runtime and TypeScript/test imports must both stay independent.
 const forbidden = Object.keys(result.metafile.inputs).filter(retiredTransportPath);
 const externals = Object.values(result.metafile.outputs).flatMap(o => o.imports).filter(i => i.path.includes('larksuite'));

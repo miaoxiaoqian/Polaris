@@ -1,3 +1,5 @@
+import { copyProcessText } from "./process-text.js";
+
 /** Framer for already decoded subprocess stdout. Lengths are UTF-16 code
  * units, matching the limits used by the Codex and Claude adapters. */
 export class StdoutLineBuffer {
@@ -20,7 +22,11 @@ export class StdoutLineBuffer {
       this.append(lines[0]!);
       lines[0] = this.takePending();
     }
-    this.append(lines.pop()!);
+    const remainder = lines.pop()!;
+    // Only the unfinished line can outlive this push. Avoid pinning a large
+    // chunk for a small remainder while keeping whole-line fragments cheap.
+    this.append(remainder && chunk.length >= 16 * 1024 && remainder.length < chunk.length / 2
+      ? copyProcessText(remainder) : remainder);
     return lines;
   }
 

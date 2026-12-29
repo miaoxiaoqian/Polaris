@@ -58,11 +58,16 @@ export class SessionManager {
     return { sessionId: `${scopePrefix}-${randomUUID()}` };
   }
 
-  async getExistingSession(scope: number | { chatId: number; messageThreadId?: number; conversationKey?: string }): Promise<{ sessionId: string } | null> {
+  async getExistingSession(
+    scope: number | { chatId: number; messageThreadId?: number; conversationKey?: string },
+    options?: { passiveSignal: AbortSignal },
+  ): Promise<{ sessionId: string } | null> {
     const conversationKey = typeof scope === "number"
       ? getConversationKey(scope)
       : scope.conversationKey ?? getConversationKey(scope.chatId, scope.messageThreadId);
-    const existing = await this.sessionStore.findByConversationKeySafe(conversationKey);
+    const existing = options?.passiveSignal
+      ? await this.sessionStore.findPassiveBinding(conversationKey, options.passiveSignal)
+      : await this.sessionStore.findByConversationKeySafe(conversationKey);
 
     if (existing.warning) {
       throw new SessionStateError(

@@ -4069,11 +4069,20 @@ current connection and binding. The Hub checks membership before and after
 `gateway/context-usage.ts` requests a passive sample. `runtime/bridge.ts` shares
 only pending reads, rechecks the native session and leaves explicit commands
 independent. `gateway/channel.ts` bounds conversation metadata separately from
-the message cache. See [context and memory checks](polaris/10-testing.md#agent-上下文与常驻内存).
+the message cache. `state/session-store.ts` batches display lookups within one
+store before the file read starts. A new snapshot verifies each completed
+reading. The desktop cancels obsolete context requests independently of
+account quota updates. See [context and memory checks](polaris/10-testing.md#agent-上下文与常驻内存).
 
 Engine selection in [the factory](../src/core/engine-factory.ts) loads the requested
 adapter at worker startup. The [standalone graph check](../scripts/check-standalone-graph.mjs)
-checks the eager imports of the gateway entry. See the [startup benchmark](polaris/10-testing.md#agent-工作进程启动).
+checks the eager imports of the gateway entry, including Host storage,
+authentication and admin schemas. See the [startup benchmark](polaris/10-testing.md#agent-工作进程启动).
+`gateway/transport.ts` coalesces queued metadata refreshes and discards reads
+overtaken by settings commits. Cover bursts and stalled writes with
+`gateway-status-coalescing`, `gateway-metadata-timeout` and `settings-commit-abort`.
+`codex/process-text.ts` copies bounded diagnostics. `app-server-adapter.ts`
+shares only pending search checks for the current workspace and child.
 
 ## Native model quota reads
 

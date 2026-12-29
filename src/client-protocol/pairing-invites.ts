@@ -6,7 +6,7 @@ import { devicePlatformSchema } from "./device-platform.js";
 // their temporal dead zone). The device fields mirror `pairingSchema`; a test
 // keeps both in step.
 
-export const PAIRING_INVITES_CAPABILITY = "pairing-invites.v1";
+export { PAIRING_INVITES_CAPABILITY } from "./host-feature-names.js";
 /** Owner session: POST issues, GET lists the caller's own invites. */
 export const PAIRING_INVITES_PATH = "/api/devices/invites";
 /** Owner session: closes one of the caller's own invites to new admissions. */

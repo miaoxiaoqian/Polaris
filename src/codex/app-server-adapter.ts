@@ -1,4 +1,5 @@
 import { parseBackgroundArtifactCall } from "../core/app-artifact-args.js";
+import { appendProcessTail } from "./process-text.js";
 import { TEAMWORK_STOP_REASON } from "../runtime/turn-cancellation.js";
 import { raceAbort } from "../runtime/abort-race.js";
 import { addCodexWebSources, renderCodexWebCitations, type CodexWebSource, type CodexWebSources } from "../runtime/codex-web-citations.js";
@@ -944,8 +945,8 @@ export class CodexAppServerAdapter implements CodexAdapter {
   private readonly findWriterLockHolder: typeof findThreadWriterLockHolder;
   private readonly nativeSearchMcp?: NativeSearchMcpPlanner;
   /** Plan of the live child; its credential values are only in that child's env. */
-  private searchPlan: { childGeneration: number; plan: NativeSearchMcpPlan } | null = null;
-  private readonly searchThreadConfig = new Map<string, Promise<Record<string, unknown>>>();
+  private searchPlan: { childGeneration: number; name: string; config: Record<string, unknown> } | null = null;
+  private readonly pendingSearchConfig = new Map<string, Promise<Record<string, unknown>>>();
   private readonly instructionsPath: string | undefined;
   private readonly configPath: string | undefined;
   /**
@@ -2232,8 +2233,8 @@ export class CodexAppServerAdapter implements CodexAdapter {
 
     this.child = child;
     const childGeneration = ++this.childGeneration;
-    this.searchPlan = searchPlan ? { childGeneration, plan: searchPlan } : null;
-    this.searchThreadConfig.clear();
+    this.searchPlan = searchPlan ? { childGeneration, name: searchPlan.name, config: codexManagedSearchConfig(searchPlan) } : null;
+    this.pendingSearchConfig.clear();
     const stdoutDecoder = new StringDecoder("utf8");
     const stderrDecoder = new StringDecoder("utf8");
     // Generation-guard the data handlers exactly like close/error below: a
@@ -4049,8 +4050,8 @@ export class CodexAppServerAdapter implements CodexAdapter {
     });
   }
 
-  private currentSearchPlan(): NativeSearchMcpPlan | null {
-    return this.searchPlan?.childGeneration === this.childGeneration ? this.searchPlan.plan : null;
+  private currentSearchPlan() {
+    return this.searchPlan?.childGeneration === this.childGeneration ? this.searchPlan : null;
   }
 
   /** Thread-scoped overrides adding the managed search MCP, unless the
@@ -4059,26 +4060,29 @@ export class CodexAppServerAdapter implements CodexAdapter {
   private managedSearchConfig(cwd: string): Promise<Record<string, unknown>> {
     const plan = this.currentSearchPlan();
     if (!plan) return Promise.resolve({});
-    const key = `${this.childGeneration}\0${cwd}`;
-    const cached = this.searchThreadConfig.get(key);
+    // A workspace can change its policy while this child stays alive. Share
+    // only concurrent checks, never results from a previous thread.
+    const cached = this.pendingSearchConfig.get(cwd);
     if (cached) return cached;
     // Optional check: a short bound keeps a slow read from delaying the turn.
     const pending = this.request("config/read", { cwd, includeLayers: false }, {
       timeoutMs: Math.min(this.threadReadTimeoutMs, CODEX_SEARCH_CONFIG_READ_TIMEOUT_MS),
       timeoutMessage: "Codex app-server config/read timed out",
     }).then((read) => {
+      if (this.currentSearchPlan() !== plan) return {};
       const config = (read as { config?: unknown } | null)?.config;
       if (!config || typeof config !== "object" || Array.isArray(config)) return {};
       const servers = (config as { mcp_servers?: unknown }).mcp_servers;
       if (servers !== undefined && servers !== null && (typeof servers !== "object" || Array.isArray(servers))) return {};
       const entries = Object.entries(servers ?? {}).map(([name, server]) => ({ name, server: (server && typeof server === "object" && !Array.isArray(server) ? server : {}) as Record<string, unknown> }));
-      return searchMcpBlocksManaged(entries) ? {} : codexManagedSearchConfig(plan);
+      return searchMcpBlocksManaged(entries) ? {} : plan.config;
     }, () => {
-      this.searchThreadConfig.delete(key);
       console.error("[search] Codex configuration unavailable; not adding the managed Search MCP.");
       return {};
+    }).finally(() => {
+      if (this.pendingSearchConfig.get(cwd) === pending) this.pendingSearchConfig.delete(cwd);
     });
-    this.searchThreadConfig.set(key, pending);
+    this.pendingSearchConfig.set(cwd, pending);
     return pending;
   }
 
@@ -5120,7 +5124,7 @@ export class CodexAppServerAdapter implements CodexAdapter {
     const searchPlan = this.currentSearchPlan();
     return {
       ...Object.fromEntries(names.map((name) => [`mcp_servers.${name}.enabled`, false])),
-      ...(searchPlan ? { ...codexManagedSearchConfig(searchPlan), [`mcp_servers.${searchPlan.name}.enabled`]: false } : {}),
+      ...(searchPlan ? { ...searchPlan.config, [`mcp_servers.${searchPlan.name}.enabled`]: false } : {}),
       features: {
         apps: false, plugins: false, computer_use: false, browser_use: false, browser_use_external: false,
         multi_agent: false, multi_agent_v2: false, code_mode_host: false, skill_mcp_dependency_install: false,
@@ -5540,6 +5544,8 @@ export class CodexAppServerAdapter implements CodexAdapter {
       this.childGeneration += 1;
     }
     this.child = null;
+    this.searchPlan = null;
+    this.pendingSearchConfig.clear();
     this.initializePromise = null;
     this.initializeKey = null;
     this.stdoutLines.clear();
@@ -5560,11 +5566,11 @@ export class CodexAppServerAdapter implements CodexAdapter {
 
     if (channel === "stderr") {
       this.stderrSeenChars += this.stderrTail ? normalized.length + 1 : normalized.length;
-      this.stderrTail = this.appendTail(this.stderrTail, normalized);
+      this.stderrTail = appendProcessTail(this.stderrTail, normalized, MAX_DIAGNOSTIC_CHARS, "\n");
       return;
     }
 
-    this.stdoutDiagnosticTail = this.appendTail(this.stdoutDiagnosticTail, normalized);
+    this.stdoutDiagnosticTail = appendProcessTail(this.stdoutDiagnosticTail, normalized, MAX_DIAGNOSTIC_CHARS, "\n");
   }
 
   private looksLikeJsonRpcLine(value: string): boolean {
@@ -5577,13 +5583,6 @@ export class CodexAppServerAdapter implements CodexAdapter {
       "stdout",
       `omitted oversized non-JSON stdout diagnostic (${value.length} chars):\n${suffix}`,
     );
-  }
-
-  private appendTail(existing: string, chunk: string): string {
-    const next = existing ? `${existing}\n${chunk}` : chunk;
-    return next.length > MAX_DIAGNOSTIC_CHARS
-      ? next.slice(next.length - MAX_DIAGNOSTIC_CHARS)
-      : next;
   }
 
   /** Stderr produced after the given stderrSeenChars offset (bounded by the

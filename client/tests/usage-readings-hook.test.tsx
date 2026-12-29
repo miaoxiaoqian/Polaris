@@ -151,7 +151,10 @@ describe("useUsageReadings and useEngineQuota hook regression tests (#137)", () 
     expect(container!.textContent).toBe("10");
     await show(second, "a");
     expect(container!.textContent).toBe("none");
+    const pending = second.readContextUsage.mock.calls[0]![2] as AbortSignal;
+    expect(pending.aborted).toBe(false);
     await show(second, "b");
+    expect(pending.aborted).toBe(true);
     expect(container!.textContent).toBe("30");
     await show(first, "a");
     expect(container!.textContent).toBe("40");
@@ -159,6 +162,55 @@ describe("useUsageReadings and useEngineQuota hook regression tests (#137)", () 
     expect(container!.textContent).toBe("40");
     expect(first.readEngineQuota).not.toHaveBeenCalled();
     expect(second.readEngineQuota).not.toHaveBeenCalled();
+  });
+
+  it("refreshes context after a reply even when the owner quota is still loading", async () => {
+    const conn = makeConnection("slow-quota");
+    let finish!: (value: QuotaScope) => void;
+    const scope = makeScope(BASE_NOW, 10);
+    conn.readEngineQuota.mockResolvedValue(scope).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    conn.readContextUsage.mockResolvedValueOnce({ supported: true, usedTokens: 10, windowTokens: 1000 })
+      .mockResolvedValueOnce({ supported: true, usedTokens: 50, windowTokens: 1000 });
+    function Meter({ turn }: { turn: string }) {
+      const usage = useUsageReadings(conn, {
+        conversationId: "chat", botId: "alpha", bindingId: "same", quota: true, context: true, turn,
+      });
+      return createElement("span", null, usage.context?.usedTokens ?? "none");
+    }
+    await act(async () => { root!.render(createElement(Meter, { turn: "one" })); });
+    expect(container!.textContent).toBe("10");
+    await act(async () => { root!.render(createElement(Meter, { turn: "two" })); });
+    expect(container!.textContent).toBe("50");
+    expect(conn.readEngineQuota).toHaveBeenCalledTimes(1);
+    await act(async () => { finish(scope); });
+    expect(conn.readEngineQuota).toHaveBeenCalledTimes(2);
+    expect(conn.readContextUsage).toHaveBeenCalledTimes(2);
+  });
+
+  it("merges rapid replies into one follow-up and cancels queued work on leaving the view", async () => {
+    const conn = makeConnection("rapid-replies");
+    const pending: Array<(value: unknown) => void> = [];
+    conn.readContextUsage.mockImplementation(() => new Promise(resolve => { pending.push(resolve); }));
+    function Meter({ turn }: { turn: string }) {
+      const usage = useUsageReadings(conn, {
+        conversationId: "chat", botId: "alpha", bindingId: "same", quota: false, context: true, turn,
+      });
+      return createElement("span", null, usage.context?.usedTokens ?? "none");
+    }
+    const show = (turn: string) => act(async () => { root!.render(createElement(Meter, { turn })); });
+    await show("one");
+    await show("two");
+    await show("three");
+    expect(pending).toHaveLength(1);
+    await act(async () => { pending[0]!({ supported: true, usedTokens: 10, windowTokens: 1000 }); });
+    expect(pending).toHaveLength(2);
+    expect(container!.textContent).toBe("none");
+    await show("four");
+    const signal = conn.readContextUsage.mock.calls[1]![2] as AbortSignal;
+    await act(async () => { root!.render(null); });
+    expect(signal.aborted).toBe(true);
+    await act(async () => { pending[1]!({ supported: true, usedTokens: 20, windowTokens: 1000 }); });
+    expect(pending).toHaveLength(2);
   });
 
   it("re-arms stale redraw timer every minute and auto-hides the battery right at window reset (Bug 3)", async () => {

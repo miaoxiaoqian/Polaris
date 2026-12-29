@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter, getEventListeners } from "node:events";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -56,7 +56,7 @@ async function sharedSession(bound: Record<string, string>) {
   };
   const child = async () => { await until(() => !!children[0]?.prompts().length); return children[0]!; };
   const emitter = (target: Child, sessionId: string) => (frame: object) => target.stdout.emit("data", JSON.stringify({ session_id: sessionId, ...frame }) + "\n");
-  return { root, adapter, bridge, bind, turn, child, emitter, children };
+  return { root, adapter, bridge, store, bind, turn, child, emitter, children };
 }
 
 describe("Bridge native turn ownership for a shared session", () => {
@@ -423,6 +423,39 @@ describe("passive context accounting", () => {
       { createSession: vi.fn(), sendUserMessage: vi.fn(), getContextUsage });
     return { bridge, getExistingSession, getContextUsage };
   }
+
+  it("reads each binding snapshot once across conversations without mixing engine readings", async () => {
+    const { bridge, adapter, store } = await sharedSession({});
+    const surface = bridge.createAuthenticatedSurface();
+    const chats = Array.from({ length: 64 }, (_, i) => ({
+      telegramChatId: 84, conversationKey: "c" + i, codexSessionId: String(i),
+      status: "idle", updatedAt: new Date().toISOString(),
+    }));
+    await writeFile(store.filePath, JSON.stringify({ chats }));
+    const load = vi.spyOn(store, "load");
+    const usage = vi.spyOn(adapter, "getContextUsage").mockImplementation(async id => ({ ...sample, pressureTokens: Number(id) }));
+    const batch = chats.map(({ conversationKey }, i) => (i % 2 ? surface : bridge).getContextUsage({ ...input, conversationKey }));
+    batch.push(bridge.getContextUsage(input));
+    expect(await Promise.all(batch)).toEqual([...chats.map((_, i) => ({ ...sample, pressureTokens: i })), null]);
+    expect(usage).toHaveBeenCalledTimes(64);
+    expect(load).toHaveBeenCalledTimes(2);
+    await bridge.getContextUsage({ ...input, conversationKey: "c0" });
+    expect(load).toHaveBeenCalledTimes(4);
+  });
+
+  it("rechecks changed bindings after a shared read even if only one conversation moved", async () => {
+    const { bridge, adapter, bind } = await sharedSession({ [A]: "one", [B]: "two" });
+    let release!: () => void;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    const usage = vi.spyOn(adapter, "getContextUsage").mockImplementation(async () => { await hold; return sample; });
+    const reads = [input, { ...input, conversationKey: B }].map(value => bridge.getContextUsage(value));
+    await until(() => usage.mock.calls.length === 2);
+    await bind(A, "three");
+    release();
+    expect(await Promise.all(reads)).toEqual([null, sample]);
+    expect(await bridge.getContextUsage(input)).toEqual(sample);
+    expect(usage.mock.calls.at(-1)?.[0]).toBe("three");
+  });
 
   it("never creates a session to display a reading on a legacy manager", async () => {
     const getOrCreateSession = vi.fn(async () => ({ sessionId: "created" }));

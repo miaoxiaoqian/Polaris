@@ -1,4 +1,5 @@
 import { bindEngineTask, taskEventInput } from "../runtime/task-input.js";
+import { appendProcessTail } from "./process-text.js";
 import { isLogicalSessionId } from "../runtime/logical-session.js";
 import { raceAbort } from "../runtime/abort-race.js";
 import type { BackgroundArtifactCall } from "../core/app-artifact-args.js";
@@ -2350,7 +2351,7 @@ export class ClaudeStreamAdapter implements CodexAdapter {
     child.stderr?.on("data", (chunk) => {
       this.markWorkerActivity(worker);
       // Claude stream-json emits structured events on stdout; stderr is only used on hard failure.
-      worker.stderrTail = `${worker.stderrTail}${decodeProcessChunk(worker.stderrDecoder, chunk)}`.slice(-MAX_STDERR_TAIL_CHARS);
+      worker.stderrTail = appendProcessTail(worker.stderrTail, decodeProcessChunk(worker.stderrDecoder, chunk), MAX_STDERR_TAIL_CHARS);
     });
 
     child.stdin?.on?.("error", (error) => {
@@ -2370,7 +2371,7 @@ export class ClaudeStreamAdapter implements CodexAdapter {
       this.handleStdout(worker, `${trailingStdout}\n`);
       const trailingStderr = worker.stderrDecoder.end();
       if (trailingStderr) {
-        worker.stderrTail = `${worker.stderrTail}${trailingStderr}`.slice(-MAX_STDERR_TAIL_CHARS);
+        worker.stderrTail = appendProcessTail(worker.stderrTail, trailingStderr, MAX_STDERR_TAIL_CHARS);
       }
       this.failWorker(worker, claudeError(worker.pendingTurn?.assistantError || renderClaudeStreamExitError(code, worker.stderrTail)));
       // A crash notification is best-effort while the service remains alive;

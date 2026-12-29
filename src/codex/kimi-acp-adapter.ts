@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { appendProcessTail } from "./process-text.js";
 import { EngineSessionRestarts, observeEngineProcessExit } from "./engine-session-restart.js";
 import { EngineTurnCancelledError, withFailedTurnUsage } from "./adapter.js";
 import { KimiContinuationPlanReader, parseKimiWireRecord } from "./kimi-plan-wire.js";
@@ -2942,7 +2943,7 @@ export class KimiAcpAdapter implements CodexAdapter {
         : chunk instanceof Uint8Array
           ? chunk
           : new TextEncoder().encode(chunk.toString());
-      worker.stderrTail = `${worker.stderrTail}${worker.stderrDecoder.decode(bytes, { stream: true })}`.slice(-MAX_STDERR_TAIL_CHARS);
+      worker.stderrTail = appendProcessTail(worker.stderrTail, worker.stderrDecoder.decode(bytes, { stream: true }), MAX_STDERR_TAIL_CHARS);
     });
     if (typeof child.stdin.on === "function") {
       child.stdin.on("error", (error) => {
@@ -2957,7 +2958,7 @@ export class KimiAcpAdapter implements CodexAdapter {
       this.removeWorker(worker);
     });
     child.once("close", (code, signal) => {
-      worker.stderrTail = `${worker.stderrTail}${worker.stderrDecoder.decode()}`.slice(-MAX_STDERR_TAIL_CHARS);
+      worker.stderrTail = appendProcessTail(worker.stderrTail, worker.stderrDecoder.decode(), MAX_STDERR_TAIL_CHARS);
       const suffix = signal ? ` (signal ${signal})` : "";
       this.failWorker(worker, this.withDiagnostics(worker, new Error(`Kimi ACP exited with code ${code}${suffix}`)));
       this.removeWorker(worker);
@@ -3473,7 +3474,7 @@ export class KimiAcpAdapter implements CodexAdapter {
     if (options.history) options.onHistoryExit?.(exited);
     if (options.history) this.historyControls.set(stop, controlFinished);
     child.stderr.on("data", (chunk) => {
-      stderrTail = `${stderrTail}${chunk.toString()}`.slice(-MAX_STDERR_TAIL_CHARS);
+      stderrTail = appendProcessTail(stderrTail, chunk.toString(), MAX_STDERR_TAIL_CHARS);
     });
     child.once("error", (error) => rejectFailure(error));
     child.once("close", (code, signal) => {

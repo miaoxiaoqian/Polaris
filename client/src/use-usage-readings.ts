@@ -60,7 +60,7 @@ export function useUsageReadings(connection: HubConnection, input: {
   // A → B → A is a new view. Neither an old reading nor its pending request
   // may follow a host switch or a change of native session.
   const key = useMemo(() => Symbol(), [connection, conversationId, botId, context, context && input.bindingId, context && model]);
-  const live = useRef(key); live.current = key;
+  const live = useRef<symbol | undefined>(key); live.current = key;
 
   const quotaDenied = deniedConnections.has(connection);
   void deniedFlag;
@@ -101,81 +101,111 @@ export function useUsageReadings(connection: HubConnection, input: {
     });
   }, [connection, canShowQuota, botId]);
 
-  // One read at a time per conversation; a request that arrives meanwhile runs once afterwards.
-  const reading = useRef<{ key: symbol; again?: number }>(undefined);
-  const read = useCallback(async (olderThan: number) => {
-    if (!botId) return;
-    const current = () => live.current === key;
-    if (reading.current?.key === key) { reading.current.again = Math.min(reading.current.again ?? Infinity, olderThan); return; }
-    const mine = reading.current = { key } as { key: symbol; again?: number };
-    const readings: Promise<void>[] = [];
-    // A context read that fails has no answer: the ring goes rather than keep an old number.
-    if (context && conversationId) readings.push(connection.readContextUsage(conversationId, botId).then(value => { if (current()) setUsage({ key, value }); }, () => { if (current()) setUsage(undefined); }));
-    if (canPoll) readings.push((async () => {
-      const asked = attempts.get(connection) ?? new Map<string, QuotaAttempt>(); attempts.set(connection, asked);
-      const fails = failureCounts.get(connection) ?? new Map<string, { failures: number; signIn: boolean }>(); failureCounts.set(connection, fails);
-      const recordFailure = (signIn = false) => {
-        const prev = fails.get(botId);
-        fails.set(botId, { failures: (prev?.failures ?? 0) + 1, signIn });
-      };
-      const recordSuccess = () => { fails.set(botId, { failures: 0, signIn: false }); };
-      try {
-        const before = readStoredQuota(connection, botId, Date.now());
-        let scope = await connection.readEngineQuota(botId);
-        let held = applyHostQuotaScope(connection, botId, scope, Date.now());
-        const nowAfterRead = Date.now();
-        const isFreshNow = isFreshHeld(held, nowAfterRead);
-        if (mayAskEngine(scope, held?.scope, asked.get(botId), nowAfterRead, olderThan)) {
-          asked.set(botId, { revision: scope.revision, at: nowAfterRead, signIn: false });
-          scope = await connection.refreshEngineQuota(scope);
-          const nowAfterRefresh = Date.now();
-          held = applyHostQuotaScope(connection, botId, scope, nowAfterRefresh);
-          if (scope.state === "login_required") {
-            asked.set(botId, { revision: scope.revision, at: nowAfterRefresh, signIn: true });
-            recordFailure(true);
-          } else if (isFreshHeld(held, nowAfterRefresh) && !!scope.observedAt && (!before?.scope.observedAt || Date.parse(scope.observedAt) >= Date.parse(before.scope.observedAt))) {
-            recordSuccess();
-          } else {
-            recordFailure(false);
-          }
-        } else if (!workerAnswered(scope)) {
-          recordFailure(false);
-        } else if (scope.state === "login_required") {
-          asked.set(botId, { revision: scope.revision, at: nowAfterRead, signIn: true });
-          recordFailure(true);
-        } else if (isFreshNow) {
-          recordSuccess();
-        } else if (scope.capability.mode !== "unsupported") {
-          // Passive engines waiting for usage events or active engines still waiting out a cooldown / unconfirmed cache:
-          // keep retrying with exponential backoff rather than stalling permanently.
-          recordFailure(false);
-        } else {
-          recordSuccess();
-        }
-      } catch (error) {
-        if (error instanceof HubHttpError && (error.status === 401 || error.status === 403)) {
-          clearStoredQuotaHost(connection);
-          fails.delete(botId);
-          asked.delete(botId);
-          deniedConnections.add(connection);
-          if (current()) setDeniedFlag(true);
-          return;
-        }
-        recordFailure(false);
-      } finally {
-        if (current()) {
-          redraw(count => count + 1);
-          setPollSeq(count => count + 1);
-        }
-      }
-    })());
-    await Promise.allSettled(readings);
-    if (reading.current === mine) reading.current = undefined;
-    // The request that waited runs with the view's current settings, not the ones this read started with.
-    if (mine.again !== undefined && current()) void latest.current(mine.again);
-  }, [connection, conversationId, botId, key, canPoll, context]);
+  // Context belongs to this view. Account quota can outlive it in the shared store.
+  const contextRead = useRef<{ key: symbol; controller: AbortController; again: boolean }>(undefined);
+  useEffect(() => {
+    live.current = key;
+    return () => {
+      if (live.current === key) live.current = undefined;
+      if (contextRead.current?.key !== key) return;
+      contextRead.current.controller.abort();
+      contextRead.current = undefined;
+    };
+  }, [key]);
 
-  const latest = useRef(read); latest.current = read;
+  const readContext = useCallback(async () => {
+    if (!context || !conversationId || !botId || live.current !== key) return;
+    if (contextRead.current?.key === key) { contextRead.current.again = true; return; }
+    const mine = { key, controller: new AbortController(), again: false };
+    contextRead.current = mine;
+    try {
+      do {
+        mine.again = false;
+        const value = await connection.readContextUsage(conversationId, botId, mine.controller.signal).catch(() => undefined);
+        if (mine.controller.signal.aborted || live.current !== key) return;
+        // A newer reply arrived while this sample was in flight. Ask once for the latest turn.
+        if (!mine.again) setUsage(value ? { key, value } : undefined);
+      } while (mine.again);
+    } finally {
+      if (contextRead.current === mine) contextRead.current = undefined;
+    }
+  }, [connection, conversationId, botId, key, context]);
+
+  const quotaRead = useRef<{ key: symbol; again?: number }>(undefined);
+  const readQuota = useCallback(async (olderThan: number) => {
+    if (!botId || !canPoll || live.current !== key) return;
+    const current = () => live.current === key;
+    if (quotaRead.current?.key === key) {
+      quotaRead.current.again = Math.min(quotaRead.current.again ?? Infinity, olderThan);
+      return;
+    }
+    const mine: NonNullable<typeof quotaRead.current> = { key };
+    quotaRead.current = mine;
+    const asked = attempts.get(connection) ?? new Map<string, QuotaAttempt>(); attempts.set(connection, asked);
+    const fails = failureCounts.get(connection) ?? new Map<string, { failures: number; signIn: boolean }>(); failureCounts.set(connection, fails);
+    const recordFailure = (signIn = false) => {
+      const prev = fails.get(botId);
+      fails.set(botId, { failures: (prev?.failures ?? 0) + 1, signIn });
+    };
+    const recordSuccess = () => { fails.set(botId, { failures: 0, signIn: false }); };
+    try {
+      const before = readStoredQuota(connection, botId, Date.now());
+      let scope = await connection.readEngineQuota(botId);
+      let held = applyHostQuotaScope(connection, botId, scope, Date.now());
+      const nowAfterRead = Date.now();
+      const isFreshNow = isFreshHeld(held, nowAfterRead);
+      if (mayAskEngine(scope, held?.scope, asked.get(botId), nowAfterRead, olderThan)) {
+        asked.set(botId, { revision: scope.revision, at: nowAfterRead, signIn: false });
+        scope = await connection.refreshEngineQuota(scope);
+        const nowAfterRefresh = Date.now();
+        held = applyHostQuotaScope(connection, botId, scope, nowAfterRefresh);
+        if (scope.state === "login_required") {
+          asked.set(botId, { revision: scope.revision, at: nowAfterRefresh, signIn: true });
+          recordFailure(true);
+        } else if (isFreshHeld(held, nowAfterRefresh) && !!scope.observedAt && (!before?.scope.observedAt || Date.parse(scope.observedAt) >= Date.parse(before.scope.observedAt))) {
+          recordSuccess();
+        } else {
+          recordFailure(false);
+        }
+      } else if (!workerAnswered(scope)) {
+        recordFailure(false);
+      } else if (scope.state === "login_required") {
+        asked.set(botId, { revision: scope.revision, at: nowAfterRead, signIn: true });
+        recordFailure(true);
+      } else if (isFreshNow) {
+        recordSuccess();
+      } else if (scope.capability.mode !== "unsupported") {
+        // Passive engines waiting for usage events or active engines still waiting out a cooldown / unconfirmed cache:
+        // keep retrying with exponential backoff rather than stalling permanently.
+        recordFailure(false);
+      } else {
+        recordSuccess();
+      }
+    } catch (error) {
+      if (error instanceof HubHttpError && (error.status === 401 || error.status === 403)) {
+        clearStoredQuotaHost(connection);
+        fails.delete(botId);
+        asked.delete(botId);
+        deniedConnections.add(connection);
+        if (current()) setDeniedFlag(true);
+        return;
+      }
+      recordFailure(false);
+    } finally {
+      if (quotaRead.current === mine) quotaRead.current = undefined;
+      if (current()) {
+        redraw(count => count + 1);
+        setPollSeq(count => count + 1);
+        if (mine.again !== undefined) void latestQuota.current(mine.again);
+      }
+    }
+  }, [connection, botId, key, canPoll]);
+
+  const latestQuota = useRef(readQuota); latestQuota.current = readQuota;
+  const read = useCallback((olderThan: number) => {
+    void readContext();
+    void readQuota(olderThan);
+  }, [readContext, readQuota]);
   const prevReadTrigger = useRef<{ key: symbol; canPoll: boolean }>(undefined);
   useEffect(() => {
     const prev = prevReadTrigger.current;
@@ -203,7 +233,7 @@ export function useUsageReadings(connection: HubConnection, input: {
     const delay = quotaRetryDelayMs(failCount, signInBackoff);
     const retryOlderThan = failCount > 0 ? Math.min(QUOTA_READ_AGAIN_MS, delay) : QUOTA_READ_AGAIN_MS;
     // +50ms margin ensures timer jitter never makes mayAskEngine reject a scheduled retry by a few milliseconds.
-    const timer = setTimeout(() => { void latest.current(retryOlderThan); }, delay + 50);
+    const timer = setTimeout(() => { void latestQuota.current(retryOlderThan); }, delay + 50);
     return () => clearTimeout(timer);
   }, [connection, botId, canPoll, pollSeq, failCount, signInBackoff]);
 
@@ -217,7 +247,7 @@ export function useUsageReadings(connection: HubConnection, input: {
     if (!canPoll || !botId || endsAt === undefined) return;
     const left = endsAt - Date.now();
     if (left <= QUOTA_RENEW_BEFORE_MS) return;
-    const renew = setTimeout(() => { void latest.current(QUOTA_READ_AGAIN_MS); }, left - QUOTA_RENEW_BEFORE_MS);
+    const renew = setTimeout(() => { void latestQuota.current(QUOTA_READ_AGAIN_MS); }, left - QUOTA_RENEW_BEFORE_MS);
     return () => clearTimeout(renew);
   }, [connection, botId, canPoll, endsAt]);
 
@@ -229,7 +259,7 @@ export function useUsageReadings(connection: HubConnection, input: {
     const changeTimer = setTimeout(() => {
       redraw(count => count + 1);
       if (canPollRef.current && hasWindowReset && endsAt !== undefined && nextChangeAt === endsAt) {
-        void latest.current(0);
+        void latestQuota.current(0);
       }
     }, wait);
     const ageTimer = isStale ? setInterval(() => redraw(count => count + 1), QUOTA_AGE_TICK_MS) : undefined;

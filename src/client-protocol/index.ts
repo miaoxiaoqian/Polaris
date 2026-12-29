@@ -1,14 +1,28 @@
+import {
+  CONVERSATION_PINS_CAPABILITY,
+  CROSS_HOST_FOLDER_ORDER_CAPABILITY,
+  CONVERSATION_BOT_COMMS_CAPABILITY,
+  WORKBENCH_HOST_COPY_CAPABILITY,
+  PAIRING_INVITES_CAPABILITY,
+  ATTACHMENT_ADMIN_CAPABILITY,
+  HOST_RESOURCES_CAPABILITY,
+  WORKSPACE_FILES_CAPABILITY,
+  WORKSPACE_FILES_DISPLAY_PATH_CAPABILITY,
+  WORKSPACE_FILES_DOWNLOAD_CAPABILITY,
+  HOST_BALANCE_RESOURCES_CAPABILITY,
+  HOST_TERMINAL_CAPABILITY,
+  HOST_CLOUDFLARE_CAPABILITY,
+  LOCAL_PLUGIN_PROOF_CAPABILITY,
+  OFFICIAL_PLUGIN_CATALOG_CAPABILITY,
+  HOST_ROUTE_SELF_CHECK_CAPABILITY,
+} from "./host-feature-names.js";
 import { CODEX_PICKER_CATALOG_CAPABILITY } from "./model.js";
 import { GROUP_RECIPIENT_KEYS_CAPABILITY, GROUP_RECIPIENT_RETRY_CAPABILITY, groupRecipientKeySchema, groupRecipientKeysSchema } from "./group-recipients.js";
 import { CONVERSATION_HISTORY_CAPABILITY, historyContextSchema, historyOriginSchema } from "./conversation-history.js";
-import { CONVERSATION_PINS_CAPABILITY } from "./conversation-pins.js";
-import { CROSS_HOST_FOLDER_ORDER_CAPABILITY } from "./cross-host-folder-order.js";
-import { CONVERSATION_BOT_COMMS_CAPABILITY } from "./workspace-comms.js";
 import { ENGINE_QUOTA_CAPABILITY, ENGINE_QUOTA_CURRENCY_CAPABILITY } from "./engine-quota.js";
 import { CONTEXT_USAGE_CAPABILITY } from "./context-usage.js";
 import { designShareRequestFrameSchema, WORKBENCH_DESIGN_SHARE_CAPABILITY, DESIGN_SHARE_CLIENT_CAPABILITY } from "./workbench-design-sharing.js";
 import { WORKBENCH_DESIGN_CAPABILITY, WORKBENCH_DESIGN_OPEN_CAPABILITY, WORKBENCH_DESIGN_COMMENTS_CAPABILITY, WORKBENCH_DESIGN_HISTORY_CAPABILITY, WORKBENCH_SLIDES_CAPABILITY } from "./workbench-design.js";
-import { WORKBENCH_HOST_COPY_CAPABILITY } from "./workbench-host-copy.js";
 import { WORKBENCH_CAPABILITY, WORKBENCH_MARKDOWN_CAPABILITY, workbenchContextSchema, workbenchRegisterFrameSchema, workbenchUnregisterFrameSchema, workbenchReceiptFrameSchema } from "./workbench.js";
 export * from "./workbench.js";
 import { CANVAS_AGENT_HOST_CAPABILITY, canvasAgentAttachFrameSchema, canvasAgentDetachFrameSchema } from "./infinite-canvas.js";
@@ -21,28 +35,18 @@ import { linkUrlSchema, linkPreviewSchema, linkPreviewStyleSchema } from "./link
 import { z } from "zod";
 import { idSchema } from "./id.js";
 import { PI_SESSION_CAPABILITY } from "./pi-session.js";
-import { PAIRING_INVITES_CAPABILITY } from "./pairing-invites.js";
-import { ATTACHMENT_ADMIN_CAPABILITY } from "./attachment-admin.js";
-import { HOST_RESOURCES_CAPABILITY } from "./host-resources.js";
 import { ENGINE_TASK_DETAILS_CAPABILITY, SWARM_TASKS_CAPABILITY } from "./engine-tasks.js";
 import { CROSS_HOST_GROUPS_CAPABILITY, GROUP_REMOTE_SPEAKERS_CAPABILITY, GROUP_ROOM_IDEMPOTENCY_CAPABILITY, GROUP_ROOM_ACTIVITY_CAPABILITY, GROUP_REMOTE_WAIT_STOP_CAPABILITY, GROUP_WORK_ITEMS_CAPABILITY, GROUP_WORK_ITEMS_NEEDS_YOU_CAPABILITY, GROUP_WORK_ITEMS_QUESTION_WAIT_CAPABILITY, GROUP_WORK_ITEMS_ATTENTION_CAPABILITY, GROUP_PROJECT_ITEMS_CAPABILITY, GROUP_REVIEW_RESUME_CAPABILITY, GROUP_ATTENTION_CAPABILITY, GROUP_AVATAR_LIMIT, remoteGroupAvatarMemberSchema } from "./group-members.js";
 import { SAVED_WORKSPACES_CAPABILITY } from "./saved-workspaces.js";
 import { GROUP_HANDOFFS_CAPABILITY } from "./group-handoff.js";
-import { WORKSPACE_FILES_CAPABILITY, WORKSPACE_FILES_DISPLAY_PATH_CAPABILITY, WORKSPACE_FILES_DOWNLOAD_CAPABILITY } from "./workspace-files.js";
-import { HOST_BALANCE_RESOURCES_CAPABILITY } from "./host-balance-resources.js";
-import { HOST_TERMINAL_CAPABILITY } from "./host-terminal.js";
-import { HOST_CLOUDFLARE_CAPABILITY } from "./cloudflare.js";
 import { CONVERSATION_EFFORT_CAPABILITY, effortValueSchema } from "./effort.js";
 import { CONVERSATION_MODEL_CAPABILITY, modelValueSchema } from "./model.js";
 import { CUSTOM_ACP_AGENTS_CAPABILITY } from "./custom-agents.js";
 export * from "./custom-agents.js";
 import { SPEED_SETTINGS_CAPABILITY } from "./speed.js";
 import { devicePlatformSchema } from "./device-platform.js";
-import { LOCAL_PLUGIN_PROOF_CAPABILITY } from "./local-plugin-package.js";
-import { OFFICIAL_PLUGIN_CATALOG_CAPABILITY } from "./plugin-catalog.js";
 import { CROSS_HOST_FORWARD_CAPABILITY } from "./forwarding.js";
 export { CROSS_HOST_FORWARD_CAPABILITY } from "./forwarding.js";
-import { HOST_ROUTE_SELF_CHECK_CAPABILITY } from "./host-routes.js";
 import { RELAY_CERT_ALERTS_CAPABILITY } from "./relay-cert-alerts.js";
 export * from "./relay-cert-alerts.js";
 

@@ -4,8 +4,9 @@
 
 | 排查问题 | 入口 | 核心责任 |
 | --- | --- | --- |
-| Agent 启动占用 | [选择引擎](../../src/core/engine-factory.ts) · [构建检查](../../scripts/check-standalone-graph.mjs) | 先解析引擎配置，再加载需要的适配器。检查公共入口是否经由错误类、原生控制或迁移代码间接加载了其他引擎 |
-| 上下文读数和常驻内存 | [桌面读数](../../client/src/use-usage-readings.ts) · [网关](../../src/gateway/channel.ts) · [会话桥接](../../src/runtime/bridge.ts) · [Codex](../../src/codex/app-server-adapter.ts) | 按视图隔离读数。网关保留有限的会话定位信息。桥接层合并正在进行的被动查询。Codex 线程结束时释放对应的运行状态 |
+| Agent 启动占用 | [选择引擎](../../src/core/engine-factory.ts) · [能力名称](../../src/client-protocol/host-feature-names.ts) · [构建检查](../../scripts/check-standalone-graph.mjs) | 先解析引擎配置，再加载需要的适配器。网关使用共有的消息编号和线路提醒协议，启动检查覆盖主机服务与管理接口的间接依赖 |
+| 上下文读数 | [桌面读数](../../client/src/use-usage-readings.ts) · [会话桥接](../../src/runtime/bridge.ts) · [会话存储](../../src/state/session-store.ts) | 桌面分开请求额度与上下文。桥接层按会话共享正在进行的被动查询。存储层在读文件前收集待查的会话键，进入文件锁之前封闭本批。引擎返回后再查一次绑定 |
+| 长时间运行 | [网关状态](../../src/gateway/transport.ts) · [Codex](../../src/codex/app-server-adapter.ts) · [进程输出](../../src/codex/process-text.ts) | 网关最多保留一项排队的状态刷新，写设置时使旧读取失效。Codex 查完工作区搜索配置即释放请求。各引擎只复制需要保留的诊断尾部，避免短字符串占住大块输入 |
 | 本机主机启动失败 | [启动进程](../../src/hub/service.ts) · [入口](../../src/index.ts) · [错误码](../../src/runtime/startup-error.ts) · [桌面提示](../../client/src/local-controller-message.ts) | 先核对控制接口，再处理本次启动进程的退出状态。桌面与 CLI 复用同一判定。系统托管服务沿用原有启动规则 |
 | 会话搜索耗时 | [主机搜索](../../src/hub/store.ts) · [全文索引](../../src/hub/database.ts) · [合成数据测量](../../scripts/benchmark-hub-search.mjs) | 小范围按行号读取并核对消息 ID，大范围先查全文表。每页读取时复查成员资格和个人删除状态 |
 | 编辑计划后的计时器 | [调度器](../../src/runtime/cron-scheduler.ts) · [计划存储](../../src/state/cron-store.ts) | 按计划修订、表达式、时区和计时器状态判断能否复用。执行时重新读取最新版本 |

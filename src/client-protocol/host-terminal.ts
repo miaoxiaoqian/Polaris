@@ -3,7 +3,7 @@ import { z } from "zod";
 const idSchema = z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/);
 const publicKeySchema = z.string().min(32).max(256);
 
-export const HOST_TERMINAL_CAPABILITY = "host.terminal.v1" as const;
+export { HOST_TERMINAL_CAPABILITY } from "./host-feature-names.js";
 export const HOST_TERMINAL_STATUS_PATH = "/api/terminals/status" as const;
 export const HOST_TERMINAL_CONFIGURE_PATH = "/api/terminals/configure" as const;
 export const HOST_TERMINALS_PATH = "/api/terminals" as const;

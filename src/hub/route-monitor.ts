@@ -1,15 +1,14 @@
-import { routeNameSchema, routeSchema, routesSchema, type Route } from "../client-protocol/routes.js";
+import { routeSchema, routesSchema, type Route, type RouteAlert } from "../client-protocol/routes.js";
 import { createHash } from "node:crypto";
 import { request } from "node:https";
 import { z } from "zod";
-import { idSchema } from "../client-protocol/index.js";
+import { idSchema } from "../client-protocol/id.js";
 import type { HubStore } from "./store.js";
 import { certificateAuthority } from "./network-peer.js";
 
 export const monitoredRouteSchema = routeSchema;
 export const routeMonitorSchema = z.object({ routes: routesSchema, botId: idSchema, conversationId: idSchema }).strict();
-export const routeAlertSchema = z.object({ id: idSchema, route: routeNameSchema, label: z.string().max(40).optional(), url: z.string().url().optional(), since: z.number().int().nonnegative(), text: z.string().max(1000) }).strict();
-export type RouteAlert = z.infer<typeof routeAlertSchema>;
+export { routeAlertSchema, type RouteAlert } from "../client-protocol/routes.js";
 export type RouteMonitorConfig = z.infer<typeof routeMonitorSchema>;
 const stateSchema = z.record(z.string(), z.object({ since: z.number(), hub: z.boolean(), feishu: z.boolean(), externalUnconfigured: z.literal(true).optional() }));
 const FAILURE_THRESHOLD_MS = 5 * 60_000;

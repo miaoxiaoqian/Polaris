@@ -107,6 +107,8 @@ done
 
 [对照结果和边界](../polaris-technical-report.md#831-agent-工作进程启动)。使用真实引擎的长测另行授权运行。隔离测试工作区和会话，只发送合成输入。逐次确认回复、会话标签、文件读取和上下文用量。定时采样桌面、主机、网关、测试驱动与引擎子进程，区分进程物理内存占用和 RSS。核对测试结束后进程是否退出。只保留汇总数字。
 
+检查[主机能力名称](../../src/client-protocol/host-feature-names.ts)时，对照新旧版本的 `CAPABILITIES` 和 `SERVER_CAPABILITIES`，包括顺序。原模块应继续导出相同的值。线路提醒需通过[主机监控测试](../../tests/hub-route-monitor.test.ts)和[网关测试](../../tests/gateway-service.test.ts)。在 macOS 上可以在启动脚本输出后、销毁桥接层之前，用 `proc_pid_rusage` 采样测试进程的 `ri_phys_footprint`。[新一轮启动对照](../polaris-technical-report.md#832-多对话刷新与工作进程内存)
+
 ## Agent 上下文与常驻内存
 
 在仓库根目录执行。脚本使用临时会话文件、模拟网关和模拟引擎，不读取个人会话，也不向模型发送请求。
@@ -116,10 +118,18 @@ npm run build
 node_modules/.bin/vitest run tests/gateway-conversation-cache.test.ts tests/gateway-context-usage.test.ts tests/hub-context-usage-http.test.ts tests/bridge-shared-session.test.ts tests/app-server-adapter.test.ts client/tests/usage-readings-hook.test.tsx
 node --expose-gc scripts/benchmark-agent-context.mjs
 node --expose-gc scripts/benchmark-agent-context.mjs --soak
+node --expose-gc scripts/benchmark-context-batch.mjs
+node --expose-gc scripts/benchmark-context-batch.mjs --soak
+node_modules/.bin/vitest run tests/session-store.test.ts tests/session-manager.test.ts tests/process-text.test.ts tests/native-search-mcp.test.ts
+node_modules/.bin/vitest run tests/gateway-status-coalescing.test.ts tests/gateway-metadata-timeout.test.ts tests/settings-commit-abort.test.ts
 ```
 
 - [基准脚本](../../scripts/benchmark-agent-context.mjs)预热 1,000 个会话，随后分四组各访问 5,000 个不同会话。记录垃圾回收后的 JavaScript 堆增量和缓存条目数。对比版本时使用同一脚本和 Node.js 版本。[测量结果](../polaris-technical-report.md#830-agent-上下文与常驻内存)
 - 长测模式额外运行 30 分钟，每 5 秒一轮，共 360 轮。每轮增加 500 个会话，用 64 个并发请求检查同一绑定，再在查询期间换绑、模拟一次引擎离线并恢复。断言旧读数被丢弃、后续读数成功、在途查询归零，缓存不超过 128 条。每 60 轮记录一次回收后的堆占用。测试不以单次堆大小波动判定通过。
+- [多对话脚本](../../scripts/benchmark-context-batch.mjs)使用 5,000 条合成绑定和真实文件锁。先预热，再对末尾的 64 个不同对话并发查询 9 轮。核对每个读数、引擎调用数、文件读取数和整批耗时。对比旧版时也使用这份脚本。长测模式默认运行 30 分钟，可用 `SOAK_SECONDS` 设置秒数。交替模拟同时返回与延迟 0 到 15 毫秒返回。同步返回时每轮应读两次文件，错峰时允许多次复查。
+- [会话存储](../../tests/session-store.test.ts)检查旧键、首条匹配、存储隔离、正在读取时加入的新请求和等锁时取消。[会话管理](../../tests/session-manager.test.ts)检查文件损坏与权限拒绝，两种错误保留各自的可修复标记。[桌面读数测试](../../client/tests/usage-readings-hook.test.tsx)检查额度阻塞、快速连续回复和离开视图时的取消行为。
+- [网关状态](../../tests/gateway-status-coalescing.test.ts)用 256 个并发请求验证一次上报。挂起配置读取，在返回前完成一次设置写入，旧结果不能上报。持续写入期间连续触发 12 次超时，每次都要释放监听器，写入结束后应能读取最新配置。
+- [进程文本](../../tests/process-text.test.ts)检查大块输入和拆开的 UTF-16 字符。[搜索配置](../../tests/native-search-mcp.test.ts)检查同一工作区的并发请求、新禁用的搜索服务和受限分支。涉及凭据的测试只用合成值，日志和线程参数都不写入凭据。
 - 超时、停止等待、重新连接和迟到的压缩事件由单元测试覆盖。客户端在两台主机上复用会话和 Agent 编号，验证切换后不会显示旧数字。浏览器用例见[用量显示](../../client/e2e/usage-indicators.spec.ts)。
 
 ## 本机主机启动
@@ -227,9 +237,11 @@ node_modules/.bin/vitest run tests/desktop-update.test.ts tests/desktop-host.tes
 
 打包使用 `npm run pack:standalone`，随后对安装了生产依赖的独立目录运行 `node scripts/verify-standalone-package.mjs <目录>`。[安装校验](../../scripts/verify-standalone-package.mjs)在临时目录加载随包提供的 Claude 历史读取组件，防止开发机上已安装的依赖掩盖缺件。若其间单独执行过 TypeScript 编译，打包前重新运行完整构建。
 
-仅在明确要求本机替换时操作现有安装。核对应用标识、签名、用户目录和运行中的主机归属，保留旧版。等工作结束后按[桌面更新流程](../entrypoint-map.md#macos-app-replacement-and-running-host-compatibility)切换。独立运行的主机不随窗口切换。已停用的主机保持停用。
+仅在明确要求本机替换时操作现有安装。核对应用标识、签名、用户目录和运行中的主机归属，切换期间暂留回退副本。等工作结束后按[桌面更新流程](../entrypoint-map.md#macos-app-replacement-and-running-host-compatibility)切换。独立运行的主机不随窗口切换。已停用的主机保持停用。
 
-更新第二台 Mac 时，先完成第一台的真实 Agent 长测。检查回复和文件读取结果、会话绑定、进程数量、内存趋势及退出后残留。核对目标架构、应用标识、签名权限和运行状态。只传已经复测的应用包及必要的校验工具。校验传输摘要和签名后，在目标机独立保留旧版并等待空闲。更新后对照该机原来的主机身份、任务、配对、对话、渠道设置和运行状态。两台机器的 Agent 数量可以不同，不能从第一台覆盖第二台的数据目录。
+更新第二台 Mac 时，先完成第一台的真实 Agent 长测。检查回复和文件读取结果、会话绑定、进程数量、内存趋势及退出后残留。核对目标架构、应用标识、签名权限和运行状态。只传已经复测的应用包及必要的校验工具。校验传输摘要和签名后，在目标机独立暂留回退副本并等待空闲。更新后对照该机原来的主机身份、任务、配对、对话、渠道设置和运行状态。两台机器的 Agent 数量可以不同，不能从第一台覆盖第二台的数据目录。
+
+两台设备分别通过验收后，核对应用标识、版本、签名和运行路径，再按[应用副本清理流程](../macos-artifact-retention.md)清理确认过的旧版应用及临时副本。复查每台设备只保留已验证的最新版。用户数据、数据备份和其他应用均不在清理范围内。切换失败时优先恢复原安装。
 
 重新打开后，检查实际加载的前端和主机版本。对照任务、会话与设备的原有标识，确认备注、分类、期限和收件模式保持不变。旧版升级与回退演练使用合成数据，单独记录验证范围。公开报告不写入本机路径、账号、消息或配对信息。
 

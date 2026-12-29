@@ -90,7 +90,7 @@ export interface AccessStoreLike {
 export interface SessionManagerLike extends HistorySessionManager {
   getLockNamespace?(): Promise<string>;
   getOrCreateSession(scope: number | BridgeConversationScope): Promise<{ sessionId: string }>;
-  getExistingSession?(scope: number | BridgeConversationScope): Promise<{ sessionId: string } | null>;
+  getExistingSession?(scope: number | BridgeConversationScope, options?: { passiveSignal: AbortSignal }): Promise<{ sessionId: string } | null>;
   isSessionShared?(conversationKey: string, sessionId: string): Promise<boolean>;
   bindSession(scope: number | BridgeConversationScope, sessionId: string): Promise<void>;
   assertHistoryAvailable?(scope: number | BridgeConversationScope): Promise<void>;
@@ -391,7 +391,7 @@ export class Bridge {
     const timeout = setTimeout(() => controller.abort(), PASSIVE_CONTEXT_TIMEOUT_MS);
     timeout.unref();
     const result = raceAbort(async () => {
-      const session = await lookup(scope);
+      const session = await lookup(scope, { passiveSignal: controller.signal });
       if (!session || controller.signal.aborted) return null;
       const { sessionId } = session;
       const read = this.passiveContextReads.get(key)!;
@@ -402,7 +402,7 @@ export class Bridge {
       this.passiveContextReads.set(key, read);
       const usage = await this.adapter.getContextUsage!(sessionId, { passive: true, workspaceOverride });
       if (!usage || controller.signal.aborted) return null;
-      const current = await lookup(scope);
+      const current = await lookup(scope, { passiveSignal: controller.signal });
       return current?.sessionId === sessionId ? usage : null;
     }, controller.signal, () => null).finally(() => {
       clearTimeout(timeout);

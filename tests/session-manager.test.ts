@@ -74,6 +74,24 @@ describe("SessionManager", () => {
     }
   });
 
+  it.each([
+    [new SyntaxError("Unexpected token"), true],
+    [Object.assign(new Error("denied"), { code: "EACCES" }), false],
+  ] as const)("propagates a shared passive failure and recovers on the next read (%s)", async (error, repairable) => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "session-recovery-"));
+    try {
+      const store = new SessionStore(path.join(dir, "session.json"));
+      const manager = new SessionManager(store, { createSession: vi.fn(), sendUserMessage: vi.fn() });
+      const load = vi.spyOn(store, "load").mockRejectedValueOnce(error);
+      const read = (id: number) => manager.getExistingSession(id, { passiveSignal: new AbortController().signal });
+      const results = await Promise.allSettled([read(1), read(2)]);
+      for (const result of results) expect(result).toMatchObject({ status: "rejected", reason: { name: "SessionStateError", repairable } });
+      expect(load).toHaveBeenCalledTimes(1);
+      await expect(read(1)).resolves.toBeNull();
+      expect(load).toHaveBeenCalledTimes(2);
+    } finally { await removeTempRoot(dir); }
+  });
+
   it("throws a repairable session-state error for malformed session state", async () => {
     const tempDir = await mkdtemp(path.join(os.tmpdir(), "codex-telegram-channel-"));
     const sessionStore = new SessionStore(path.join(tempDir, "session.json"));

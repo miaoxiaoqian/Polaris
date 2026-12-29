@@ -5,6 +5,7 @@ import { JsonStore } from "./json-store.js";
 import type { SessionRecord, SessionState } from "../types.js";
 import { getConversationKey } from "../runtime/conversation-key.js";
 import { createHash, randomUUID } from "node:crypto";
+import { setImmediate } from "node:timers/promises";
 
 export interface SessionHistoryBinding { record: SessionRecord; shared: boolean }
 export interface SessionHistoryFinalization { operationId: string; rewind?: boolean; destination?: SessionRecord }
@@ -36,6 +37,7 @@ export class SessionStore {
   private readonly store: JsonStore<SessionState>;
   readonly filePath: string;
   private pendingWrite: Promise<void> = Promise.resolve();
+  private passiveBatch?: ReturnType<SessionStore["startPassiveBatch"]>;
 
   constructor(filePath: string) {
     this.filePath = filePath;
@@ -49,17 +51,17 @@ export class SessionStore {
     });
   }
 
-  async load(): Promise<SessionState> {
-    return await withFileMutex(this.filePath, async () => await this.loadUnlocked());
+  async load(signal?: AbortSignal): Promise<SessionState> {
+    return await withFileMutex(this.filePath, async () => await this.loadUnlocked(), { signal });
   }
 
   private async loadUnlocked(): Promise<SessionState> {
     return this.store.read(createDefaultSessionState());
   }
 
-  async inspect(): Promise<{ state: SessionState; warning?: string; repairable?: boolean }> {
+  async inspect(signal?: AbortSignal): Promise<{ state: SessionState; warning?: string; repairable?: boolean }> {
     try {
-      return { state: await this.load() };
+      return { state: await this.load(signal) };
     } catch (error) {
       if (isUnreadableSessionStateError(error)) {
         return {
@@ -131,6 +133,47 @@ export class SessionStore {
       warning,
       repairable,
     };
+  }
+
+  /** Batch display-only lookups within one store. Commands and writes keep their own reads. */
+  async findPassiveBinding(conversationKey: string, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const batch = this.passiveBatch ??= this.startPassiveBatch();
+    batch.keys.add(conversationKey);
+    batch.readers++;
+    const cancel = () => {
+      if (--batch.readers > 0) return;
+      if (this.passiveBatch === batch) this.passiveBatch = undefined;
+      batch.controller.abort();
+    };
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      const { bindings, warning, repairable } = await batch.result;
+      signal.throwIfAborted();
+      const codexSessionId = bindings.get(conversationKey);
+      return { record: codexSessionId === undefined ? null : { codexSessionId }, warning, repairable };
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
+  }
+
+  private startPassiveBatch() {
+    const keys = new Set<string>();
+    const controller = new AbortController();
+    const result = setImmediate().then(async () => {
+      // Close admission before taking the lock, so a recheck can never join a read in progress.
+      if (this.passiveBatch?.controller === controller) this.passiveBatch = undefined;
+      controller.signal.throwIfAborted();
+      const { state, warning, repairable } = await this.inspect(controller.signal);
+      const bindings = new Map<string, string>();
+      for (const record of state.chats) {
+        const key = recordConversationKey(record);
+        if (keys.delete(key)) bindings.set(key, record.codexSessionId);
+        if (!keys.size) break;
+      }
+      return { bindings, warning, repairable };
+    });
+    return { keys, controller, readers: 0, result };
   }
 
   async removeByChatId(telegramChatId: number): Promise<boolean> {

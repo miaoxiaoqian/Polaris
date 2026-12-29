@@ -9,7 +9,7 @@ import {
 } from "./plugins.js";
 
 export const OFFICIAL_PLUGIN_CATALOG_SCHEMA_VERSION = 1 as const;
-export const OFFICIAL_PLUGIN_CATALOG_CAPABILITY = "plugins.official-catalog.v1" as const;
+export { OFFICIAL_PLUGIN_CATALOG_CAPABILITY } from "./host-feature-names.js";
 export const OFFICIAL_PLUGIN_REPOSITORY = "cloveric/tarobird-plugins" as const;
 export const OFFICIAL_PLUGIN_CATALOG_TAG = "official-catalog-v1" as const;
 export const OFFICIAL_PLUGIN_CATALOG_ASSET_NAME = "official-catalog.v1.json" as const;

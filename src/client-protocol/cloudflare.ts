@@ -3,7 +3,7 @@ import { MAX_CLOUDFLARE_ROUTES } from "./routes.js";
 import { edgeOriginSchema } from "./tls-identity.js";
 import { isLoopbackOrUnspecified } from "./loopback-address.js";
 
-export const HOST_CLOUDFLARE_CAPABILITY = "host-routes.cloudflare.v1";
+export { HOST_CLOUDFLARE_CAPABILITY } from "./host-feature-names.js";
 export const HOST_CLOUDFLARE_PATH = "/api/host-routes/cloudflare";
 export const HOST_CLOUDFLARE_QUICK_PATH = "/api/host-routes/cloudflare/quick";
 

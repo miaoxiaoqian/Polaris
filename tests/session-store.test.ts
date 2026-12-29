@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { removeTempRoot } from "./helpers/temp-files.js";
 
 import { JsonStore } from "../src/state/json-store.js";
+import { withFileMutex } from "../src/state/file-mutex.js";
 import { CURRENT_SCHEMA_VERSION } from "../src/state/schema-version.js";
 import { stableCoreNumericId } from "../src/core/message-normalizer.js";
 import { SESSION_STATE_UNREADABLE_WARNING, SessionStore } from "../src/state/session-store.js";
@@ -108,6 +109,69 @@ describe("SessionStore", () => {
       ...overrides,
     };
   }
+
+  it("keeps legacy keys, first matches and different stores isolated in a passive batch", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "session-batch-"));
+    try {
+      const store = new SessionStore(path.join(dir, "a.json"));
+      const other = new SessionStore(path.join(dir, "b.json"));
+      await writeFile(store.filePath, JSON.stringify({ chats: [
+        createRecord(),
+        createRecord({ conversationKey: "chat:123", codexSessionId: "duplicate" }),
+        createRecord({ telegramThreadId: 42, codexSessionId: "topic" }),
+      ] }));
+      await other.upsert(createRecord({ codexSessionId: "other" }));
+      const read = (key: string, source = store) => source.findPassiveBinding(key, new AbortController().signal);
+      const bindings = await Promise.all([read("chat:123"), read("chat:123:topic:42"), read("missing"), read("chat:123", other)]);
+      expect(bindings.map(result => result.record?.codexSessionId)).toEqual(["session-1", "topic", undefined, "other"]);
+    } finally { await removeTempRoot(dir); }
+  });
+
+  it("cancels a queued snapshot only when its last reader leaves, then reads fresh state", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "session-queue-"));
+    const store = new SessionStore(path.join(dir, "session.json"));
+    const read = vi.spyOn(store["store"], "read");
+    try {
+      await withFileMutex(store.filePath, async () => {
+        const a = new AbortController(), b = new AbortController();
+        const load = vi.spyOn(store, "load");
+        const pending = Promise.allSettled([store.findPassiveBinding("a", a.signal), store.findPassiveBinding("b", b.signal)]);
+        await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+        const signal = load.mock.calls[0]![0]!;
+        a.abort();
+        expect(signal.aborted).toBe(false);
+        b.abort();
+        expect(signal.aborted).toBe(true);
+        expect((await pending).map(result => result.status)).toEqual(["rejected", "rejected"]);
+      });
+      await writeFile(store.filePath, JSON.stringify({ chats: [createRecord()] }));
+      const next = await store.findPassiveBinding("chat:123", new AbortController().signal);
+      expect(next.record?.codexSessionId).toBe("session-1");
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally { await removeTempRoot(dir); }
+  });
+
+  it("excludes later requests once a passive read has started", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "session-snapshot-"));
+    try {
+      const store = new SessionStore(path.join(dir, "session.json"));
+      let release!: () => void;
+      const held = new Promise<void>(resolve => { release = resolve; });
+      const load = vi.spyOn(store, "load").mockImplementationOnce(async () => {
+        await held;
+        return { chats: [createRecord()] };
+      });
+      const lookup = () => store.findPassiveBinding("chat:123", new AbortController().signal);
+      const before = lookup();
+      await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+      await store.upsert(createRecord({ codexSessionId: "new" }));
+      const after = lookup();
+      release();
+      expect((await before).record?.codexSessionId).toBe("session-1");
+      expect((await after).record?.codexSessionId).toBe("new");
+      expect(load).toHaveBeenCalledTimes(2);
+    } finally { await removeTempRoot(dir); }
+  });
 
   it("upsert then findByChatId", async () => {
     const tempDir = await mkdtemp(path.join(os.tmpdir(), "codex-telegram-channel-"));

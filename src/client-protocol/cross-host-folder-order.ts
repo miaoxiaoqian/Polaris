@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const CROSS_HOST_FOLDER_ORDER_CAPABILITY = "cross-host-folder-order.v1";
+export { CROSS_HOST_FOLDER_ORDER_CAPABILITY } from "./host-feature-names.js";
 
 /** Validate canonical `JSON.stringify([hostKey, folderId])` entries where
  * `hostKey` is non-empty and `folderId` is a non-empty folder ID or `null`. */

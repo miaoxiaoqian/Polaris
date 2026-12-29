@@ -1,4 +1,5 @@
 import type { ChildProcess, SpawnOptions } from "node:child_process";
+import { appendProcessTail } from "./process-text.js";
 import { spawnEngine } from "../runtime/engine-process.js";
 import { resolveOmpLaunchCommand } from "../runtime/omp-executable.js";
 import { killProcessTree } from "./process-tree.js";
@@ -181,7 +182,7 @@ export class OmpRpcClient {
       for (const frame of frames) this.dispatchFrame(frame);
     });
     child.stderr?.on("data", (chunk: Buffer) => {
-      this.stderrTail = (this.stderrTail + chunk.toString("utf8")).slice(-STDERR_TAIL_CHARS);
+      this.stderrTail = appendProcessTail(this.stderrTail, chunk.toString("utf8"), STDERR_TAIL_CHARS);
     });
     child.stdin?.on("error", () => {});
     child.stdout?.on("error", () => {});

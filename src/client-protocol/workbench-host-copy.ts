@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { WORKBENCH_MARKDOWN_BYTES } from "./workbench.js";
 
-export const WORKBENCH_HOST_COPY_CAPABILITY = "workbench.host-copy.v1";
+export { WORKBENCH_HOST_COPY_CAPABILITY } from "./host-feature-names.js";
 export const WORKBENCH_BOARD_BYTES = 32 * 1024 * 1024;
 export const WORKBENCH_SCENE_BYTES = 2 * 1024 * 1024;
 export const WORKBENCH_HOST_COPY_BODY_BYTES = WORKBENCH_BOARD_BYTES + 4096;

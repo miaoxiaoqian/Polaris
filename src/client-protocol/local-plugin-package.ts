@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { pluginManifestSchema } from "./plugins.js";
 
-export const LOCAL_PLUGIN_PROOF_CAPABILITY = "plugins.local-file-proof.v1" as const;
+export { LOCAL_PLUGIN_PROOF_CAPABILITY } from "./host-feature-names.js";
 export const LOCAL_PLUGIN_TRUSTED_PURPOSE = "tarobird-local-plugin-v1";
 export const MAX_LOCAL_PLUGIN_FILE_BYTES = 64 * 1024 * 1024;
 export const MAX_LOCAL_PLUGIN_MANIFEST_BYTES = 64 * 1024;

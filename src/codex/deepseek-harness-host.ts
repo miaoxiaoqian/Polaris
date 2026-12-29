@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { appendProcessTail } from "./process-text.js";
 import { spawnEngine as spawnChild, usesWindowsDeepSeekDesktop } from "../runtime/engine-process.js";
 import {
   chmod,
@@ -1174,11 +1175,11 @@ export async function waitForStartupUrl(
       }
     };
     const appendDiagnostic = (value: string) => {
-      diagnostics = `${diagnostics}${value}`.slice(-MAX_DIAGNOSTIC_CHARS);
+      diagnostics = appendProcessTail(diagnostics, value, MAX_DIAGNOSTIC_CHARS);
     };
     const onStdout = (chunk: Buffer | string) => {
       const value = decodeChunk(stdoutDecoder, chunk);
-      stdout = `${stdout}${value}`.slice(-MAX_DIAGNOSTIC_CHARS);
+      stdout = appendProcessTail(stdout, value, MAX_DIAGNOSTIC_CHARS);
       appendDiagnostic(value);
       // Wait for trailing whitespace so a chunk ending midway through the URL
       // cannot be mistaken for a complete (and unsafe) startup address.

@@ -2,7 +2,7 @@ import { z } from "zod";
 
 const idSchema = z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/);
 
-export const HOST_RESOURCES_CAPABILITY = "host.resources.v1" as const;
+export { HOST_RESOURCES_CAPABILITY } from "./host-feature-names.js";
 export const HOST_RESOURCES_PATH = "/api/host-resources" as const;
 export const HOST_RESOURCES_STOP_PATH = "/api/host-resources/stop" as const;
 

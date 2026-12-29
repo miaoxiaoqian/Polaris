@@ -22,6 +22,7 @@ import { QUEUE_STEER_CAPABILITY, PROMPT_QUEUE_CAPABILITY, PROMPT_QUEUE_PULL_CAPA
 import { RUN_SCOPES_CAPABILITY } from "../client-protocol/run.js";
 import { GROUP_DISCUSSION_LATE_REPLY_CAPABILITY } from "../client-protocol/group-discussion.js";
 import { randomBytes } from "node:crypto";
+import { EventEmitter, once } from "node:events";
 import { FRAGMENT_CAPABILITY } from "../client-protocol/fragments.js";
 import { nodeFrameReader, writeFrame } from "../client-protocol/fragments-node.js";
 import { readFile, stat } from "node:fs/promises";
@@ -41,6 +42,13 @@ import { groupScheduleTurnSchema } from "../client-protocol/group-schedules.js";
 
 const requestSchema = z.object({ v: z.literal(1), type: z.literal("instance.request"), id: idSchema, method: z.string(), params: jsonSchema });
 const journalSchema = z.object({ requests: z.array(requestSchema) });
+const publicConfigSchema = z.object({
+  engine: z.string().max(64).optional(),
+  model: z.string().max(512).optional(),
+  effort: z.string().max(32).optional(),
+  workspacePath: z.string().max(4096).optional(),
+}).refine(value => value.engine === "pi" || value.engine === "omp" || value.engine === "opencode" ||
+  value.engine === "deepseek" || !value.model || value.model.length <= 128);
 const HANDSHAKE_TIMEOUT_MS = 10_000;
 const READY_TIMEOUT_MS = 15_000;
 const HEARTBEAT_MS = 30_000;
@@ -125,10 +133,13 @@ export class GatewayTransport {
   private readonly state: JsonStore<z.infer<typeof journalSchema>>;
   private status: z.infer<typeof botRuntimeStatusSchema>;
   private statusTail: Promise<void> = Promise.resolve();
+  private queuedStatus?: Promise<void>;
   private pending = new Map<string, { resolve: (result: Json) => void; reject: (error: Error) => void }>();
   private readonly transient = new Set<string>();
   private readonly pendingDispatchHandoffs = new Set<Promise<void>>();
-  private readonly pendingSettingsCommits = new Set<Promise<void>>();
+  private readonly settingsEvents = new EventEmitter();
+  private pendingSettingsCommits = 0;
+  private settingsRevision = 0;
   private readonly pullResultHandoffs = new Map<string, () => void>();
   private receiving = 0;
   private deliveryRecoveryAttempt = 0;
@@ -211,16 +222,30 @@ export class GatewayTransport {
     const ws = this.ws;
     if (ws?.readyState === WebSocket.OPEN) void writeFrame(ws, value, this.fragments).catch(() => ws.terminate());
   }
+  private beginSettingsCommit(): () => void {
+    this.settingsRevision++;
+    this.pendingSettingsCommits++;
+    let pending = true;
+    return () => {
+      if (!pending) return;
+      pending = false;
+      if (--this.pendingSettingsCommits === 0) this.settingsEvents.emit("idle");
+    };
+  }
   private async readStatus(): Promise<{ stale: boolean }> {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let timedOut = false;
+    let revision = this.settingsRevision;
+    const stale = () => timedOut || this.pendingSettingsCommits > 0 || revision !== this.settingsRevision;
     try {
       const file = path.join(this.options.stateDir, "config.json");
       const reading = (async () => {
-        while (this.pendingSettingsCommits.size > 0) await Promise.all([...this.pendingSettingsCommits]);
+        // A timed-out heartbeat must detach even if the writer never finishes.
+        while (this.pendingSettingsCommits > 0) await once(this.settingsEvents, "idle", { signal: controller.signal });
+        revision = this.settingsRevision;
         if ((await stat(file)).size > 256 * 1024) return;
-        const config = z.object({ engine: z.string().max(64).optional(), model: z.string().max(512).optional(), effort: z.string().max(32).optional(), workspacePath: z.string().max(4096).optional() }).refine(value => value.engine === "pi" || value.engine === "omp" || value.engine === "opencode" || value.engine === "deepseek" || !value.model || value.model.length <= 128).parse(JSON.parse(await readFile(file, { encoding: "utf8", signal: controller.signal })));
+        const config = publicConfigSchema.parse(JSON.parse(await readFile(file, { encoding: "utf8", signal: controller.signal })));
         const rawWorkspace = config.workspacePath?.trim();
         const workspacePath = rawWorkspace ? path.resolve(rawWorkspace) : path.resolve(path.join(this.options.stateDir, "workspace"));
         return botRuntimeStatusSchema.parse({ engine: config.engine ?? this.options.engine ?? "", model: config.model ?? "", effort: config.effort ?? "", workspacePath });
@@ -228,21 +253,25 @@ export class GatewayTransport {
       const timeout = new Promise<undefined>(resolve => { timer = setTimeout(() => { timedOut = true; controller.abort(); this.options.onWarning?.("gateway_metadata_read_timeout"); resolve(undefined); }, 2000); timer.unref(); });
       const status = await Promise.race([reading, timeout]);
       // A late read must not overwrite metadata from a newer refresh.
-      if (status && this.pendingSettingsCommits.size === 0) this.status = status;
-      return { stale: timedOut || this.pendingSettingsCommits.size > 0 };
-    } catch { /* Keep the last valid metadata; never publish config contents/errors. */ return { stale: timedOut || this.pendingSettingsCommits.size > 0 }; }
+      if (status && !stale()) this.status = status;
+      return { stale: stale() };
+    } catch { /* Keep the last valid metadata; never publish config contents/errors. */ return { stale: stale() }; }
     finally { if (timer) clearTimeout(timer); controller.abort(); }
   }
   /** No journal entries: publish current metadata after commands and heartbeats,
    * including edits made outside the App. Serialized reads cannot race back. */
   refreshStatus(): Promise<void> {
+    // Join only a queued refresh. Once a read starts, later calls need a new snapshot.
+    if (this.queuedStatus) return this.queuedStatus;
     const update = this.statusTail.then(async () => {
+      this.queuedStatus = undefined;
       if (this.stopped || !this.ready) return;
       const { stale } = await this.readStatus();
       // Never publish stale cached metadata while an irrevocable config rename is still committing (#343).
       if (!this.stopped && this.ready && !stale) this.send({ v: 1, type: "ping", status: this.status });
     });
-    this.statusTail = update.catch(() => undefined); return this.statusTail;
+    this.queuedStatus = this.statusTail = update.catch(() => undefined);
+    return this.queuedStatus;
   }
   private beginDispatchHandoff(): () => void {
     let done!: () => void;
@@ -369,10 +398,7 @@ export class GatewayTransport {
       const onCommitStart = isSettingsMutation
         ? () => {
             commitStarted = true;
-            let done!: () => void;
-            const commit = new Promise<void>((resolve) => { done = resolve; });
-            this.pendingSettingsCommits.add(commit);
-            return () => { if (this.pendingSettingsCommits.delete(commit)) done(); };
+            return this.beginSettingsCommit();
           }
         : undefined;
       const meta: GatewayCallMeta | undefined = callAbort ? { signal: callAbort.signal, deadlineAt, onCommitStart } : undefined;

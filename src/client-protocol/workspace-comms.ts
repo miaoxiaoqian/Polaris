@@ -4,7 +4,7 @@ const idSchema = z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/);
 
 /** Advertised in `ready.serverCapabilities` by Hubs that expose live
  * conversation Bot-to-Bot and Agent Bus communication traces. */
-export const CONVERSATION_BOT_COMMS_CAPABILITY = "conversations.bot-comms.v1";
+export { CONVERSATION_BOT_COMMS_CAPABILITY } from "./host-feature-names.js";
 
 export const botCommKindSchema = z.enum(["outgoing_bot_message", "incoming_bot_message", "agent_bus_stage"]);
 export const botCommDirectionSchema = z.enum(["outgoing", "incoming"]);

@@ -17,7 +17,7 @@ import { publicPlanPreview, runPlanActivity } from "../client-protocol/run-plan.
 import { attachmentMime } from "../client-protocol/attachment-mime.js";
 import { RUN_CAPABILITY, RUN_SCOPES_CAPABILITY, isRunActive, anyRun, nativeRun, runOutcomeHintSchema, runSummarySchema, scopedJournal, type RunEntry, type ScopedJournal } from "../client-protocol/run.js";
 import { deliveryTurnOutcomeSchema, type DeliveryTurnOutcome } from "../client-protocol/bot-messages.js";
-import { routeAlertSchema } from "../hub/route-monitor.js";
+import { routeAlertSchema } from "../client-protocol/routes.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { widgetBlock, type WidgetInput } from "../client-protocol/widget.js";
 import { validateWidget } from "../runtime/widget.js";
@@ -28,7 +28,7 @@ import path from "node:path";
 import type { CardActionEvent, CommentEvent, NormalizedMessage, RejectEvent } from "../core/channel-events.js";
 import { z } from "zod";
 import { CHUNK_BYTES, blocksText, conversationSchema, idSchema, messageSchema, type Block, type CardElement, type Conversation, type Json, type Message } from "../client-protocol/index.js";
-import { newId } from "../hub/store.js";
+import { newId } from "../runtime/new-id.js";
 import { withChannelProfile } from "./platform-profile.js";
 import { recordFinalArtifact } from "../core/channel-profile.js";
 import { messageAttachmentIds } from "../client-protocol/forwarding.js";

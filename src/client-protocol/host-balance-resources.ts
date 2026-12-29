@@ -4,7 +4,7 @@ import { z } from "zod";
  * Capability for lightweight load-balancing resource telemetry (#88).
  * Kept separate from host.resources.v1 (/api/host-resources, per-process Resource Manager #124).
  */
-export const HOST_BALANCE_RESOURCES_CAPABILITY = "host.balance-resources.v1";
+export { HOST_BALANCE_RESOURCES_CAPABILITY } from "./host-feature-names.js";
 export const HOST_BALANCE_RESOURCES_PATH = "/api/host-balance-resources";
 
 /**

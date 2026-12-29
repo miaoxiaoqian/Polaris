@@ -232,7 +232,32 @@ describe("Codex app-server managed search", () => {
       expect(params.config).toEqual(codexManagedSearchConfig(plan()));
       noValues(h.requests("thread/start"));
       expect(h.spawned[0]!.env?.BRAVE_API_KEY).toBe(BRAVE);
+      noValues(h.adapter["searchPlan"]);
     } finally { h.adapter.destroy(); }
+  });
+
+  it("shares only in-flight workspace checks and honors newly disabled search on the next thread", async () => {
+    const h = harness(() => plan());
+    try {
+      await newThread(h, { config: {} });
+      const next = h.adapter.sendUserMessage("tarobot-2", { text: "hi", files: [] });
+      await h.respond("config/read", { config: { mcp_servers: { "web-search": { enabled: false } } } }, 2);
+      await h.respond("thread/start", { thread: { id: "thread-2" } }, 2);
+      expect(h.requests("thread/start")[1]!.params).not.toHaveProperty("config");
+      await h.respond("turn/start", { turn: { id: "turn-2" } }, 2);
+      h.emit("turn/completed", { threadId: "thread-2", turn: { id: "turn-2", status: "completed", items: [{ type: "agentMessage", text: "ok" }] } });
+      await next;
+
+      const read = (cwd: string) => h.adapter["managedSearchConfig"](cwd);
+      const pending = Promise.all([read("one"), read("one"), read("two")]);
+      await h.respond("config/read", { config: {} }, 3);
+      await h.respond("config/read", { config: null }, 4);
+      const expected = codexManagedSearchConfig(plan());
+      expect(await pending).toEqual([expected, expected, {}]);
+      expect(h.requests("config/read")).toHaveLength(4);
+      expect(h.adapter["pendingSearchConfig"].size).toBe(0);
+    } finally { h.adapter.destroy(); }
+    expect(h.adapter["searchPlan"]).toBeNull();
   });
 
   it("respects an existing, disabled or unreadable search configuration", async () => {
@@ -298,6 +323,7 @@ describe("Codex app-server managed search", () => {
       });
 
       const inherited = h.adapter.openSideSession({ sourceSessionId: "parent-thread", tools: "inherited" });
+      await h.respond("config/read", { config: {} }, 3);
       await h.respond("thread/fork", { thread: { id: "side-2", ephemeral: true } }, 2);
       await h.respond("thread/inject_items", {}, 2);
       await (await inherited).dispose();

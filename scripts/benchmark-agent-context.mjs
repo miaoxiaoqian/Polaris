@@ -43,7 +43,7 @@ const adapter = {
 };
 const manager = new SessionManager(store, adapter);
 const bridge = new Bridge({}, {
-  getExistingSession: input => { reads++; return manager.getExistingSession(input); },
+  getExistingSession: (input, options) => { reads++; return manager.getExistingSession(input, options); },
 }, adapter);
 async function visit(count) {
   for (let i = 0; i < count; i++) {

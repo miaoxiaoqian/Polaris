@@ -2,11 +2,11 @@ import { z } from "zod";
 
 const idSchema = z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/);
 
-export const WORKSPACE_FILES_CAPABILITY = "workspace.files.v1";
+export { WORKSPACE_FILES_CAPABILITY } from "./host-feature-names.js";
 /** The Host can return the workspace root as a home-relative display path ("~/projects/app") when asked with `display=1`. */
-export const WORKSPACE_FILES_DISPLAY_PATH_CAPABILITY = "workspace.files.display-path.v1";
+export { WORKSPACE_FILES_DISPLAY_PATH_CAPABILITY } from "./host-feature-names.js";
 /** The Host can stream original workspace file bytes for mobile external-app handoff. */
-export const WORKSPACE_FILES_DOWNLOAD_CAPABILITY = "workspace.files.download.v1";
+export { WORKSPACE_FILES_DOWNLOAD_CAPABILITY } from "./host-feature-names.js";
 export const WORKSPACE_FILES_MAX_ENTRIES = 500;
 export const WORKSPACE_FILES_MAX_TEXT_BYTES = 512 * 1024;
 export const WORKSPACE_FILES_MAX_IMAGE_BYTES = 4 * 1024 * 1024;

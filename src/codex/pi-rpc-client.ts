@@ -1,4 +1,5 @@
 import type { ChildProcess, SpawnOptions } from "node:child_process";
+import { appendProcessTail } from "./process-text.js";
 import { spawnEngine } from "../runtime/engine-process.js";
 import { resolvePiLaunchCommand } from "../runtime/pi-executable.js";
 import { killProcessTree } from "./process-tree.js";
@@ -153,7 +154,7 @@ export class PiRpcClient {
       for (const line of lines) this.receive(line);
     });
     child.stderr?.on("data", (chunk: Buffer) => {
-      this.stderrTail = (this.stderrTail + chunk.toString("utf8")).slice(-STDERR_TAIL_CHARS);
+      this.stderrTail = appendProcessTail(this.stderrTail, chunk.toString("utf8"), STDERR_TAIL_CHARS);
     });
     // A dead pipe surfaces through `close`; an unhandled stream error would crash the Host.
     child.stdin?.on("error", () => {});

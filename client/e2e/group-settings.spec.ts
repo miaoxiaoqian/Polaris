@@ -1,4 +1,3 @@
-import { setListOption } from "./fixtures/mobile.js";
 import { preparePairing } from "./fixtures/pairing-invite.js";
 import { HOST_PROFILE_KEY } from "../../src/hub/host-profile.js";
 import { test, expect, type Page } from "@playwright/test";
@@ -53,7 +52,12 @@ test("empty reply recipients remain visibly focusable from the keyboard", async 
       await page.evaluate(({ palette, theme }) => {
         document.documentElement.dataset.palette = palette; document.documentElement.dataset.theme = theme;
       }, { palette, theme });
-      await chip.focus(); await page.keyboard.press("Tab"); await page.keyboard.press("Shift+Tab");
+      // The recipients button can be the document's final tab stop. Stay in the
+      // composer instead of tabbing through browser chrome between themes.
+      await chip.focus();
+      await page.keyboard.press("Shift+Tab");
+      await expect(chip).not.toBeFocused();
+      await page.keyboard.press("Tab");
       await expect(chip).toBeFocused();
       await expect(chip).toHaveCSS("outline-style", "solid");
       await expect(chip).toHaveCSS("outline-width", "2px");
@@ -79,7 +83,7 @@ test("group menu edits the clicked group, synchronizes topic members and keeps a
     await workspace(page).getByLabel("消息", { exact: true }).fill("保留的草稿");
     const heading = workspace(page).locator(".group-tree-heading");
     await heading.locator(".profile-avatar-group").click({ button: "right" });
-    await expect(menu(page).getByRole("menuitem")).toHaveText(["群组设置", "添加 / 移除 Bot", "多选", "固定到侧边栏", "全局置顶", "分组置顶", "移至分组", "重命名群组F2", "删除群组"]);
+    await expect(menu(page).getByRole("menuitem")).toHaveText(["群组设置", "添加 / 移除 Bot", "多选", "固定到侧边栏", "全局置顶", "分组置顶", "移至分组", "重命名群组F2", "归档群组", "彻底删除群组"]);
     await page.screenshot({ path: info.outputPath("group-menu-desktop.png") }); await page.keyboard.press("Escape");
     // The expansion button is part of the same context target, not a native-menu hole.
     await heading.locator(".group-toggle").click({ button: "right" });
@@ -112,7 +116,10 @@ test("group settings respect cross-host ownership, stale edits, pending work and
   const b = await HubServer.start({ stateDir: path.join(root, "b"), origins: [a.url] });
   try {
     const topic = await seed(a); await seed(b); await pair(page, a, "主机甲"); await pair(page, b, "主机乙", true);
-    await setListOption(page, '按主机分组', true);
+    // The modern desktop always groups by Host and has no grouping toggle.
+    for (const host of ["主机甲", "主机乙"]) {
+      await expect(workspace(page).getByRole("region", { name: `主机：${host}`, exact: true })).toBeVisible();
+    }
     const target = workspace(page).getByRole("region", { name: "主机：主机甲", exact: true }).locator(".group-tree-heading .conversation-row");
     await target.click({ button: "right" }); await menu(page).getByRole("menuitem", { name: "群组设置", exact: true }).click();
     await expect(dialog(page)).toContainText("运行于 主机甲");

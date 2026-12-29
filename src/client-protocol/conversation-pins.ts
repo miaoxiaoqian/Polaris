@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const CONVERSATION_PINS_CAPABILITY = "conversation-pins.v1";
+export { CONVERSATION_PINS_CAPABILITY } from "./host-feature-names.js";
 
 const id = z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/);
 const revision = z.number().int().nonnegative().safe();
