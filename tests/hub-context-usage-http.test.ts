@@ -30,8 +30,8 @@ beforeEach(async () => {
   usage = vi.fn(async () => ({ pressureTokens: 1200, contextWindow: 200_000, autoCompactTokens: 167_000 }));
   // The real worker transport: its hello is what tells the Hub that this worker answers context.usage.
   transport = new GatewayTransport({ stateDir: path.join(root, "gateway"), url: hub.instanceUrl.replace("http", "ws") + "/instance", botId: "context_bot", secret, engine: "claude" });
-  const handle = gatewayContextUsage({ handleAuthorizedMessage: vi.fn(), getContextUsage: usage as never }, { canSteerConversation: async () => true });
-  transport.onCall = (method, params) => { if (method !== "context.usage") throw new Error("unexpected_method"); return handle(params); };
+  const handle = gatewayContextUsage({ handleAuthorizedMessage: vi.fn(), getContextUsage: usage as never }, transport, transport.options.stateDir);
+  transport.onCall = (method, params, meta) => { if (method !== "context.usage") throw new Error("unexpected_method"); return handle(params, meta?.signal); };
   let attached!: () => void;
   const ready = new Promise<void>(resolve => { attached = resolve; }); transport.onBoot = async () => attached();
   await transport.connect(); await ready;
@@ -57,6 +57,23 @@ it("requires authentication, membership of that conversation and a Bot of that c
   expect(usage).not.toHaveBeenCalled();
 });
 
+it("checks each binding twice over the current connection without writing the outbox or publishing metadata", async () => {
+  const live = vi.spyOn(transport, "requestLive");
+  const writes = vi.spyOn(transport["state"], "write");
+  const status = vi.spyOn(transport, "refreshStatus");
+  const results = await Promise.all(Array.from({ length: 24 }, async () => {
+    const response = await request(route(chat, "context_bot"));
+    return response.json();
+  }));
+  for (const result of results) expect(result).toMatchObject({ usedTokens: 1200 });
+  expect(live).toHaveBeenCalledTimes(48);
+  expect(live).toHaveBeenCalledWith("conversation", { conversationId: chat }, expect.any(AbortSignal));
+  expect(writes).not.toHaveBeenCalled();
+  expect(status).not.toHaveBeenCalled();
+  expect(transport["pending"].size).toBe(0);
+  expect(transport["transient"].size).toBe(0);
+});
+
 it("has no reading, and no error, for an offline worker or one that does not offer it", async () => {
   expect(await (await request(route(chat, "old_bot"))).json()).toEqual({ supported: false });
   const old = new WebSocket(hub.instanceUrl.replace("http", "ws") + "/instance"); sockets.push(old);
@@ -76,4 +93,44 @@ it("does not disclose a late reply after the session is revoked", async () => {
   const response = request(route(chat, "context_bot"));
   try { await reading; await hub.auth.revoke("device", "local-owner"); } finally { release(); }
   const result = await response; expect(result.status).toBe(401); expect(await result.text()).not.toContain("1200");
+});
+
+it("drops an expired live response without rewriting the durable outbox", async () => {
+  const controller = new AbortController();
+  const writes = vi.spyOn(transport["state"], "write");
+  const send = vi.spyOn(transport["ws"]!, "send").mockImplementation(() => undefined);
+  try {
+    const pending = transport.requestLive("conversation", { conversationId: chat }, controller.signal);
+    const [id] = transport["transient"];
+    expect(id).toMatch(/^live_/);
+    controller.abort();
+    await expect(pending).rejects.toThrow();
+    expect(transport["pending"].size).toBe(0);
+    expect(transport["transient"].size).toBe(0);
+    await transport["receive"]({ v: 1, type: "instance.result", id, result: null });
+    expect(writes).not.toHaveBeenCalled();
+  } finally { send.mockRestore(); }
+});
+
+it("stops checking the old sample on disconnect and accepts a new request after reconnect", async () => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const live = vi.spyOn(transport, "requestLive");
+  usage.mockImplementationOnce(async () => { await held; return { pressureTokens: 9999, contextWindow: 200_000 }; });
+  const first = request(route(chat, "context_bot"));
+  try {
+    await vi.waitFor(() => expect(usage).toHaveBeenCalledTimes(1));
+    const signal = live.mock.calls[0]![2]!;
+    expect(signal.aborted).toBe(false);
+    const original = transport["ws"]!;
+    original.terminate();
+    await vi.waitFor(() => {
+      expect(signal.aborted).toBe(true);
+      expect(transport["ws"]).not.toBe(original);
+      expect(transport["ready"]).toBe(true);
+    }, { timeout: 4000 });
+  } finally { release(); }
+  expect(await (await first).text()).not.toContain("9999");
+  expect(await (await request(route(chat, "context_bot"))).json()).toMatchObject({ usedTokens: 1200 });
+  expect(live).toHaveBeenCalledTimes(3);
 });

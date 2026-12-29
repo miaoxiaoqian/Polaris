@@ -560,7 +560,7 @@ export async function attachGateway(options: GatewayServiceOptions): Promise<Gat
   const steering = gatewaySteering(bridge, runtime, channel, options.stateDir, options.engine);
   const engineTasks = gatewayEngineTasks(bridge, channel, options.stateDir);
   const stopTeamwork = gatewayTeamworkStop(bridge, channel, runtime, options.stateDir, options.engine);
-  const contextUsage = gatewayContextUsage(bridge, channel);
+  const contextUsage = gatewayContextUsage(bridge, channel.transport, options.stateDir);
   const piSession = gatewayPiSession(bridge, channel, options.stateDir, options.botId);
   const history = gatewayConversationHistory(bridge, channel, runtime, options.stateDir, options.botId, (conversationId) => sideSessions?.hasOpenSession(conversationId) ?? false);
   // Side audio uses the main transcriber and cloud policy, without its chat progress cards.
@@ -574,7 +574,7 @@ export async function attachGateway(options: GatewayServiceOptions): Promise<Gat
     if (method === "teamwork.stopInput") return z.json().parse(await stopTeamwork(raw));
     if (method === "teamwork.inputStatus") return gatewayTeamworkInputStatus(bridge, channel, runtime, raw);
     if (method === "tasks.list" || method === "tasks.detail" || method === "tasks.stop" || method === "tasks.recover") return z.json().parse(await engineTasks(method, raw));
-    if (method === "context.usage") return z.json().parse(await contextUsage(raw));
+    if (method === "context.usage") return z.json().parse(await contextUsage(raw, meta?.signal));
     if (method === "pi.session.get" || method === "pi.session.set") return z.json().parse(await piSession(method, raw));
     if (["side.status", "side.open", "side.read", "side.ask", "side.stop", "side.close"].includes(method)) return z.json().parse(await sideSessions!.call(method, raw));
     if (method === "deepseekSource.get" || method === "deepseekSource.set") {

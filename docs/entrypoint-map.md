@@ -4066,7 +4066,9 @@ See `docs/state-model.md` before changing on-disk semantics.
 
 The desktop view in `client/src/use-usage-readings.ts` scopes the meter to the
 current connection and binding. The Hub checks membership before and after
-`gateway/context-usage.ts` requests a passive sample. `runtime/bridge.ts` shares
+`gateway/context-usage.ts` checks the binding before and after a passive sample
+over the same live socket. These lookups never enter the durable outbox or
+trigger status refreshes. Test with `tests/hub-context-usage-http.test.ts`. `runtime/bridge.ts` shares
 only pending reads, rechecks the native session and leaves explicit commands
 independent. `gateway/channel.ts` bounds conversation metadata separately from
 the message cache. `state/session-store.ts` batches display lookups within one

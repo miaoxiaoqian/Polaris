@@ -169,6 +169,7 @@ export class GatewayTransport {
   private open(): void {
     if (this.stopped) return;
     const reader = nodeFrameReader();
+    const lifetime = new AbortController();
     const ws = new WebSocket(this.options.url, { maxPayload: MAX_FRAME_BYTES, perMessageDeflate: false, handshakeTimeout: HANDSHAKE_TIMEOUT_MS }); this.ws = ws;
     let awaitingPong = false;
     ws.on("pong", () => { awaitingPong = false; });
@@ -197,12 +198,13 @@ export class GatewayTransport {
       if (this.ws !== ws || this.stopped) return;
       try { const value = reader.read(data.toString()); this.partialFrame = reader.hasPendingTransfer(); if (value !== undefined) {
         this.receiving++;
-        void this.receive(value, ws).catch(() => { this.options.onWarning?.("gateway_receive_failed"); ws.terminate(); }).finally(() => { this.receiving--; });
+        void this.receive(value, ws, lifetime.signal).catch(() => { this.options.onWarning?.("gateway_receive_failed"); ws.terminate(); }).finally(() => { this.receiving--; });
       } }
       catch { this.options.onWarning?.("gateway_receive_failed"); ws.terminate(); }
     });
     ws.on("error", () => this.options.onWarning?.("gateway_connection_failed"));
     ws.on("close", () => {
+      lifetime.abort();
       reader.clear();
       if (this.ws !== ws) return;
       this.partialFrame = false;
@@ -298,7 +300,7 @@ export class GatewayTransport {
       await raceCallAbort(Promise.all(pending), signal, deadlineAt);
     }
   }
-  private async receive(value: unknown, ws = this.ws): Promise<void> {
+  private async receive(value: unknown, ws = this.ws, lifetime?: AbortSignal): Promise<void> {
     if (this.stopped || this.ws !== ws || ws?.readyState !== WebSocket.OPEN) return;
     const frame = inboundSchema.parse(value);
     if (frame.type === "instance.ready") {
@@ -347,6 +349,8 @@ export class GatewayTransport {
     }
     if (frame.type === "instance.result") {
       const pending = this.pending.get(frame.id);
+      // An expired live request was never in the durable outbox.
+      if (!pending && frame.id.startsWith("live_")) return;
       if (this.transient.delete(frame.id)) {
         this.pending.delete(frame.id);
         if (!frame.error && frame.id.startsWith("pull_") && frame.result !== null && frame.result !== undefined) {
@@ -401,7 +405,12 @@ export class GatewayTransport {
             return this.beginSettingsCommit();
           }
         : undefined;
-      const meta: GatewayCallMeta | undefined = callAbort ? { signal: callAbort.signal, deadlineAt, onCommitStart } : undefined;
+      const passive = frame.method === "context.usage";
+      let meta: GatewayCallMeta | undefined = callAbort ? { signal: callAbort.signal, deadlineAt, onCommitStart } : undefined;
+      if (passive) {
+        const timeout = AbortSignal.timeout(Math.max(1, Math.min(5500, (frame.timeoutMs ?? 6000) - 250)));
+        meta = { signal: lifetime ? AbortSignal.any([lifetime, timeout]) : timeout };
+      }
       try {
         if (isSettingsMutation) {
           await raceCallAbort(this.replay, callAbort?.signal, deadlineAt);
@@ -421,7 +430,7 @@ export class GatewayTransport {
       } finally {
         if (callTimer) clearTimeout(callTimer);
         if (onWsClose) ws?.off("close", onWsClose);
-        await this.refreshStatus();
+        if (!passive) await this.refreshStatus();
       }
     }
   }
@@ -457,7 +466,7 @@ export class GatewayTransport {
       }
     } finally { this.diskWriting = false; }
   }
-  /** Workbench calls address ephemeral App windows: never persist or replay. */
+  /** Connection-scoped calls, including passive checks, must never persist or replay. */
   async requestLive(method: string, params: unknown, signal?: AbortSignal): Promise<Json> {
     this.throwIfStopped(); signal?.throwIfAborted();
     // A Hub without the canvas agent methods closes the Bot socket on them.

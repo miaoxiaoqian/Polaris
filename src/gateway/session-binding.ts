@@ -12,7 +12,7 @@ function receiptPath(stateDir: string, conversationId: string): string {
   return path.join(stateDir, "gateway-bindings", `${createHash("sha256").update(buildCoreConversationKey(conversationId)).digest("hex")}.json`);
 }
 /** A follow-up must queue while a new/uncertain selection is awaiting application. */
-export async function gatewaySessionBindingAllowsSteering(stateDir: string, conversation: Conversation): Promise<boolean> {
+export async function gatewaySessionBindingAllowsSteering(stateDir: string, conversation: Conversation, signal?: AbortSignal): Promise<boolean> {
   if (!conversation.sessionId) return true;
   if (!conversation.bindingId) return false;
   const file = receiptPath(stateDir, conversation.id);
@@ -20,7 +20,7 @@ export async function gatewaySessionBindingAllowsSteering(stateDir: string, conv
     return await withFileMutex(file, async () => {
       const receipt = await new JsonStore(file, (value) => receiptSchema.nullable().parse(value)).read(null);
       return !!receipt && receipt.bindingId === conversation.bindingId && receipt.state === "applied";
-    });
+    }, { signal });
   } catch { return false; }
 }
 import { hostT } from "../locales/index.js";

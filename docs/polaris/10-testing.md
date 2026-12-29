@@ -132,6 +132,8 @@ node_modules/.bin/vitest run tests/gateway-status-coalescing.test.ts tests/gatew
 - [进程文本](../../tests/process-text.test.ts)检查大块输入和拆开的 UTF-16 字符。[搜索配置](../../tests/native-search-mcp.test.ts)检查同一工作区的并发请求、新禁用的搜索服务和受限分支。涉及凭据的测试只用合成值，日志和线程参数都不写入凭据。
 - 超时、停止等待、重新连接和迟到的压缩事件由单元测试覆盖。客户端在两台主机上复用会话和 Agent 编号，验证切换后不会显示旧数字。浏览器用例见[用量显示](../../client/e2e/usage-indicators.spec.ts)。
 
+[主机接口测试](../../tests/hub-context-usage-http.test.ts)使用隔离主机、真实 HTTP 与 WebSocket、模拟引擎。24 次并发查询应触发 48 次在线绑定核验，待发队列写入和额外状态刷新均为零。断开连接，等新连接就绪后再释放旧样本，确认只有新查询能显示数据。另测撤销身份、迟到回包和无成员权限的对话。
+
 ## 本机主机启动
 
 在根目录构建后执行。使用临时主机和回环端口，浏览器测试使用模拟的桌面接口。

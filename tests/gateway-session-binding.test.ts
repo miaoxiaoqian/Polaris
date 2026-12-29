@@ -1,3 +1,4 @@
+import { gatewayContextUsage } from "../src/gateway/context-usage.js";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -64,4 +65,22 @@ it("distinguishes a temporary storage failure from a corrupt receipt without swi
   } finally { write.mockRestore(); }
   await prepareGatewaySessionBinding(root, conversation);
   expect((await sessions.findByConversationKey(key))?.codexSessionId).toBe("source");
+});
+
+it("hides a sample when the same native thread is selected again with a new binding receipt", async () => {
+  let current = conversation;
+  await prepareGatewaySessionBinding(root, current);
+  const usage = vi.fn(async () => ({ pressureTokens: 25, contextWindow: 1000 }));
+  const run = gatewayContextUsage({ handleAuthorizedMessage: vi.fn(), getContextUsage: usage as never }, {
+    requestLive: async () => JSON.parse(JSON.stringify(current)),
+  }, root);
+  const params = { conversationId: current.id };
+  expect(await run(params)).toMatchObject({ usedTokens: 25 });
+  usage.mockImplementationOnce(async () => {
+    current = { ...conversation, bindingId: "bind_two" };
+    await prepareGatewaySessionBinding(root, current);
+    return { pressureTokens: 30, contextWindow: 1000 };
+  });
+  expect(await run(params)).toEqual({ supported: true });
+  expect(await run(params)).toMatchObject({ usedTokens: 25 });
 });
